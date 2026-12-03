@@ -14,10 +14,10 @@ function rawGet(port, rawPath) {
     req.end();
   });
 }
-import { SITE, PORTS } from './helpers.js';
+import { SITE, PORTS, port } from './helpers.js';
 
 test('static server: files, SPA fallback, 404 for missing assets, no path traversal, virtual files', async () => {
-  const s = await serveStatic(SITE, { port: PORTS.server, virtual: { '/v.js': { type: 'text/javascript', body: 'ok()' } } });
+  const s = await serveStatic(SITE, { port: await port(PORTS.server), virtual: { '/v.js': { type: 'text/javascript', body: 'ok()' } } });
   try {
     let r = await fetch(`${s.url}/clean.html`);
     assert.equal(r.status, 200);
@@ -41,4 +41,13 @@ test('static server: files, SPA fallback, 404 for missing assets, no path traver
   const any = await serveStatic(SITE);
   assert.ok(any.port > 0);
   await any.close();
+});
+
+test('a busy port is a clear usage error, not a crash', async () => {
+  const first = await serveStatic(SITE, { port: await port(PORTS.server + 1) });
+  try {
+    await assert.rejects(serveStatic(SITE, { port: first.port }), (e) => e.name === 'UsageError' && /already in use\)\. Pick another --port/.test(e.message));
+  } finally {
+    await first.close();
+  }
 });

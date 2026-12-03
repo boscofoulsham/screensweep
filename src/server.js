@@ -3,6 +3,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { UsageError } from './util.js';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -67,7 +68,11 @@ export function serveStatic(root, { port = 0, host = '127.0.0.1', virtual = {} }
     fs.createReadStream(file).pipe(res);
   });
   return new Promise((resolve, reject) => {
-    server.once('error', reject);
+    server.once('error', (e) => {
+      if (e.code === 'EADDRINUSE' || e.code === 'EACCES') {
+        reject(new UsageError(`Cannot listen on ${host}:${port} (${e.code === 'EADDRINUSE' ? 'already in use' : 'permission denied'}). Pick another --port, or leave --port out to use any free port.`));
+      } else reject(e);
+    });
     server.listen(port, host, () => {
       const p = server.address().port;
       resolve({

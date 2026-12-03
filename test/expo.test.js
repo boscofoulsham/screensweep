@@ -6,14 +6,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runCli, tmpDir, PORTS } from './helpers.js';
+import { runCli, tmpDir, PORTS, port } from './helpers.js';
 
 const APP = process.env.SCREENSWEEP_EXPO_APP;
 const ready = APP && fs.existsSync(path.join(APP, 'dist', 'index.html'));
 
 test('real Expo Router web export: routes discovered from src/app, no false positives in the noisy checks', { skip: !ready && 'set SCREENSWEEP_EXPO_APP to an exported Expo project' }, async () => {
   const out = tmpDir();
-  const r = await runCli(['run', '--serve', 'dist', '--port', String(PORTS.expo), '--out', out, '--json'], { cwd: APP });
+  const r = await runCli(['run', '--serve', 'dist', '--port', String(await port(PORTS.expo)), '--out', out, '--json'], { cwd: APP });
   assert.ok([0, 1].includes(r.code), r.stderr);
   const report = JSON.parse(r.stdout);
   assert.ok(report.routes.includes('/'));

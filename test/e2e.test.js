@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runCli, tmpDir, PORTS } from './helpers.js';
+import { runCli, tmpDir, PORTS, port } from './helpers.js';
 
 const distinct = (issues) => {
   const m = new Map();
@@ -17,7 +17,7 @@ const distinct = (issues) => {
 
 test('demo: finds every planted bug, in the right states, with a readable report', async () => {
   const cwd = tmpDir();
-  const r = await runCli(['demo', '--port', String(PORTS.e2e)], { cwd });
+  const r = await runCli(['demo', '--port', String(await port(PORTS.e2e))], { cwd });
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /^screensweep 0\.1\.0: checked \d+ screen×state combinations \(6 routes × 8 states, plus 3 flows\)/);
   assert.match(r.stdout, /Report: screensweep-demo\/report\.md/);
@@ -69,7 +69,7 @@ test('demo: finds every planted bug, in the right states, with a readable report
 
 test('demo --fixed: the same app with the bugs fixed reports nothing', async () => {
   const cwd = tmpDir();
-  const r = await runCli(['demo', '--fixed', '--json', '--port', String(PORTS.e2e + 1)], { cwd });
+  const r = await runCli(['demo', '--fixed', '--json', '--port', String(await port(PORTS.e2e + 1))], { cwd });
   assert.equal(r.code, 0, r.stderr);
   const report = JSON.parse(r.stdout);
   assert.deepEqual(report.issues.map((i) => `${i.screen} [${i.state}] ${i.check}: ${i.message}`), []);
@@ -82,7 +82,7 @@ test('baseline: visual diff catches a changed screen, stays quiet on an unchange
   const out = 'sweep-out';
   const common = ['--out', out, '--states', 'light/small/default-text', '--json'];
   // 1. Sweep the fixed demo and accept it as the baseline.
-  let r = await runCli(['demo', '--fixed', ...common, '--port', String(PORTS.e2e + 2)], { cwd });
+  let r = await runCli(['demo', '--fixed', ...common, '--port', String(await port(PORTS.e2e + 2))], { cwd });
   assert.equal(r.code, 0, r.stderr);
   r = await runCli(['baseline', '--out', out], { cwd });
   assert.equal(r.code, 0, r.stderr);
@@ -90,10 +90,10 @@ test('baseline: visual diff catches a changed screen, stays quiet on an unchange
   const baseFiles = fs.readdirSync(path.join(cwd, out, 'baseline'));
   assert.ok(baseFiles.includes('profile__light-small-default-text.png'));
   // 2. Same app again: no visual differences.
-  r = await runCli(['demo', '--fixed', ...common, '--port', String(PORTS.e2e + 3)], { cwd });
+  r = await runCli(['demo', '--fixed', ...common, '--port', String(await port(PORTS.e2e + 3))], { cwd });
   assert.deepEqual(JSON.parse(r.stdout).issues.filter((i) => i.check === 'visual-diff'), []);
   // 3. The buggy version: changed screens are flagged with a diff image, unchanged ones are not.
-  r = await runCli(['demo', ...common, '--port', String(PORTS.e2e + 4)], { cwd });
+  r = await runCli(['demo', ...common, '--port', String(await port(PORTS.e2e + 4))], { cwd });
   const report = JSON.parse(r.stdout);
   const vd = report.issues.filter((i) => i.check === 'visual-diff');
   assert.ok(vd.some((i) => i.screen === '/profile'), 'profile changed');
@@ -107,7 +107,7 @@ test('baseline: visual diff catches a changed screen, stays quiet on an unchange
   assert.equal(JSON.parse(before).issues.length, 0, 'dry run left the baseline alone');
   r = await runCli(['baseline', '--force', '--out', out], { cwd });
   assert.match(r.stdout, /Baseline saved/);
-  r = await runCli(['demo', ...common, '--port', String(PORTS.e2e + 5)], { cwd });
+  r = await runCli(['demo', ...common, '--port', String(await port(PORTS.e2e + 5))], { cwd });
   const again = JSON.parse(r.stdout);
   assert.equal(again.summary.new, 0, again.issues.filter((i) => i.isNew).map((i) => i.message).join('\n'));
   assert.ok(again.summary.known > 0);

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runCli, tmpDir, SITE, PORTS } from './helpers.js';
+import { runCli, tmpDir, SITE, PORTS, port } from './helpers.js';
 
 const distinct = (issues) => {
   const seen = new Map();
@@ -18,7 +18,7 @@ const distinct = (issues) => {
 
 test('no false positives on intended-but-tricky patterns, in all 8 states', async () => {
   const out = tmpDir();
-  const r = await runCli(['run', '--config', path.join(SITE, 'screensweep.config.json'), '--serve', SITE, '--port', String(PORTS.browser), '--out', out, '--json', '--fail-on', 'low']);
+  const r = await runCli(['run', '--config', path.join(SITE, 'screensweep.config.json'), '--serve', SITE, '--port', String(await port(PORTS.browser)), '--out', out, '--json', '--fail-on', 'low']);
   assert.equal(r.stderr, '');
   const report = JSON.parse(r.stdout);
   const lines = report.issues.map((i) => `${i.screen} [${i.state}] ${i.check}: ${i.message}`);
@@ -37,7 +37,7 @@ test('true positives for each check on the buggy fixtures', async () => {
     '--serve',
     SITE,
     '--port',
-    String(PORTS.browser + 1),
+    String(await port(PORTS.browser + 1)),
     '--out',
     out,
     '--json',

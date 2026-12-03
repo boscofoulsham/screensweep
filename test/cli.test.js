@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runCli, tmpDir, ROOT, SITE, PORTS } from './helpers.js';
+import { runCli, tmpDir, ROOT, SITE, PORTS, port } from './helpers.js';
 import { main, claimOutDir, skillMarkdown } from '../src/cli.js';
 
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -122,13 +122,13 @@ test('output folders that screensweep did not create are never cleared', () => {
 test('run against a URL: discovers routes, honours --routes/--states, and exits 1 on findings', async () => {
   const cwd = tmpDir();
   fs.writeFileSync(path.join(cwd, 'screensweep.config.json'), JSON.stringify({ ignore: [{ check: 'tap-target' }] }));
-  const r = await runCli(['run', '--serve', SITE, '--port', String(PORTS.cli), '--routes', '/tp-layout.html', '--states', 'light/small/default-text'], { cwd });
+  const r = await runCli(['run', '--serve', SITE, '--port', String(await port(PORTS.cli)), '--routes', '/tp-layout.html', '--states', 'light/small/default-text'], { cwd });
   assert.equal(r.code, 1, r.stderr);
   assert.match(r.stdout, /checked 1 screen×state combinations \(1 routes × 1 states\)/);
   assert.match(r.stdout, /\[high\]\s+\/tp-layout\.html {2}overflow: /);
   assert.ok(!/tap-target/.test(r.stdout), 'ignore rule applied');
   assert.match(r.stdout, /Report: \.screensweep\/report\.md/);
-  const r2 = await runCli(['run', '--serve', SITE, '--port', String(PORTS.cli + 1), '--routes', '/tp-layout.html', '--states', 'light/small/default-text', '--fail-on', 'none'], { cwd });
+  const r2 = await runCli(['run', '--serve', SITE, '--port', String(await port(PORTS.cli + 1)), '--routes', '/tp-layout.html', '--states', 'light/small/default-text', '--fail-on', 'none'], { cwd });
   assert.equal(r2.code, 0);
   assert.match(r2.stdout, /Exit 0 \(--fail-on none\)/);
   const rep = await runCli(['report', '--json'], { cwd });

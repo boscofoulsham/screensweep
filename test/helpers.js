@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import net from 'node:net';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -96,4 +97,17 @@ export function control(id, name, rect, extra = {}) {
     occluded: false,
     ...extra,
   };
+}
+
+/** First free port from `base` upwards, staying inside this builder's 47100-47199 range. */
+export async function port(base) {
+  for (let p = base; p < Math.min(base + 10, 47200); p++) {
+    const free = await new Promise((resolve) => {
+      const srv = net.createServer();
+      srv.once('error', () => resolve(false));
+      srv.listen(p, '127.0.0.1', () => srv.close(() => resolve(true)));
+    });
+    if (free) return p;
+  }
+  throw new Error(`no free port in ${base}-${base + 9}`);
 }
