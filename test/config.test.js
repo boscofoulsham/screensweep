@@ -12,7 +12,7 @@ test('defaults load when there is no config file', () => {
   const { config, path: p } = loadConfig({ cwd: tmpDir() });
   assert.equal(p, null);
   assert.equal(config.url, 'http://localhost:8081');
-  assert.equal(config.failOn, 'medium');
+  assert.equal(config.failOn, 'high');
   assert.equal(config.judge.model, DEFAULT_JUDGE_MODEL);
 });
 

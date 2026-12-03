@@ -187,12 +187,14 @@ export class Sweep {
     } catch (e) {
       loadError = e.message.split('\n')[0];
     }
+    // The on-load burst is timed from the load event, so a slow load (a busy machine) does not eat into it.
+    const loaded = Date.now();
     const st = await d.settle(page, { since: start });
     if (st.busy) {
       this.notes.push(`${route} [${state.id}] was checked while still loading: ${st.busy} was still showing after ${this.config.settle.timeout} ms (raise settle.timeout if it needs longer)`);
     }
     if (withBurst) {
-      const left = this.config.burst.duration - (Date.now() - start);
+      const left = this.config.burst.duration - (Date.now() - loaded);
       if (left > 0) await sleep(left);
     }
     const extra = [];
@@ -227,8 +229,9 @@ export class Sweep {
     } catch {
       return [];
     }
+    const loaded = Date.now();
     await d.settle(page, { since: start });
-    const left = this.config.burst.duration - (Date.now() - start);
+    const left = this.config.burst.duration - (Date.now() - loaded);
     if (left > 0) await sleep(left);
     d.takeEvents(page);
     return (await d.timeline(page)).log;
@@ -341,10 +344,12 @@ export class Sweep {
         };
         try {
           await act();
+          const actedAt = Date.now();
           attempts = 1;
           if (step.kind !== 'wait' && step.kind !== 'expect') {
             await d.settle(page);
-            await sleep(Math.max(0, c.burst.duration - (Date.now() - mark)));
+            // After a goto/reload, time the burst from the load event (a slow load must not eat into it).
+            await sleep(Math.max(0, c.burst.duration - (Date.now() - (isLoad ? actedAt : mark))));
           }
           if (step.kind === 'tap' && step.navigates && !this.navigatedAway(page, mark, before.path)) {
             // Dead tap: the screen did not change and nothing navigated. Try again (up to deadLoop.attempts taps in total).
