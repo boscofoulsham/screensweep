@@ -14,27 +14,28 @@ This is `screensweep demo` run against the bundled demo app, which has planted b
 
 ```text
 $ screensweep demo
-screensweep 0.1.0: checked 49 screen×state combinations (6 routes × 8 states, plus 3 flows) in 33.8s
+screensweep 0.1.0: checked 49 screen×state combinations (6 routes × 8 states, plus 3 flows) in 37.7s
 
   HIGH    36   flicker 1, overflow 16, overlap 8, cutoff 8, flow 1, dead-loop 1, revert 1
   MEDIUM  25   console-error 8, contrast 8, flicker 1, tap-target 8
-  LOW      0
+  LOW      4   contrast 4
 
-14 distinct issues (the same issue in several states counts once here):
-  [high]   /friends  flicker: Screen flickers: "You + Sam" was replaced by "Invite Sam" for 351 ms, then came back.
+15 distinct issues (the same issue in several states counts once here):
+  [high]   /friends  flicker: Screen flickers: "You + Sam" was replaced by "Invite Sam" for 350 ms, then came back.
   [high]   /profile  overflow: Text "Alexandra Montgomery-Smith" is cut off horizontally by 352px (its container hides the overf…
   [high]   /profile  overflow: Element sticks out 41px past the right edge of the 375px-wide screen ("128 Notes 14 Lists 6 Frien…
-  [high]   /profile  overlap: "Alexandra Montgomery-Smith" and "PRO" overlap (41×20px).
+  [high]   /profile  overlap: "Alexandra Montgomery-Smith" and "PRO" overlap (41×15px).
   [high]   /settings  cutoff: "Sam" is hidden under the header pinned to the top `#app > div:nth-of-type(1)`.
-  [high]   /settings  overflow: Text "Notifications paused" is cut off vertically by 10px (its container hides the overflow).
+  [high]   /settings  overflow: Text "Notifications paused today" is cut off vertically by 17px (its container hides the overflo…
   [high]   flow:answer quiz  flow: flow "answer quiz" step 2 (expect testID "answer-tick" not visible) failed: expected testID "…
   [high]   flow:invite a friend  dead-loop: Flow loops: after flow "invite a friend" step 4 (tap "Send invite") the app is back …
   [high]   flow:save display name  revert: "Sam Taylor" appeared after flow "save display name" step 3 (tap "Save") but was gone…
   [medium] /  console-error: console.error: Failed to load avatar for user 42
   [medium] /  contrast: Text "Last synced 2 min ago" has contrast 1.74:1 (#c4c4c4 on #ffffff); WCAG AA needs 4.5:1.
-  [medium] /  flicker: "Your streak: 5 days" appeared for 598 ms and then disappeared.
+  [medium] /  flicker: "Your streak: 5 days" appeared for 597 ms and then disappeared.
   [medium] /  tap-target: Tap target "Dismiss tip" is 20×20px; aim for at least 44×44.
   [medium] /settings  contrast: Text "Your name is shown to friends you invit…" has contrast 1.65:1 (#3a3a3a on #121212); WCAG A…
+  [low]    /profile  contrast: Text "Alexandra Montgomery-Smith" sits on a background that is not one colour (an image, a gradie…
 
 Report: screensweep-demo/report.md  (JSON: screensweep-demo/report.json)
 "screensweep run" would exit 1 here (61 new issues at medium or above); the demo itself exits 0.
@@ -55,7 +56,7 @@ An excerpt of the `screensweep-demo/report.md` that run wrote:
   - Where: `#app > div:nth-of-type(1) > div` · "Alexandra Montgomery-Smith"
   - Screenshot: shots/005-profile-light-small-large-text-overflow.png
   - Suggested fix: Let "Alexandra Montgomery-Smith" wrap or shrink inside `#app > div:nth-of-type(1) > div` (remove the fixed width or nowrap), or truncate on purpose with numberOfLines={1} / text-overflow: ellipsis.
-- **[high] overlap**: "Alexandra Montgomery-Smith" and "PRO" overlap (41×20px).
+- **[high] overlap**: "Alexandra Montgomery-Smith" and "PRO" overlap (41×15px).
   - Where: `#app > div:nth-of-type(1) > div` · "Alexandra Montgomery-Smith / PRO"
   - Screenshot: shots/007-profile-light-small-large-text-overlap.png
   - Suggested fix: Stop `#app > div:nth-of-type(1) > div` and `#app > div:nth-of-type(1) > span` covering each other: keep them in normal flex layout (avoid absolute positioning or negative margins) or reserve space for both at this screen size.
@@ -66,6 +67,13 @@ An excerpt of the `screensweep-demo/report.md` that run wrote:
   - Where: `#app > div:nth-of-type(2)` · "128 Notes 14 Lists 6 Friends"
   - Screenshot: shots/006-profile-light-small-large-text-overflow.png
   - Suggested fix: Make `#app > div:nth-of-type(2)` fit the screen width: drop fixed widths larger than 375px, use maxWidth: '100%' / flexShrink: 1, or let the row wrap.
+
+### light/small/default-text, light/small/large-text, light/large/default-text, light/large/large-text
+
+- **[low] contrast**: Text "Alexandra Montgomery-Smith" sits on a background that is not one colour (an image, a gradient, or something overlapping it); against its worst part the contrast is 2.89:1 (#111111 on #b3261e), WCAG AA needs 3:1. Check it by eye.
+  - Where: `#app > div:nth-of-type(1) > div` · "Alexandra Montgomery-Smith"
+  - Screenshot: shots/008-profile-light-small-large-text-contrast.png
+  - Suggested fix: If another element overlaps "Alexandra Montgomery-Smith", fix that overlap first; otherwise make it readable over the whole background with a scrim or text shadow behind `#app > div:nth-of-type(1) > div`, or move it onto a solid area.
 
 ...
 
