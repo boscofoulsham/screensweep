@@ -81,3 +81,10 @@ test('pickScreens prefers one screenshot per route in the first state', () => {
   assert.deepEqual(picked.map((p) => `${p.screen}@${p.state}`), ['/@a', '/x@a', '/@b']);
   assert.match(buildPrompt({ path: '/', state: 'dark/small/default-text' }, []), /- none/);
 });
+
+test('a reply cut off at max_tokens is noted instead of silently meaning "nothing found"', async () => {
+  const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ stop_reason: 'max_tokens', content: [{ type: 'text', text: '[{"severity":"low","message":"x' }] }) });
+  const r = await judgeScreens({ screens: [{ screen: '/', path: '/', state: 's', screenshot: shot() }], issues: [], config: defaults(), apiKey: 'k', fetchImpl });
+  assert.equal(r.issues.length, 0);
+  assert.match(r.notes[0], /cut off at 1024 tokens/);
+});

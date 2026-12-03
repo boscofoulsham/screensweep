@@ -39,10 +39,11 @@ export function defaults() {
     flows: [],
     flowStates: 'first',
     burst: { interval: 150, duration: 1500, onLoad: 'first' },
-    settle: { quiet: 300, timeout: 5000, loadTimeout: 60000 },
+    settle: { quiet: 400, timeout: 8000, spinnerTimeout: 1500, loadTimeout: 60000 },
     flicker: {
       ignoreText: ['^(Loading|Saving|Sending|Submitting|Please wait|Redirecting|Updating)\\b'],
       maxFlashMs: 1000,
+      revertAfterMs: 500,
     },
     expectTimeout: 2000,
     stepTimeout: 3000,
@@ -62,6 +63,7 @@ export function defaults() {
     },
     outDir: '.screensweep',
     chromePath: null,
+    httpCredentials: null,
   };
 }
 
@@ -130,8 +132,8 @@ export function validateConfig(c, userKeys = []) {
   if (!(Number.isInteger(c.concurrency) && c.concurrency >= 1 && c.concurrency <= 8)) throw new UsageError('"concurrency" must be an integer from 1 to 8');
   if (!['first', 'all', 'none'].includes(c.burst.onLoad)) throw new UsageError('"burst.onLoad" must be "first", "all" or "none"');
   if (!(c.burst.interval >= 16) || !(c.burst.duration >= 0)) throw new UsageError('"burst.interval" must be >= 16 and "burst.duration" >= 0');
-  if (!(c.settle.quiet >= 0 && c.settle.timeout >= 0 && c.settle.loadTimeout >= 1000)) {
-    throw new UsageError('"settle" needs quiet >= 0, timeout >= 0 and loadTimeout >= 1000 (milliseconds)');
+  if (!(c.settle.quiet >= 0 && c.settle.timeout >= 0 && c.settle.spinnerTimeout >= 0 && c.settle.loadTimeout >= 1000)) {
+    throw new UsageError('"settle" needs quiet, timeout and spinnerTimeout >= 0 and loadTimeout >= 1000 (milliseconds)');
   }
   if (!Array.isArray(c.flicker.ignoreText)) throw new UsageError('"flicker.ignoreText" must be a list of regular expressions');
   for (const re of c.flicker.ignoreText) {
@@ -154,13 +156,16 @@ export function validateConfig(c, userKeys = []) {
   return c;
 }
 
-const TARGET_KEYS = ['text', 'testID', 'role', 'name', 'label', 'placeholder', 'selector', 'exact'];
+const TARGET_KEYS = ['text', 'testID', 'role', 'name', 'label', 'placeholder', 'selector', 'exact', 'match'];
 
 function normaliseTarget(t, where) {
   if (typeof t === 'string') return { text: t };
   if (!isObj(t)) throw new UsageError(`${where}: target must be a string or an object like {"text": "Save"}`);
   for (const k of Object.keys(t)) {
     if (!TARGET_KEYS.includes(k)) throw new UsageError(`${where}: unknown target key "${k}" (use text, testID, role + name, label, placeholder or selector)`);
+  }
+  if (t.match !== undefined && !['word', 'exact', 'substring'].includes(t.match)) {
+    throw new UsageError(`${where}: "match" must be "word", "exact" or "substring"`);
   }
   if (!t.text && !t.testID && !t.role && !t.label && !t.placeholder && !t.selector) {
     throw new UsageError(`${where}: target needs one of text, testID, role, label, placeholder or selector`);

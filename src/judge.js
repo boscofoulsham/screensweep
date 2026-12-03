@@ -107,6 +107,9 @@ export async function judgeScreens({ screens, issues, config, apiKey, fetchImpl 
       continue;
     }
     const data = await res.json();
+    if (data.stop_reason === 'max_tokens') {
+      notes.push(`judge: the reply for ${screen.screen} [${screen.state}] was cut off at ${config.judge.maxTokens} tokens (raise judge.maxTokens); any findings in it may be missing`);
+    }
     const text = (data.content || [])
       .filter((b) => b.type === 'text')
       .map((b) => b.text)

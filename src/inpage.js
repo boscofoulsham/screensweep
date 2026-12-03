@@ -238,6 +238,23 @@ export function domQuietFor(quiet) {
 }
 
 /**
+ * Is the page still loading by its own account? aria-busy regions and skeleton placeholders mean
+ * "not ready"; an indeterminate progressbar (no aria-valuenow) might be a permanent "syncing" spinner,
+ * so it is reported separately and only waited for briefly.
+ */
+export function busyState() {
+  const shown = (el) =>
+    (!el.checkVisibility || el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) &&
+    el.getClientRects().length > 0;
+  const SKELETON =
+    '[aria-busy="true"],[class*="skeleton" i],[class*="shimmer" i],.placeholder-glow,.placeholder-wave,[data-skeleton]';
+  const busy = [...document.querySelectorAll(SKELETON)].find(shown);
+  const spinner = [...document.querySelectorAll('[role="progressbar"]:not([aria-valuenow])')].find(shown);
+  const describe = (el) => (el ? `${el.tagName.toLowerCase()}${el.getAttribute('aria-busy') === 'true' ? '[aria-busy=true]' : el.className && typeof el.className === 'string' ? `.${el.className.trim().split(/\s+/)[0]}` : ''}` : null);
+  return { busy: describe(busy), spinner: describe(spinner) };
+}
+
+/**
  * Collect everything the layout checks need, at scroll position 0, as plain data.
  * The checks themselves run in Node (src/checks.js) so they can be unit-tested.
  */
@@ -382,10 +399,24 @@ export function collectSnapshot() {
   function paints(e) {
     if (/^(IMG|VIDEO|CANVAS|IFRAME|svg|OBJECT|EMBED)$/.test(e.tagName)) return true;
     const s = style(e);
-    return rgba(s.backgroundColor)[3] >= 0.5 || (s.backgroundImage && s.backgroundImage !== 'none');
+    return rgba(s.backgroundColor)[3] >= 0.3 || (s.backgroundImage && s.backgroundImage !== 'none');
   }
 
   const disabledSel = '[disabled],[aria-disabled="true"]';
+  // Icon fonts put glyphs in Unicode's Private Use Areas; emoji are pictures. Neither is "text" for overlap or contrast.
+  const isIconText = (t) =>
+    /^[\uE000-\uF8FF\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}\s]+$/u.test(t) || /^(?:\p{Extended_Pictographic}|\u200D|\uFE0F|\s)+$/u.test(t);
+  // The form control a piece of text labels (floating and notched labels sit on top of their field on purpose).
+  const labelledControl = (p) => {
+    const label = p.closest('label');
+    if (label && label.control) return idOf(label.control);
+    const legend = p.closest('legend');
+    if (legend && legend.parentElement) {
+      const field = legend.parentElement.parentElement && legend.parentElement.parentElement.querySelector('input,textarea,select');
+      if (field) return idOf(field);
+    }
+    return -1;
+  };
 
   // ---- text items ----
   const texts = [];
@@ -440,6 +471,22 @@ export function collectSnapshot() {
           let tol;
           if (axis === 'x') {
             if (as.textOverflow === 'ellipsis' || s.textOverflow === 'ellipsis') continue; // intended truncation
+            // Carousels and sliders: a scroll-snap or carousel container, or text that fits its own block
+            // (a slide) while the whole block sits partly outside the clipper, is positioned content.
+            if ((as.scrollSnapType && as.scrollSnapType !== 'none') || /carousel|slide/i.test(a.getAttribute('aria-roledescription') || '')) continue;
+            let block = null;
+            for (let b = p; b && b !== a; b = b.parentElement) {
+              const d = style(b).display;
+              if (d !== 'inline' && d !== 'contents') {
+                block = b;
+                break;
+              }
+            }
+            if (block) {
+              const bb = block.getBoundingClientRect();
+              // ...but not a content-sized box (a flex item exactly as wide as its text is still overflowing text).
+              if (rect.x >= bb.left - 1 && rect.x + rect.w <= bb.right + 1 && bb.width > rect.w + 4) continue;
+            }
             over = Math.max(box.x - rect.x, rect.x + rect.w - (box.x + box.w));
             tol = 1;
           } else {
@@ -468,10 +515,13 @@ export function collectSnapshot() {
         const op = parseFloat(as.opacity);
         if (op < 1) alphaMul *= op;
       }
+      const icon = isIconText(text) || (text.length <= 2 && Boolean(p.closest('[aria-hidden="true"]')));
       texts.push({
         el: idOf(p),
         path: pathOf(p),
         text: text.slice(0, 120),
+        icon,
+        labelFor: labelledControl(p),
         rects,
         rect,
         vis: ctxInfo.vis,
@@ -488,6 +538,30 @@ export function collectSnapshot() {
         clip,
       });
     }
+  }
+
+  // Roughly the accessible name: aria-labelledby, aria-label, associated <label>, text, title, button value, placeholder.
+  function accessibleName(el) {
+    const clean = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+    const by = el.getAttribute('aria-labelledby');
+    if (by) {
+      const t = clean(by.split(/\s+/).map((id) => document.getElementById(id)?.innerText || '').join(' '));
+      if (t) return t.slice(0, 80);
+    }
+    const candidates = [
+      el.getAttribute('aria-label'),
+      el.labels && el.labels.length ? [...el.labels].map((l) => l.innerText).join(' ') : '',
+      el.innerText,
+      el.getAttribute('title'),
+      el.tagName === 'INPUT' && /^(button|submit|reset)$/.test(el.type) ? el.value : '',
+      el.getAttribute('placeholder'),
+      el.querySelector && el.querySelector('img[alt]')?.getAttribute('alt'),
+    ];
+    for (const c of candidates) {
+      const t = clean(c);
+      if (t) return isIconText(t) ? 'icon' : t.slice(0, 80);
+    }
+    return '';
   }
 
   // ---- interactive items ----
@@ -516,6 +590,10 @@ export function collectSnapshot() {
     }
     const bg = rgba(s.backgroundColor);
     const borderless = ['Top', 'Right', 'Bottom', 'Left'].every((k) => parseFloat(s[`border${k}Width`]) === 0);
+    // Does the control draw a box of its own? If not, only its text (checked as text) can overlap anything.
+    const paintsBox = bg[3] > 0.05 || s.backgroundImage !== 'none' || !borderless || (s.boxShadow && s.boxShadow !== 'none');
+    // An inline control that wraps has one rect per line; its bounding box would cover text in between.
+    const lineRects = s.display === 'inline' ? [...el.getClientRects()].filter((q) => q.width > 0.5 && q.height > 0.5).map(R) : [rect];
     interactives.push({
       el: idOf(el),
       path: pathOf(el),
@@ -526,17 +604,9 @@ export function collectSnapshot() {
       tag: el.tagName.toLowerCase(),
       role: el.getAttribute('role') || '',
       type: el.getAttribute('type') || '',
-      name: (
-        el.getAttribute('aria-label') ||
-        el.innerText ||
-        el.getAttribute('title') ||
-        el.value ||
-        el.getAttribute('placeholder') ||
-        ''
-      )
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 80),
+      name: accessibleName(el),
+      rects: lineRects,
+      paintsBox,
       inline,
       labelRect,
       transparent: bg[3] === 0 && s.backgroundImage === 'none' && borderless && !ownText && !el.innerText.trim(),

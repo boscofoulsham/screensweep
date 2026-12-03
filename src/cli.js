@@ -233,11 +233,17 @@ export function claimOutDir(outDir) {
   fs.writeFileSync(path.join(outDir, MARKER), 'This folder is written by screensweep. current/, shots/ and diff/ are replaced on every run.\n');
 }
 
-async function reachable(url) {
+/** Hide the password in a URL before it goes into a message. */
+export function redact(url) {
+  return String(url).replace(/^([a-z][a-z0-9+.-]*:\/\/)([^/@\s]*)@/i, (m, scheme, cred) => `${scheme}${cred.includes(':') ? `${cred.split(':')[0]}:***` : cred}@`);
+}
+
+async function reachable(url, creds = null) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 8000);
   try {
-    await fetch(url, { signal: ctrl.signal, redirect: 'manual' });
+    const headers = creds ? { authorization: `Basic ${Buffer.from(`${creds.username}:${creds.password}`).toString('base64')}` } : {};
+    await fetch(url, { signal: ctrl.signal, redirect: 'manual', headers });
     return null;
   } catch (e) {
     return e.name === 'AbortError' ? 'timed out after 8 s' : (e.cause && e.cause.code) || e.message;
@@ -269,6 +275,7 @@ async function sweepCommand(flags, io, { cwd, configOverride = null, label = nul
   // Routes: flag > config list (+ Expo Router discovery from appDir or ./app, ./src/app).
   let routes;
   let skippedRoutes = [];
+  const routeFiles = {};
   if (flags.routes !== undefined) {
     routes = listFlag(flags.routes);
     for (const r of routes) if (!r.startsWith('/')) throw new UsageError(`--routes entries must start with "/", got "${r}"`);
@@ -278,7 +285,10 @@ async function sweepCommand(flags, io, { cwd, configOverride = null, label = nul
     if (config.appDir && !fs.existsSync(appDir)) throw new UsageError(`"appDir" ${config.appDir} does not exist`);
     if (appDir) {
       const found = discoverRoutes(appDir, config.params);
-      for (const r of found.routes) if (!routes.includes(r.route)) routes.push(r.route);
+      for (const r of found.routes) {
+        if (!routes.includes(r.route)) routes.push(r.route);
+        routeFiles[r.route] = path.relative(cwd, path.join(appDir, r.file)).split(path.sep).join('/');
+      }
       skippedRoutes = found.skipped;
       for (const s of skippedRoutes) progress(`skipping ${s.pattern}: ${s.reason}`);
     }
@@ -306,17 +316,32 @@ async function sweepCommand(flags, io, { cwd, configOverride = null, label = nul
     } else {
       if (flags.serve !== undefined) {
         const dir = path.resolve(cwd, flags.serve);
-        if (!fs.existsSync(path.join(dir, 'index.html'))) throw new UsageError(`--serve ${flags.serve}: no index.html in that folder`);
+        if (!fs.existsSync(path.join(dir, 'index.html'))) {
+          if (fs.existsSync(path.join(dir, 'client')) && fs.existsSync(path.join(dir, 'server'))) {
+            throw new UsageError(
+              `--serve ${flags.serve}: this is an Expo export with web.output "server" (dist/client + dist/server), which needs a server to render pages. Either sweep the dev server (npx expo start --web, then --url http://localhost:8081), or set "web": {"output": "single"} (or "static") in app.json and run npx expo export --platform web again.`,
+            );
+          }
+          throw new UsageError(`--serve ${flags.serve}: no index.html in that folder`);
+        }
         server = await serveStatic(dir, { port: intFlag(flags.port, 'port', 0, 65535) ?? 0 });
         config.url = server.url;
       }
       if (!config.url) throw new UsageError('No URL: pass --url http://localhost:8081 (or set "url" in the config), or --serve <dir>.');
+      let parsed;
       try {
-        new URL(config.url);
+        parsed = new URL(config.url);
       } catch {
-        throw new UsageError(`"${config.url}" is not a valid URL`);
+        throw new UsageError(`"${redact(config.url)}" is not a valid URL`);
       }
-      const why = await reachable(config.url);
+      // HTTP basic auth in the URL (http://user:pass@host): sent as credentials, never printed.
+      if (parsed.username || parsed.password) {
+        config.httpCredentials = { username: decodeURIComponent(parsed.username), password: decodeURIComponent(parsed.password) };
+        parsed.username = '';
+        parsed.password = '';
+        config.url = parsed.toString().replace(/\/$/, '');
+      }
+      const why = await reachable(config.url, config.httpCredentials);
       if (why) {
         throw new UsageError(`Could not reach ${config.url} (${why}). Start your app first (for Expo: npx expo start --web) or pass --url / --serve.`);
       }
@@ -353,6 +378,8 @@ async function sweepCommand(flags, io, { cwd, configOverride = null, label = nul
       if (!ignored(full, config.ignore)) result.issues.push(full);
     }
     result.notes.push(...j.notes);
+    // Judge problems are shown even in CI logs: a silent failure would look like "no extra issues".
+    for (const n of j.notes) io.stderr.write(`screensweep: ${n}\n`);
   }
 
   const report = buildReport({
@@ -361,6 +388,7 @@ async function sweepCommand(flags, io, { cwd, configOverride = null, label = nul
       driver: config.driver,
       url: label ?? config.url,
       routes,
+      routeFiles,
       skippedRoutes,
       states: states.map((s) => s.id),
       flows: config.driver === 'web' ? config.flows.map((f) => f.name) : [],

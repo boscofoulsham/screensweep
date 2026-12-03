@@ -187,3 +187,109 @@ test('runLayoutChecks respects disabled checks', () => {
   config.checks.contrast = false;
   assert.equal(runLayoutChecks(s, config).issues.length, 0);
 });
+
+// ---- Round 1 review regressions ----
+import { PNG } from 'pngjs';
+import { sampleBackground, inkRect } from '../src/checks.js';
+
+test('overlap: lines whose glyph boxes only touch are not an overlap (Expo tab icon + label, MUI notch)', () => {
+  // Two 16px lines whose content-area rects overlap by 4px: the ink does not.
+  const s = snap({ elements: [el('body'), el('a'), el('b')], texts: [text(1, 'Upper line', R(0, 100, 120, 19)), text(2, 'Lower line', R(0, 115, 120, 19))] });
+  assert.deepEqual(checkOverlap(s), []);
+  assert.ok(inkRect(R(0, 0, 10, 19), 16).h < 19);
+});
+
+test('overlap: icon-font glyphs, labels on their own field, field adornments and box-less controls are skipped', () => {
+  const s = snap({
+    elements: [el('body'), el('icon'), el('label'), el('input'), el('a.link'), el('button.eye'), el('p')],
+    texts: [
+      text(1, '', R(10, 10, 24, 24), { icon: true }),
+      text(6, 'Tab One', R(10, 20, 60, 16)),
+      text(2, 'Shop', R(14, 92, 40, 16), { labelFor: 3 }),
+      text(5, '◉', R(300, 110, 16, 16)),
+    ],
+    interactives: [
+      control(3, 'Shop', R(0, 100, 343, 56), { tag: 'input' }),
+      control(4, 'terms of service', R(0, 20, 300, 40), { paintsBox: false }),
+    ],
+  });
+  assert.deepEqual(checkOverlap(s), []);
+});
+
+test('overlap: an inline link that wraps uses one rect per line, not its bounding box', () => {
+  const s = snap({
+    elements: [el('body'), el('a.terms'), el('a.privacy')],
+    interactives: [
+      control(1, 'terms of service', R(200, 0, 175, 20), { rects: [R(200, 0, 175, 20), R(0, 22, 60, 20)], paintsBox: true }),
+      control(2, 'privacy policy', R(120, 22, 100, 20), { paintsBox: true }),
+    ],
+  });
+  assert.deepEqual(checkOverlap(s), []);
+});
+
+test('overflow: a few px shaved off the bottom of the letters is low, real clipping stays high', () => {
+  const s = snap({
+    elements: [el('body'), el('.tab'), el('.pill')],
+    texts: [
+      text(1, 'Tab One', R(0, 0, 60, 20), { fontSize: 14, clip: { axis: 'y', by: 1, over: 6, box: R(0, 0, 60, 14) } }),
+      text(2, 'Notifications paused today', R(0, 30, 100, 80), { fontSize: 19, clip: { axis: 'y', by: 2, over: 17, box: R(0, 30, 100, 63) } }),
+    ],
+  });
+  const issues = checkOverflow(s);
+  assert.deepEqual(issues.map((i) => i.severity), ['low', 'high']);
+  assert.match(issues[0].message, /edge of "Tab One" is clipped by 6px/);
+});
+
+function pngWith(w, h, paint) {
+  const p = new PNG({ width: w, height: h });
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) p.data.set([...paint(x, y), 255], (y * w + x) * 4);
+  return p;
+}
+
+test('contrast: the background is read from the pixels, so a sibling banner behind the text counts', () => {
+  // White text over a dark blue banner that is NOT an ancestor (ancestors say transparent over a white canvas).
+  const png = pngWith(200, 60, (x, y) => (y >= 10 && y < 30 && x >= 10 && x < 60 && (x + y) % 3 === 0 ? [255, 255, 255] : [30, 58, 138]));
+  const s = snap({ elements: [el('body'), el('h1')], texts: [text(1, 'Profile', R(10, 10, 50, 20), { fg: [255, 255, 255, 1] })] });
+  assert.equal(checkContrast(s).issues.length, 1, 'ancestors alone get it wrong (white on white)');
+  assert.deepEqual(checkContrast(s, { png }).issues, [], 'pixels see the dark banner');
+  const bg = sampleBackground(png, [R(10, 10, 50, 20)], [255, 255, 255]);
+  assert.ok(bg.uniform);
+  assert.deepEqual(bg.bg.map(Math.round), [30, 58, 138]);
+});
+
+test('contrast: a varied background is at most low, with a scrim fix', () => {
+  const png = pngWith(200, 60, (x) => (x < 35 ? [190, 190, 190] : [20, 20, 20]));
+  const s = snap({ elements: [el('body'), el('h1')], texts: [text(1, 'Over a photo', R(10, 10, 50, 20), { fg: [255, 255, 255, 1] })] });
+  const { issues } = checkContrast(s, { png });
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].severity, 'low');
+  assert.match(issues[0].message, /varied background/);
+  assert.match(issues[0].fix, /scrim/);
+});
+
+test('contrast severity: medium below 3:1 for real copy; low for 3-4.5:1 and for 1-2 character text', () => {
+  const s = snap({
+    elements: [el('body'), el('a'), el('b'), el('c')],
+    texts: [
+      text(1, 'Inactive tab', R(0, 0, 100, 20), { fg: [142, 142, 143, 1] }), // 3.3:1
+      text(2, 'RK', R(0, 30, 30, 20), { fg: [255, 255, 255, 1], layers: [[189, 189, 189, 1]] }), // 1.9:1, initials
+      text(3, 'Faint copy', R(0, 60, 100, 20), { fg: [200, 200, 200, 1] }), // 1.7:1
+    ],
+  });
+  const sev = Object.fromEntries(checkContrast(s).issues.map((i) => [i.text, i.severity]));
+  assert.deepEqual(sev, { 'Inactive tab': 'low', RK: 'low', 'Faint copy': 'medium' });
+});
+
+test('contrast: one issue per colour pair even when large and normal text share it', () => {
+  const s = snap({
+    elements: [el('body'), el('h1'), el('p')],
+    texts: [text(1, 'Big title', R(0, 0, 100, 30), { fg: [255, 255, 255, 1], fontSize: 28 }), text(2, 'Small text', R(0, 40, 100, 20), { fg: [255, 255, 255, 1] })],
+  });
+  assert.equal(checkContrast(s).issues.length, 1);
+});
+
+test('console: a missing favicon is low, not an app error', () => {
+  const [i] = consoleIssues([{ type: 'console', text: 'Failed to load resource: the server responded with a status of 404 (Not Found)', location: 'http://x/favicon.ico' }]);
+  assert.equal(i.severity, 'low');
+  assert.match(i.fix, /favicon/);
+});

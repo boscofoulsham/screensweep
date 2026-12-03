@@ -34,7 +34,7 @@ test('demo: finds every planted bug, in the right states, with a readable report
   assert.ok(all8(find('/profile', 'overlap', /"Alexandra Montgomery-Smith" and "PRO" overlap/)));
   const stats = find('/profile', 'overflow', /41px past the right edge of the 375px-wide screen/);
   assert.deepEqual(stats.states.sort(), ['dark/small/default-text', 'dark/small/large-text', 'light/small/default-text', 'light/small/large-text'], 'stats row only overflows small phones');
-  const pill = find('/settings', 'overflow', /"Notifications paused" is cut off vertically/);
+  const pill = find('/settings', 'overflow', /"Notifications paused today" is cut off vertically/);
   assert.ok(pill.states.every((s) => s.endsWith('/large-text')) && pill.states.length === 4, 'pill only clips with large text');
   assert.ok(all8(find('/settings', 'cutoff', /hidden under the header pinned to the top/)));
   const hint = find('/settings', 'contrast', /#3a3a3a on #121212/);
@@ -54,7 +54,9 @@ test('demo: finds every planted bug, in the right states, with a readable report
     assert.ok(report.issues.some((i) => i.check === c), `check ${c} fired`);
   }
   // And nothing unplanned.
-  assert.equal(issues.length, 14, issues.map((i) => `${i.screen} ${i.check}: ${i.message}`).join('\n'));
+  // 14 planted bugs, plus a low note that the name's background is not uniform (the PRO badge sits on it).
+  assert.ok(find('/profile', 'contrast', /"Alexandra Montgomery-Smith" sits on a varied background/).severity === 'low');
+  assert.equal(issues.length, 15, issues.map((i) => `${i.screen} ${i.check}: ${i.message}`).join('\n'));
   // report.md: grouped by screen, then states, with fixes and crops.
   assert.match(md, /## \/profile\n\n### All 8 states/);
   assert.match(md, /### dark\/small\/default-text, dark\/small\/large-text, dark\/large\/default-text, dark\/large\/large-text/);

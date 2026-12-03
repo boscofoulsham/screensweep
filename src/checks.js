@@ -30,10 +30,14 @@ export function checkOverflow(snap) {
   }
   for (const t of byClipper.values()) {
     const horiz = t.clip.axis === 'x';
+    // Less than half a letter height shaved off the top or bottom: still readable, so only low.
+    const shaved = !horiz && t.clip.over < 0.5 * (t.fontSize || 16);
     issues.push({
       check: 'overflow',
-      severity: 'high',
-      message: `Text "${truncate(t.text, 50)}" is cut off ${horiz ? 'horizontally' : 'vertically'} by ${t.clip.over}px (its container hides the overflow).`,
+      severity: shaved ? 'low' : 'high',
+      message: shaved
+        ? `The edge of "${truncate(t.text, 50)}" is clipped by ${t.clip.over}px (part of the letters is hidden by its container).`
+        : `Text "${truncate(t.text, 50)}" is cut off ${horiz ? 'horizontally' : 'vertically'} by ${t.clip.over}px (its container hides the overflow).`,
       selector: sel(snap, t.clip.by),
       text: truncate(t.text, 80),
       rect: unionRect(t.clip.box, t.rect),
@@ -62,18 +66,34 @@ export function checkOverflow(snap) {
   return issues;
 }
 
+/**
+ * Approximate ink box of one line of text: the Range rect is the font's content area (ascent + descent),
+ * which has empty space above the tallest letters and below the descenders. Trim it so lines that
+ * merely touch do not count as overlapping.
+ */
+export function inkRect(r, fontSize = 16) {
+  const top = Math.min(0.18 * fontSize, r.h * 0.25);
+  const bottom = Math.min(0.12 * fontSize, r.h * 0.2);
+  return { x: r.x, y: r.y + top, w: r.w, h: Math.max(1, r.h - top - bottom) };
+}
+
 function overlapItems(snap) {
   const items = [];
   for (const t of snap.texts) {
-    if (t.occluded === true) continue;
+    if (t.occluded === true || t.icon) continue; // icon-font glyphs and emoji are pictures, not text
     for (const r of t.rects) {
-      const v = intersect(r, t.vis);
-      if (v) items.push({ kind: 'text', el: t.el, path: t.path, rect: v, fixed: t.fixed, label: t.text, transparent: false });
+      const v = intersect(inkRect(r, t.fontSize), t.vis);
+      if (v) items.push({ kind: 'text', el: t.el, path: t.path, rect: v, fixed: t.fixed, label: t.text, transparent: false, fontSize: t.fontSize, labelFor: t.labelFor ?? -1 });
     }
   }
   for (const i of snap.interactives) {
     if (i.occluded === true) continue;
-    items.push({ kind: 'control', el: i.el, path: i.path, rect: i.vis, fixed: i.fixed, label: i.name, transparent: i.transparent });
+    // A control that draws no box of its own (a plain link, a borderless field) is represented by its text.
+    if (i.paintsBox === false) continue;
+    for (const r of i.rects || [i.rect]) {
+      const v = intersect(r, i.vis);
+      if (v) items.push({ kind: 'control', el: i.el, path: i.path, rect: v, fixed: i.fixed, label: i.name, transparent: i.transparent, fontSize: null, labelFor: -1, field: /^(input|textarea|select)$/.test(i.tag) });
+    }
   }
   return items;
 }
@@ -102,10 +122,16 @@ export function checkOverlap(snap) {
       if ((a.fixed >= 0) !== (b.fixed >= 0) || inBar(a) !== inBar(b)) continue;
       // A transparent, textless control stretched over content (a "stretched link") is intended.
       if ((a.transparent && contains(a.rect, b.rect)) || (b.transparent && contains(b.rect, a.rect))) continue;
+      // Adornments inside a text field (a show-password button, a unit, a clear icon) sit in its box by design.
+      if ((a.field && b.kind === 'text' && contains(a.rect, b.rect)) || (b.field && a.kind === 'text' && contains(b.rect, a.rect))) continue;
+      // A floating or notched label sits on its own form field by design.
+      if ((a.labelFor >= 0 && a.labelFor === b.el) || (b.labelFor >= 0 && b.labelFor === a.el)) continue;
       const x = intersect(a.rect, b.rect);
       if (!x || x.w < 3 || x.h < 3) continue;
       const minH = Math.min(a.rect.h, b.rect.h);
-      if (x.h < 0.25 * minH) continue; // glyph boxes of tightly spaced lines touching
+      const fonts = [a.fontSize, b.fontSize].filter(Boolean);
+      const minFont = fonts.length ? Math.min(...fonts) : minH;
+      if (x.h < 0.25 * minH || x.h < 0.3 * minFont) continue; // ink of neighbouring lines touching
       if (area(x) < 0.2 * Math.min(area(a.rect), area(b.rect))) continue;
       const pair = [a.el, b.el].sort((p, q) => p - q).join('|');
       if (seen.has(pair)) continue;
@@ -225,27 +251,118 @@ export function suggestColour(fg, bg, target) {
   return toHex(towards);
 }
 
-/** WCAG AA text contrast against the effective background. */
-export function checkContrast(snap) {
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+function distToSegment(p, a, b) {
+  const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const len2 = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2 || 1;
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / len2));
+  return dist(p, [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t]);
+}
+
+/**
+ * What is actually painted behind a run of text? Read the screenshot pixels inside the text's line
+ * boxes, drop the glyph pixels (close to the text colour) and the anti-aliasing between glyph and
+ * background, and look at what is left. Works whatever paints the background (an ancestor, a sibling
+ * banner, an image, a gradient). Returns null when there are too few pixels to judge.
+ * @returns {{bg: number[], others: number[][], uniform: boolean} | null}
+ */
+export function sampleBackground(png, rects, fg, scale = 1) {
+  const bins = new Map();
+  let total = 0;
+  for (const r of rects) {
+    const x0 = Math.max(0, Math.floor(r.x * scale));
+    const y0 = Math.max(0, Math.floor(r.y * scale));
+    const x1 = Math.min(png.width, Math.ceil((r.x + r.w) * scale));
+    const y1 = Math.min(png.height, Math.ceil((r.y + r.h) * scale));
+    const step = Math.max(1, Math.floor(Math.sqrt(((x1 - x0) * (y1 - y0)) / 6000)));
+    for (let y = y0; y < y1; y += step) {
+      for (let x = x0; x < x1; x += step) {
+        const i = (y * png.width + x) * 4;
+        const c = [png.data[i], png.data[i + 1], png.data[i + 2]];
+        const key = ((c[0] >> 4) << 8) | ((c[1] >> 4) << 4) | (c[2] >> 4);
+        let b = bins.get(key);
+        if (!b) bins.set(key, (b = { n: 0, sum: [0, 0, 0] }));
+        b.n++;
+        b.sum[0] += c[0];
+        b.sum[1] += c[1];
+        b.sum[2] += c[2];
+        total++;
+      }
+    }
+  }
+  if (total < 12) return null;
+  const list = [...bins.values()].map((b) => ({ n: b.n, c: b.sum.map((v) => v / b.n) })).sort((a, b) => b.n - a.n);
+  const notText = list.filter((b) => dist(b.c, fg) > 48);
+  if (!notText.length) return null;
+  const dominant = notText[0];
+  // Anti-aliased edge pixels sit on the line between text colour and background.
+  const solid = notText.filter((b) => b === dominant || distToSegment(b.c, fg, dominant.c) > 24);
+  const solidTotal = solid.reduce((a, b) => a + b.n, 0);
+  if (dominant.n < 8) return null;
+  const others = solid.filter((b) => b !== dominant && b.n >= 0.15 * solidTotal).map((b) => b.c);
+  return { bg: dominant.c, others, uniform: dominant.n / solidTotal >= 0.7 };
+}
+
+/**
+ * WCAG AA text contrast. With a screenshot, the background is measured from the pixels behind the text;
+ * without one (unit tests), it is composited from the ancestors' background colours.
+ * Severity: medium when the ratio is below 3:1 (fails even the large-text minimum) for real copy;
+ * low between 3:1 and 4.5:1, for 1-2 character text (initials, counts), and when the background varies.
+ */
+export function checkContrast(snap, { png = null, scale = 1 } = {}) {
   const groups = new Map();
   let skippedImages = 0;
   for (const t of snap.texts) {
-    if (t.disabled) continue;
-    if (t.bgImage) {
-      skippedImages++;
-      continue;
-    }
+    if (t.disabled || t.icon) continue;
     const alpha = t.fg[3] * t.alphaMul;
     if (alpha < 0.1) continue;
-    const bg = effectiveBackground(t.layers, snap.canvas);
-    const fg = blend([t.fg[0], t.fg[1], t.fg[2], alpha], bg);
-    const ratio = contrastRatio(fg, bg);
+    let bg = null;
+    let varied = null;
+    // Emoji are coloured pictures: their pixels would look like a varied background, so use the ancestors instead.
+    const hasEmoji = /\p{Extended_Pictographic}/u.test(t.text);
+    if (png && t.occluded !== true && !hasEmoji) {
+      const lines = t.rects.map((r) => intersect(r, t.vis)).filter(Boolean);
+      const sample = lines.length ? sampleBackground(png, lines, t.fg, scale) : null;
+      if (sample) {
+        // Prefer the exact colour from the styles when the pixels agree with it (pixel means are a bit noisy).
+        const css = t.bgImage ? null : effectiveBackground(t.layers, snap.canvas);
+        bg = css && Math.hypot(css[0] - sample.bg[0], css[1] - sample.bg[1], css[2] - sample.bg[2]) <= 16 ? css : [...sample.bg.map(Math.round), 1];
+        if (!sample.uniform) varied = sample.others.map((c) => [...c.map(Math.round), 1]);
+      }
+    }
+    if (!bg) {
+      if (t.bgImage) {
+        skippedImages++;
+        continue;
+      }
+      bg = effectiveBackground(t.layers, snap.canvas);
+    }
     const large = isLargeText(t.fontSize, t.fontWeight);
     const need = large ? 3 : 4.5;
+    // Against a varied background, judge by the worst significant colour behind the text.
+    let worstBg = bg;
+    let fg = blend([t.fg[0], t.fg[1], t.fg[2], alpha], bg);
+    let ratio = contrastRatio(fg, bg);
+    for (const o of varied || []) {
+      const f = blend([t.fg[0], t.fg[1], t.fg[2], alpha], o);
+      const r = contrastRatio(f, o);
+      if (r < ratio) {
+        ratio = r;
+        fg = f;
+        worstBg = o;
+      }
+    }
     if (ratio >= need - 0.005) continue;
-    const k = `${toHex(fg)}|${toHex(bg)}|${need}`;
-    if (!groups.has(k)) groups.set(k, { t, fg, bg, ratio, need, count: 0 });
-    groups.get(k).count++;
+    const short = t.text.replace(/\s/g, '').length <= 2;
+    const severity = !varied && !short && ratio < 3 ? 'medium' : 'low';
+    const k = `${toHex(fg)}|${toHex(worstBg)}`;
+    const g = groups.get(k);
+    if (!g) groups.set(k, { t, fg, bg: worstBg, ratio, need, count: 1, severity, varied: Boolean(varied) });
+    else {
+      g.count++;
+      if (severity === 'medium') g.severity = 'medium';
+      if (need > g.need) Object.assign(g, { t, need });
+    }
   }
   const issues = [];
   for (const [k, g] of groups) {
@@ -254,13 +371,17 @@ export function checkContrast(snap) {
     const suggestion = suggestColour(g.fg, g.bg, g.need);
     issues.push({
       check: 'contrast',
-      severity: 'medium',
-      message: `Text "${truncate(g.t.text, 40)}" has contrast ${g.ratio.toFixed(2)}:1 (${toHex(g.fg)} on ${toHex(g.bg)}); WCAG AA needs ${g.need}:1${more}.`,
+      severity: g.severity,
+      message: g.varied
+        ? `Text "${truncate(g.t.text, 40)}" sits on a varied background (an image or gradient); against its darkest/lightest part the contrast is ${g.ratio.toFixed(2)}:1 (${toHex(g.fg)} on ${toHex(g.bg)}), WCAG AA needs ${g.need}:1. Check it by eye${more}.`
+        : `Text "${truncate(g.t.text, 40)}" has contrast ${g.ratio.toFixed(2)}:1 (${toHex(g.fg)} on ${toHex(g.bg)}); WCAG AA needs ${g.need}:1${more}.`,
       selector: s,
       text: truncate(g.t.text, 80),
       rect: g.t.rect,
       key: `contrast|${k}`,
-      fix: `Change the text colour of \`${s}\` to about ${suggestion} (or change its background) so it reaches ${g.need}:1 against ${toHex(g.bg)}.`,
+      fix: g.varied
+        ? `Make "${truncate(g.t.text, 30)}" readable over the whole background: add a scrim or text shadow behind \`${s}\`, or move it onto a solid area.`
+        : `Change the text colour of \`${s}\` to about ${suggestion} (or change its background) so it reaches ${g.need}:1 against ${toHex(g.bg)}.`,
     });
   }
   const notes = skippedImages ? [`contrast: skipped ${skippedImages} text run(s) drawn over a background image or gradient`] : [];
@@ -268,7 +389,7 @@ export function checkContrast(snap) {
 }
 
 /** Run every enabled layout check on a snapshot. */
-export function runLayoutChecks(snap, config) {
+export function runLayoutChecks(snap, config, { png = null, scale = 1 } = {}) {
   const on = (id) => config.checks[id] !== false;
   const issues = [];
   const notes = [];
@@ -277,7 +398,7 @@ export function runLayoutChecks(snap, config) {
   if (on('cutoff')) issues.push(...checkCutoff(snap));
   if (on('tap-target')) issues.push(...checkTapTargets(snap, config.tapTarget));
   if (on('contrast')) {
-    const c = checkContrast(snap);
+    const c = checkContrast(snap, { png, scale });
     issues.push(...c.issues);
     notes.push(...c.notes);
   }
@@ -295,17 +416,21 @@ export function consoleIssues(events) {
     seen.add(key);
     const isCrash = e.type === 'pageerror';
     const isLoad = e.type === 'load';
+    // The browser asks for /favicon.ico on its own; a missing one is not an app error (and native apps have none).
+    const favicon = /\/favicon\.ico(\?|$)/.test(e.location || '');
     issues.push({
       check: 'console-error',
-      severity: isCrash || isLoad ? 'high' : 'medium',
+      severity: favicon ? 'low' : isCrash || isLoad ? 'high' : 'medium',
       message: isLoad ? msg : isCrash ? `Uncaught error: ${truncate(msg, 200)}` : `console.error: ${truncate(msg, 200)}`,
       selector: null,
       text: truncate(msg, 120),
       rect: null,
       key,
-      fix: isLoad
+      fix: favicon
+        ? 'Add a favicon (or a <link rel="icon">) so the browser stops requesting a missing /favicon.ico; harmless otherwise.'
+        : isLoad
         ? 'Make sure this route exists and renders (check the router file and the dev server output).'
-        : `Fix the cause of "${truncate(msg, 80)}"${e.location ? ` (${e.location})` : ''} on this screen; do not just silence the log.`,
+        : `Fix the cause of "${truncate(msg, 80)}"${e.location ? ` (thrown at ${e.location})` : ''} on this screen; do not just silence the log.`,
     });
   }
   return issues;

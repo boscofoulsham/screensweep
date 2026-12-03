@@ -10,6 +10,7 @@
 //   - `simctl openurl booted <url>` and `simctl boot <udid>`: https://nshipster.com/simctl/
 //   - `simctl status_bar <device> override --time 9:41 …`:
 //       https://www.jessesquires.com/blog/overriding-status-bar-settings-ios-simulator/
+//   - `simctl status_bar <udid> clear`: the simctl crate, https://docs.rs/crate/simctl/latest/source/src/status_bar.rs
 //   - Expo Router deep links: myapp://path in a development build, exp://127.0.0.1:8081/--/path in Expo Go:
 //       https://docs.expo.dev/linking/into-your-app/
 import { execFile } from 'node:child_process';
@@ -210,11 +211,12 @@ export async function sweepIos({ config, routes, states, outDir, driver, log = (
             issues.push({
               ...base,
               check: 'flicker',
-              severity: 'high',
+              // Spinners and looping animations also change frame to frame, so pixels alone are weaker evidence.
+              severity: 'medium',
               message: `Screen changed and then changed back while idle (frames ${h.a + 1} → ${h.b + 1} → ${h.back + 1}, ${ios.captureInterval} ms apart).`,
               key: 'flicker|image',
               frames: [frames[h.a], frames[h.b], frames[h.back]],
-              fix: 'Compare the listed frames: something renders one state, switches, then switches back. Render one stable state until the data is final.',
+              fix: 'Compare the listed frames. If something renders one state, switches, then switches back, render one stable state until the data is final. If the difference is only a spinner or a looping animation, ignore this (add an ignore rule for the route).',
             });
           }
         }

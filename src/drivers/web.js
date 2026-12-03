@@ -4,7 +4,7 @@
 //   https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-setFontSizes
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { timelineInit, textScaleInit, domQuietFor, collectSnapshot, pageNow, readTimeline, readIdentity, fontsReady } from '../inpage.js';
+import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, pageNow, readTimeline, readIdentity, fontsReady } from '../inpage.js';
 import { UsageError, sleep } from '../util.js';
 
 const CHROME_CANDIDATES = [
@@ -55,6 +55,22 @@ export async function launchBrowser({ chromePath = null, launcher = chromium } =
 
 const TRACKED = new Set(['document', 'script', 'stylesheet', 'fetch', 'xhr', 'image', 'font']);
 
+const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Case-sensitive whole-word match: "Vegetarian" matches "Diet: Vegetarian" but not "Set vegetarian" or "Vegetarians". */
+export function wordRegExp(text) {
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(String(text).replace(/\s+/g, ' ').trim())}(?![\\p{L}\\p{N}_])`, 'u');
+}
+
+/** The same rule as isVisible(), for plain strings (used on the recorded text timeline). */
+export function textMatches(target, s) {
+  const mode = target.match || 'word';
+  const t = String(target.text).replace(/\s+/g, ' ').trim();
+  const v = String(s).replace(/\s+/g, ' ').trim();
+  if (mode === 'exact') return v === t;
+  if (mode === 'substring') return v.toLowerCase().includes(t.toLowerCase());
+  return wordRegExp(t).test(v);
+}
+
 export class WebDriver {
   constructor(browser, config) {
     this.browser = browser;
@@ -76,6 +92,7 @@ export class WebDriver {
       reducedMotion: 'no-preference',
       locale: 'en-GB',
       timezoneId: 'UTC',
+      ...(c.httpCredentials ? { httpCredentials: c.httpCredentials } : {}),
     });
     await context.addInitScript(timelineInit, { interval: c.burst.interval });
     if (state.largeText) await context.addInitScript(textScaleInit, c.largeTextScale);
@@ -92,15 +109,29 @@ export class WebDriver {
       const scale = this.config.largeTextScale;
       await cdp.send('Page.setFontSizes', { fontSizes: { standard: Math.round(16 * scale), fixed: Math.round(13 * scale) } });
     }
-    const track = { events: [], inflight: new Set(), lastNet: Date.now() };
+    const track = { events: [], inflight: new Set(), lastNet: Date.now(), navs: [] };
     page.__ss = track;
+    // Every main-frame navigation (including history.pushState and redirects), for redirect-loop detection.
+    page.on('framenavigated', (f) => {
+      if (f === page.mainFrame()) track.navs.push({ t: Date.now(), url: f.url() });
+    });
+    page.on('domcontentloaded', () => {
+      track.lastTapped = null; // a new document: the old element handle is gone
+    });
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
         const loc = msg.location();
-        track.events.push({ type: 'console', text: msg.text(), location: loc && loc.url ? `${loc.url}:${loc.lineNumber}` : null });
+        // Chrome fetches /favicon.ico by itself, once per context and at a time of its choosing; a missing
+        // one is not an app error and would make results depend on timing, so it is left out.
+        if (loc && /\/favicon\.ico(\?|$)/.test(loc.url || '')) return;
+        track.events.push({ type: 'console', text: msg.text(), location: loc && loc.url ? (loc.lineNumber ? `${loc.url}:${loc.lineNumber}` : loc.url) : null });
       }
     });
-    page.on('pageerror', (err) => track.events.push({ type: 'pageerror', text: `${err.name}: ${err.message}` }));
+    page.on('pageerror', (err) => {
+      // Top stack frame, so the fix can point at a file and line.
+      const frame = /\(?((?:https?|file):\/\/[^\s)]+:\d+:\d+)\)?/.exec(String(err.stack || '').split('\n').slice(1).join('\n'));
+      track.events.push({ type: 'pageerror', text: `${err.name}: ${err.message}`, location: frame ? frame[1] : null });
+    });
     page.on('request', (r) => {
       if (!TRACKED.has(r.resourceType())) return;
       track.inflight.add(r);
@@ -121,19 +152,27 @@ export class WebDriver {
     return e;
   }
 
-  /** Wait for fonts, the network and the DOM to go quiet. Returns false if it timed out. */
+  /**
+   * Wait for fonts, the network and the DOM to go quiet, and for loading markers (aria-busy, skeletons)
+   * to go away; an indeterminate spinner is waited for at most settle.spinnerTimeout.
+   * Returns {settled, busy}: busy names the loading marker still showing when the cap was reached.
+   */
   async settle(page) {
-    const { quiet, timeout } = this.config.settle;
+    const { quiet, timeout, spinnerTimeout } = this.config.settle;
     const start = Date.now();
     await page.evaluate(fontsReady).catch(() => {});
+    let busy = null;
     while (Date.now() - start < timeout) {
       const domQuiet = await page.evaluate(domQuietFor, quiet).catch(() => true);
       const t = page.__ss;
       const netQuiet = t.inflight.size === 0 && Date.now() - t.lastNet >= quiet;
-      if (domQuiet && netQuiet) return true;
+      const b = await page.evaluate(busyState).catch(() => ({ busy: null, spinner: null }));
+      busy = b.busy;
+      const spinnerOk = !b.spinner || Date.now() - start >= spinnerTimeout;
+      if (domQuiet && netQuiet && !b.busy && spinnerOk) return { settled: true, busy: null };
       await sleep(40);
     }
-    return false;
+    return { settled: false, busy };
   }
 
   /**
@@ -203,8 +242,37 @@ export class WebDriver {
     }
   }
 
+  /**
+   * For `expect`: is the target visible? Text targets match by `target.match`:
+   * "word" (default: case-sensitive, whole words, anywhere in an element's text), "exact" (the
+   * element's whole text, whitespace normalised) or "substring" (case-insensitive, anywhere).
+   * Text inside the control the flow last tapped never counts (a "Set vegetarian" button must not
+   * satisfy an expect for "Vegetarian").
+   */
   async isVisible(page, target) {
-    return (await this.locate(page, target)) !== null;
+    if (!target.text) return (await this.locate(page, target)) !== null;
+    const mode = target.match || 'word';
+    let loc;
+    if (mode === 'exact') loc = page.getByText(target.text, { exact: true });
+    else if (mode === 'substring') loc = page.getByText(target.text);
+    else loc = page.getByText(wordRegExp(target.text));
+    const count = (t) =>
+      loc.filter({ visible: true }).evaluateAll((els, h) => els.filter((e) => !(h && h.isConnected && (h === e || h.contains(e)))).length, t);
+    let n;
+    try {
+      n = await count(page.__ss.lastTapped || null);
+    } catch {
+      // The tapped element belonged to a previous document (reload, navigation): nothing to exclude.
+      page.__ss.lastTapped = null;
+      n = await count(null).catch(() => 0);
+    }
+    return n > 0;
+  }
+
+  /** Remember the element a flow is about to tap (see isVisible). */
+  async rememberTap(page, loc) {
+    page.__ss.lastTapped = await loc.elementHandle().catch(() => null);
+    page.__ss.lastTappedText = await loc.evaluate((e) => (e.closest('button,a,[role="button"]') || e).innerText.replace(/\s+/g, ' ').trim()).catch(() => '');
   }
 
   async close() {

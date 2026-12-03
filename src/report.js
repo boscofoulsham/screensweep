@@ -4,6 +4,7 @@ import path from 'node:path';
 import { SEVERITY_RANK, SEVERITIES, writeFileSafe, relPath } from './util.js';
 
 export const REPORT_VERSION = 1;
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Known-issue fingerprints accepted with `screensweep baseline`. */
 export function loadKnown(outDir) {
@@ -31,8 +32,10 @@ export function failing(issues, failOn) {
 export function buildReport({ meta, result, known, failOn }) {
   const order = (a, b) =>
     SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] || a.screen.localeCompare(b.screen) || a.check.localeCompare(b.check);
+  const files = meta.routeFiles || {};
+  const withSource = (x) => (files[x.path] ? { ...x, sourceFile: files[x.path] } : x);
   const issues = result.issues
-    .map((i) => ({ ...i, isNew: !known.has(i.fingerprint) }))
+    .map((i) => ({ ...withSource(i), isNew: !known.has(i.fingerprint) }))
     .sort(order)
     .map((i, n) => ({ id: n + 1, ...i }));
   const newOnes = issues.filter((i) => i.isNew);
@@ -61,7 +64,7 @@ export function buildReport({ meta, result, known, failOn }) {
       failing: fails.length,
       exitCode: fails.length ? 1 : 0,
     },
-    screens: result.screens,
+    screens: result.screens.map(withSource),
     issues,
     notes: result.notes || [],
   };
@@ -103,7 +106,8 @@ export function renderMarkdown(report, outDir) {
   }
   const allStates = report.states;
   for (const [screen, list] of byScreen) {
-    L.push(`## ${screen}${list[0].path && list[0].path !== screen ? ` (${list[0].path})` : ''}`, '');
+    const src = list.find((i) => i.sourceFile)?.sourceFile;
+    L.push(`## ${screen}${list[0].path && list[0].path !== screen ? ` (${list[0].path})` : ''}${src ? ` · source: \`${src}\`` : ''}`, '');
     // Merge the same issue across states.
     const merged = new Map();
     for (const i of list) {
@@ -160,7 +164,7 @@ export function renderSummary(report, paths, c, { demo = false } = {}) {
   const L = [];
   const secs = (report.durationMs / 1000).toFixed(1);
   L.push(
-    `screensweep ${report.version}: checked ${s.screensChecked} screen×state combinations (${report.routes.length} routes × ${report.states.length} states${report.flows.length ? `, plus ${report.flows.length} flows` : ''}) in ${secs}s`,
+    `screensweep ${report.version}: checked ${s.screensChecked} screen×state combinations (${plural(report.routes.length, 'route')} × ${plural(report.states.length, 'state')}${report.flows.length ? `, plus ${plural(report.flows.length, 'flow')}` : ''}) in ${secs}s`,
   );
   L.push('');
   const paint = { high: c.red, medium: c.yellow, low: c.dim };
@@ -194,15 +198,15 @@ export function renderSummary(report, paths, c, { demo = false } = {}) {
     L.push('');
   }
   L.push(`Report: ${relPath(paths.md)}  (JSON: ${relPath(paths.json)})`);
-  const plural = s.failing === 1 ? '' : 's';
+  const fs_ = s.failing === 1 ? '' : 's';
   if (demo) {
     L.push(
       s.failing
-        ? `"screensweep run" would exit 1 here (${s.failing} new issue${plural} at ${report.failOn} or above); the demo itself exits 0.`
+        ? `"screensweep run" would exit 1 here (${s.failing} new issue${fs_} at ${report.failOn} or above); the demo itself exits 0.`
         : `"screensweep run" would exit 0 here (no new issues at ${report.failOn} or above).`,
     );
   } else if (report.failOn === 'none') L.push('Exit 0 (--fail-on none).');
-  else if (s.failing) L.push(c.red(`Exit 1: ${s.failing} new issue${plural} at ${report.failOn} or above.`));
+  else if (s.failing) L.push(c.red(`Exit 1: ${s.failing} new issue${fs_} at ${report.failOn} or above.`));
   else L.push(c.green(`Exit 0: no new issues at ${report.failOn} or above.`));
   return L.join('\n');
 }

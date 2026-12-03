@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/common.css"><title>Modal</title><style>
+.backdrop { position: fixed; inset:0; background: rgba(0,0,0,.45); z-index: 20; display:flex; align-items:flex-end; }
+.sheet { background: var(--bg); width:100%; border-radius:16px 16px 0 0; padding: 20px 16px 28px; }
+.sheet h2 { margin: 0 0 8px; font-size: 20px; }
+</style></head><body>
+<header class="appbar"><h1>Workouts</h1></header>
+<main class="main">
+<div class="card row" style="justify-content:space-between"><span>Workout plan 1</span><button class="btn">Start</button></div>
+<div class="card row" style="justify-content:space-between"><span>Workout plan 2</span><button class="btn">Start</button></div>
+<div class="card row" style="justify-content:space-between"><span>Workout plan 3</span><button class="btn">Start</button></div>
+<div class="card row" style="justify-content:space-between"><span>Workout plan 4</span><button class="btn">Start</button></div>
+<div class="card row" style="justify-content:space-between"><span>Workout plan 5</span><button class="btn">Start</button></div>
+<div class="card row" style="justify-content:space-between"><span>Workout plan 6</span><button class="btn">Start</button></div>
+<div class="card row" style="justify-content:space-between"><span>Workout plan 7</span><button class="btn">Start</button></div>
+<div class="card row" style="justify-content:space-between"><span>Workout plan 8</span><button class="btn">Start</button></div>
+</main>
+<nav class="tabbar"><a href="/">Home</a><a href="/feed">Feed</a><a href="/chat">Chat</a><a href="/profile">Profile</a></nav>
+<div class="backdrop"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="t"><h2 id="t">Rate your last workout</h2><p class="muted">How hard did it feel? This helps us pick your next plan.</p>
+<div class="row" style="flex-wrap:wrap"><button class="btn">Easy</button><button class="btn">About right</button><button class="btn">Hard</button></div>
+<div style="margin-top:12px"><button class="btn" style="background:transparent;color:var(--fg)">Not now</button></div></div></div>
+</body></html>

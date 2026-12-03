@@ -6,6 +6,7 @@ import { runLayoutChecks, consoleIssues } from './checks.js';
 import { analyseFlicker, compileIgnore, windowEntries, screenIdentity } from './timeline.js';
 import { readPng, writePng, cropWithBox, diffPngs, diffBounds } from './visual.js';
 import { describeStep, describeTarget } from './config.js';
+import { textMatches } from './drivers/web.js';
 import { slug, sleep, truncate } from './util.js';
 
 export function fingerprint(issue) {
@@ -120,7 +121,7 @@ export class Sweep {
     const file = path.join(this.dirs().current, `${slug(screen)}__${state.key}.png`);
     fs.writeFileSync(file, buf);
     const png = readPng(buf);
-    const { issues, notes } = runLayoutChecks(snap, this.config);
+    const { issues, notes } = runLayoutChecks(snap, this.config, { png, scale: this.config.deviceScaleFactor });
     for (const n of notes) this.notes.push(`${screen} [${state.id}] ${n}`);
     const all = [...extraIssues, ...issues];
     if (visualDiff && this.on('visual-diff')) {
@@ -170,9 +171,9 @@ export class Sweep {
     };
   }
 
-  flicker(entries, kind, end) {
-    if (!this.on('flicker')) return [];
-    return analyseFlicker(entries, { kind, ignore: this.ignoreRe, maxFlashMs: this.config.flicker.maxFlashMs, end });
+  flicker(entries, kind, end, feedback = []) {
+    const found = analyseFlicker(entries, { kind, ignore: this.ignoreRe, maxFlashMs: this.config.flicker.maxFlashMs, revertAfterMs: this.config.flicker.revertAfterMs, end, feedback });
+    return found.filter((i) => this.on(i.check));
   }
 
   async visitRoute(page, state, route, withBurst) {
@@ -186,7 +187,10 @@ export class Sweep {
     } catch (e) {
       loadError = e.message.split('\n')[0];
     }
-    await d.settle(page);
+    const st = await d.settle(page);
+    if (st.busy) {
+      this.notes.push(`${route} [${state.id}] was checked while still loading: ${st.busy} was still showing after ${this.config.settle.timeout} ms (raise settle.timeout if it needs longer)`);
+    }
     if (withBurst) {
       const left = this.config.burst.duration - (Date.now() - start);
       if (left > 0) await sleep(left);
@@ -241,6 +245,7 @@ export class Sweep {
     const issueBase = (p) => ({ screen: screenKey, path: p, state, png: null, scale: 1 });
     let aborted = false;
     let prevMark = null;
+    let lastLoop = null;
     const flowIssues = []; // [issue, path]
     const revertedTexts = new Map(); // lower-cased text -> revert issue already reported in this flow
     const push = (list, p) => {
@@ -273,6 +278,7 @@ export class Sweep {
             case 'tap': {
               const loc = await d.waitForTarget(page, step.target, c.stepTimeout);
               if (!loc) throw new FlowError(`could not find ${describeTarget(step.target)} to tap`, true);
+              await d.rememberTap(page, loc);
               await loc.tap({ timeout: c.stepTimeout });
               break;
             }
@@ -296,8 +302,8 @@ export class Sweep {
             await d.settle(page);
             await sleep(Math.max(0, c.burst.duration - (Date.now() - mark)));
           }
-          if (step.kind === 'tap' && step.navigates) {
-            // Dead tap: the screen did not change. Try again (up to deadLoop.attempts taps in total).
+          if (step.kind === 'tap' && step.navigates && !this.navigatedAway(page, mark, before.path)) {
+            // Dead tap: the screen did not change and nothing navigated. Try again (up to deadLoop.attempts taps in total).
             for (; attempts < c.deadLoop.attempts; attempts++) {
               const now = await d.identityParts(page);
               if (screenIdentity(now.path, now.texts) !== beforeId) break;
@@ -310,9 +316,8 @@ export class Sweep {
             let ok = await this.waitExpect(page, step, c.expectTimeout);
             // A transient message (toast, "Copied!") counts if it showed up at any point since the previous step began.
             if (!ok && step.transient && step.visible && step.target.text && prevMark !== null) {
-              const needle = step.target.text.toLowerCase();
               const tl0 = await d.timeline(page).catch(() => ({ log: [] }));
-              ok = windowEntries(tl0.log, prevMark).some((e) => e.t >= prevMark && e.texts.some((t) => t.toLowerCase().includes(needle)));
+              ok = windowEntries(tl0.log, prevMark).some((e) => e.t >= prevMark && e.texts.some((t) => textMatches(step.target, t)));
             }
             if (!ok) {
               failure = new FlowError(
@@ -356,10 +361,24 @@ export class Sweep {
         const events = d.takeEvents(page);
         const tl = await d.timeline(page).catch(() => ({ log: [] }));
         const entries = windowEntries(tl.log, after.docId === before.docId ? mark : 0);
-        const stepIssues = [...this.flicker(entries, isLoad ? 'load' : 'action', Date.now())];
+        const feedback = step.kind === 'tap' && page.__ss.lastTappedText ? [page.__ss.lastTappedText] : [];
+        const stepIssues = [...this.flicker(entries, isLoad ? 'load' : 'action', Date.now(), feedback)];
         if (this.on('console-error')) stepIssues.push(...consoleIssues(events));
 
-        if (step.kind === 'tap' && step.navigates && !failure && afterId === beforeId && this.on('dead-loop')) {
+        const via = this.navigatedAway(page, mark, before.path);
+        const loopsBefore = stepIssues.length;
+        if (step.kind === 'tap' && step.navigates && !failure && afterId === beforeId && via && this.on('dead-loop')) {
+          stepIssues.push({
+            check: 'dead-loop',
+            severity: 'high',
+            message: `Tapping ${describeTarget(step.target)} (${label(i)}) went to ${via.join(' → ')} and was sent straight back to ${after.path}: a redirect loop.`,
+            selector: null,
+            text: step.target.text ?? null,
+            rect: null,
+            key: `redirectloop|${flow.name}|${i}`,
+            fix: `The tap itself works. Check the navigation or redirect logic on ${via[via.length - 1]} (a guard, effect or location.replace that sends the user back to ${after.path}); show the result there or navigate to the intended screen instead.`,
+          });
+        } else if (step.kind === 'tap' && step.navigates && !failure && afterId === beforeId && this.on('dead-loop')) {
           stepIssues.push({
             check: 'dead-loop',
             severity: 'high',
@@ -370,6 +389,13 @@ export class Sweep {
             key: `deadtap|${flow.name}|${i}`,
             fix: `Wire up ${describeTarget(step.target)} so it navigates (check its onPress handler and the route it pushes).`,
           });
+        }
+
+        if (stepIssues.length > loopsBefore) lastLoop = { i, issue: stepIssues[stepIssues.length - 1] };
+        // A step that fails right after a dead tap or redirect loop fails because of it: say so once, on the loop.
+        if (failure && lastLoop && lastLoop.i === i - 1) {
+          lastLoop.issue.message += ` As a result, ${label(i)} (${describeStep(step)}) failed: ${failure.message}.`;
+          failure = null;
         }
 
         // Watched expectations must still hold while we stay on the same path (this is what catches reverts after reload).
@@ -413,7 +439,7 @@ export class Sweep {
         // An expected text that showed up right after the previous action but is gone now: a revert, not a plain failure.
         if (failure && step.kind === 'expect' && step.visible && step.target.text && prevMark !== null && this.on('revert')) {
           const needle = step.target.text.toLowerCase();
-          const has = (e) => e.texts.some((t) => t.toLowerCase().includes(needle));
+          const has = (e) => e.texts.some((t) => textMatches(step.target, t));
           const win = windowEntries(tl.log, prevMark);
           const beforeHad = win.length && win[0].t < prevMark && has(win[0]);
           const seenAfter = win.some((e) => e.t >= prevMark && has(e));
@@ -434,7 +460,8 @@ export class Sweep {
             // The same event also looks like a short flash; report it once, as the revert.
             for (let k = flowIssues.length - 1; k >= 0; k--) {
               const [it] = flowIssues[k];
-              if (it.check === 'flicker' && String(it.text).toLowerCase().includes(needle)) flowIssues.splice(k, 1);
+              const timelineOnly = it.check === 'flicker' || (it.check === 'revert' && String(it.key).startsWith('revert-timeline|'));
+              if (timelineOnly && String(it.text).toLowerCase().includes(needle)) flowIssues.splice(k, 1);
             }
             failure = null;
           }
@@ -488,6 +515,23 @@ export class Sweep {
       for (const [it, p] of flowIssues) this.addIssues([it], issueBase(p));
       await context.close().catch(() => {});
     }
+  }
+
+  /** Paths the main frame navigated to since `since` other than `home` (in order, without repeats), or null. */
+  navigatedAway(page, since, home) {
+    const paths = [];
+    for (const n of page.__ss.navs || []) {
+      if (n.t < since) continue;
+      let p;
+      try {
+        const u = new URL(n.url);
+        p = u.pathname + u.search + u.hash;
+      } catch {
+        continue;
+      }
+      if (p !== home && paths[paths.length - 1] !== p) paths.push(p);
+    }
+    return paths.length ? paths : null;
   }
 
   async waitExpect(page, step, timeout) {

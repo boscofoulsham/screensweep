@@ -1,0 +1,6 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><style>body{font:16px system-ui;margin:16px}.sk{height:20px;background:#ddd;border-radius:6px;margin:8px 0;animation:p 1s infinite}@keyframes p{50%{opacity:.5}}.name{width:150px;white-space:nowrap;overflow:hidden;border:1px solid #ccc}</style></head><body>
+<div id="c" aria-busy="true"><div class="sk"></div><div class="sk"></div></div>
+<script>
+// data read from local storage / IndexedDB, no network
+new Promise(r => setTimeout(r, 900)).then(() => { document.getElementById('c').removeAttribute('aria-busy'); document.getElementById('c').innerHTML = '<div class="name">Bartholomew Featherstonehaugh</div>'; });
+</script></body></html>

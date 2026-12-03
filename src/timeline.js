@@ -33,7 +33,10 @@ export function windowEntries(log, start) {
  * @param {{t:number, texts:string[]}[]} entries consecutive distinct states
  * @param {{kind: 'load'|'action', ignore?: RegExp[], maxFlashMs?: number, end?: number}} opts
  */
-export function analyseFlicker(entries, { kind = 'load', ignore = [], maxFlashMs = 1000, end = null } = {}) {
+export function analyseFlicker(entries, { kind = 'load', ignore = [], maxFlashMs = 1000, end = null, feedback = [], revertAfterMs = 500 } = {}) {
+  // `feedback`: the label of the control just tapped. Its own text changing and changing back
+  // ("Copy" → "Copied!" → "Copy") is button feedback, not flicker or a revert.
+  const fb = new Set(feedback.map((f) => String(f).replace(/\s+/g, ' ').trim()).filter(Boolean));
   const keep = (s) => !ignore.some((re) => re.test(s));
   const states = entries.map((e) => ({ t: e.t, raw: new Set(e.texts.filter(keep)) }));
   for (const s of states) s.norm = new Set([...s.raw].map(normDigits));
@@ -54,25 +57,49 @@ export function analyseFlicker(entries, { kind = 'load', ignore = [], maxFlashMs
       while (i < states.length && !states[i].raw.has(str)) i++;
       const c = i; // present again (or end)
       if (b >= states.length || c >= states.length) break;
+      if (fb.has(str)) continue;
       const dur = tAt(c) - tAt(b);
-      if (kind === 'action' && dur > maxFlashMs) continue;
+      // After an action, the pre-action value coming back for good is a revert (any duration);
+      // other swaps only count as flicker if they were brief.
+      // A swap shorter than revertAfterMs reads as a flash (flicker); a new value that stayed longer and was
+      // then replaced by the old one reads as an undone change (revert).
+      const revertish = kind === 'action' && states[0].raw.has(str) && states[states.length - 1].raw.has(str) && tAt(c) - tAt(b) >= revertAfterMs;
+      if (kind === 'action' && !revertish && dur > maxFlashMs) continue;
       const before = states[b - 1].raw;
       const after = states[c].raw;
       const during = new Set();
       for (let k = b; k < c; k++) for (const s of states[k].raw) if (!before.has(s) && !after.has(s)) during.add(s);
       if (!during.size) continue; // went blank and came back: a reload/loading pattern, not a content flicker
       const gk = `${b}-${c}`;
-      if (!groups.has(gk)) groups.set(gk, { gone: [], during, dur });
+      if (!groups.has(gk)) groups.set(gk, { gone: [], during, dur, b, revertish });
       groups.get(gk).gone.push(str);
     }
   }
+  // One event can show up as A→B→A and B→A→B (e.g. "Join" → "Member" → "Join" → "Member"); keep the later one.
+  const list = [...groups.values()];
+  const mirrored = (g, h) => g.gone.some((x) => h.during.has(x)) && [...g.during].some((x) => h.gone.includes(x));
+  const kept = list.filter((g) => !list.some((h) => h !== g && mirrored(g, h) && h.b > g.b));
   const reported = new Set();
-  for (const g of groups.values()) {
+  for (const g of kept) {
     const a = g.gone.slice(0, 3);
     const b = [...g.during].slice(0, 3);
     for (const s of g.during) reported.add(normDigits(s));
     const aTxt = a.map((s) => `"${truncate(s, 40)}"`).join(', ');
     const bTxt = b.map((s) => `"${truncate(s, 40)}"`).join(', ');
+    if (g.revertish) {
+      issues.push({
+        check: 'revert',
+        severity: 'high',
+        message: `After the action the screen showed ${bTxt} for ${Math.round(g.dur)} ms, then went back to ${aTxt} (what it showed before): the change was undone.`,
+        selector: null,
+        text: `${b.join(' | ')} → ${a.join(' | ')}`,
+        rect: null,
+        key: `revert-timeline|${[...b].sort().join('|')}→${[...a].sort().join('|')}`,
+        states: { a, b },
+        fix: `Something puts the old value ${aTxt} back after the action set ${bTxt} (a stale fetch, cache or effect re-running with old data). Make the newly saved value the source of truth so it stays.`,
+      });
+      continue;
+    }
     issues.push({
       check: 'flicker',
       severity: 'high',

@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><link rel="stylesheet" href="/base.css"><title>Bio</title></head><body><header class="top"><h1>Edit bio</h1></header><main>
+<label for="b">Bio</label><br><input id="b" style="min-height:44px;width:100%;font-size:16px"><p><button class="btn" id="save">Save bio</button></p>
+<p>Current: <span id="cur">Home cook</span></p>
+<p>Diet: <span id="diet">Omnivore</span> <button class="btn" id="veg">Set vegetarian</button></p>
+</main><script>
+document.getElementById('save').onclick = () => { localStorage.setItem('bio', document.getElementById('b').value); document.getElementById('cur').textContent = document.getElementById('b').value; };
+if (localStorage.getItem('bio')) document.getElementById('cur').textContent = localStorage.getItem('bio');
+document.getElementById('veg').onclick = () => { localStorage.setItem('diet','Vegetarian'); document.getElementById('diet').textContent='Vegetarian';  };
+</script></body></html>

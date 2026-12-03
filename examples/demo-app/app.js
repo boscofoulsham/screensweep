@@ -99,7 +99,7 @@
           <p class="hint">Your name is shown to friends you invite.</p>
           <div><label for="name">Display name</label><input id="name" type="text" value="${esc(name)}" /></div>
           <button class="btn" id="save">Save</button>
-          <p><span class="pill">Notifications paused</span></p>
+          <p><span class="pill">Notifications paused today</span></p>
         </div>`;
       document.getElementById('save').addEventListener('click', () => {
         const value = document.getElementById('name').value.trim() || 'Sam';

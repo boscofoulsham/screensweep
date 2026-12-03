@@ -1,0 +1,38 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Home</title><link rel="stylesheet" href="/common.css">
+<style>
+.skel { height:16px; border-radius:6px; background:linear-gradient(90deg,var(--card),var(--border),var(--card)); background-size:200% 100%; animation: sh 1.2s infinite linear; margin:8px 0; }
+@keyframes sh { to { background-position: -200% 0; } }
+.fadein { animation: fi 600ms ease-out both; }
+@keyframes fi { from { opacity:0; transform: translateY(8px);} to { opacity:1; transform:none; } }
+.chips { display:flex; gap:8px; overflow-x:auto; margin: 0 -16px 12px; padding: 0 16px; scrollbar-width:none; }
+.chip { flex: 0 0 auto; min-height:44px; padding: 0 16px; border-radius:22px; border:1px solid var(--border); background:var(--bg); color:var(--fg); font-size:15px; }
+.spinner { width:24px; height:24px; border:3px solid var(--border); border-top-color:var(--accent); border-radius:50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg);} }
+</style></head><body>
+<header class="appbar"><h1>Good morning, Priya</h1>
+ <div class="row" style="gap:0">
+  <button class="iconbtn" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+  <button class="iconbtn" aria-label="Notifications, 3 unread"><svg viewBox="0 0 24 24"><path d="M6 10a6 6 0 0 1 12 0v5l2 2H4l2-2z" fill="currentColor"/></svg><span class="badge" aria-hidden="true">3</span></button>
+ </div></header>
+<main class="main">
+ <div class="chips" role="tablist" aria-label="Filters">
+  <button class="chip" role="tab" aria-selected="true">All</button><button class="chip" role="tab">Running</button><button class="chip" role="tab">Cycling</button><button class="chip" role="tab">Swimming</button><button class="chip" role="tab">Strength</button><button class="chip" role="tab">Yoga</button><button class="chip" role="tab">Walking</button>
+ </div>
+ <section id="feed" aria-busy="true">
+  <div class="card"><div class="skel" style="width:60%"></div><div class="skel"></div><div class="skel" style="width:80%"></div></div>
+  <div class="card"><div class="skel" style="width:50%"></div><div class="skel"></div></div>
+ </section>
+ <div class="card fadein"><h2 style="margin:0 0 4px;font-size:18px">This week</h2><p class="muted" style="margin:0">You moved 4 of 7 days. Keep it up.</p></div>
+ <div class="card row"><div class="spinner" role="progressbar" aria-label="Syncing"></div><span class="muted">Syncing your watch…</span></div>
+ <p class="muted">Updated <time id="ago">just now</time></p>
+</main>
+<nav class="tabbar"><a href="/" aria-current="page">Home</a><a href="/feed">Feed</a><a href="/chat">Chat</a><a href="/profile">Profile</a></nav>
+<script>
+setTimeout(() => {
+  const f = document.getElementById('feed');
+  f.removeAttribute('aria-busy');
+  f.innerHTML = ['Morning run · 5.2 km','Evening ride · 18 km','Pool · 1,200 m'].map((t,i)=>`<div class="card"><strong>${t}</strong><div class="muted">${['Mon','Tue','Wed'][i]} · logged from watch</div></div>`).join('');
+}, 700);
+let n = 0; setInterval(() => { n++; document.getElementById('ago').textContent = n + 's ago'; }, 1000);
+</script>
+</body></html>

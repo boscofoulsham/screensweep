@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import http from 'node:http';
 import { runCli, tmpDir, ROOT, SITE, PORTS, port } from './helpers.js';
-import { main, claimOutDir, skillMarkdown } from '../src/cli.js';
+import { main, claimOutDir, skillMarkdown, redact } from '../src/cli.js';
 
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
@@ -124,7 +125,7 @@ test('run against a URL: discovers routes, honours --routes/--states, and exits 
   fs.writeFileSync(path.join(cwd, 'screensweep.config.json'), JSON.stringify({ ignore: [{ check: 'tap-target' }] }));
   const r = await runCli(['run', '--serve', SITE, '--port', String(await port(PORTS.cli)), '--routes', '/tp-layout.html', '--states', 'light/small/default-text'], { cwd });
   assert.equal(r.code, 1, r.stderr);
-  assert.match(r.stdout, /checked 1 screen×state combinations \(1 routes × 1 states\)/);
+  assert.match(r.stdout, /checked 1 screen×state combinations \(1 route × 1 state\)/);
   assert.match(r.stdout, /\[high\]\s+\/tp-layout\.html {2}overflow: /);
   assert.ok(!/tap-target/.test(r.stdout), 'ignore rule applied');
   assert.match(r.stdout, /Report: \.screensweep\/report\.md/);
@@ -143,4 +144,45 @@ test('main() returns codes in-process too (used by the bin)', async () => {
   assert.equal(await main(['report'], io), 2);
   assert.match(chunks.join(''), /No report/);
   assert.match(skillMarkdown(), /description:/);
+});
+
+test('basic-auth passwords in --url are never printed', async () => {
+  assert.equal(redact('http://admin:hunter2@localhost:1/x'), 'http://admin:***@localhost:1/x');
+  assert.equal(redact('http://localhost:1/'), 'http://localhost:1/');
+  const r = await runCli(['run', '--url', 'http://admin:hunter2@127.0.0.1:47199'], { cwd: tmpDir() });
+  assert.equal(r.code, 2);
+  assert.ok(!r.stderr.includes('hunter2'), r.stderr);
+  assert.match(r.stderr, /Could not reach http:\/\/127\.0\.0\.1:47199/);
+});
+
+test('--serve on an Expo "server" export explains what to do', async () => {
+  const dir = tmpDir();
+  fs.mkdirSync(path.join(dir, 'dist', 'client'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'dist', 'server'), { recursive: true });
+  const r = await runCli(['run', '--serve', 'dist'], { cwd: dir });
+  assert.equal(r.code, 2);
+  assert.match(r.stderr, /web\.output "server".*"output": "single"/s);
+});
+
+test('basic auth from the URL is sent to the app (and the page loads)', async () => {
+  const p = await port(PORTS.cli + 4);
+  const want = `Basic ${Buffer.from('admin:hunter2').toString('base64')}`;
+  const srv = http.createServer((req, res) => {
+    if (req.headers.authorization !== want) {
+      res.writeHead(401, { 'www-authenticate': 'Basic realm="x"' }).end('no');
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><title>ok</title><h1>Signed in</h1>');
+  });
+  await new Promise((r) => srv.listen(p, '127.0.0.1', r));
+  try {
+    const r = await runCli(['run', '--url', `http://admin:hunter2@127.0.0.1:${p}`, '--routes', '/', '--states', 'light/small/default-text', '--json'], { cwd: tmpDir() });
+    assert.equal(r.code, 0, r.stderr);
+    const report = JSON.parse(r.stdout);
+    assert.deepEqual(report.issues, []);
+    assert.ok(report.screens[0].visibleText.includes('Signed in'));
+    assert.ok(!r.stdout.includes('hunter2'), 'password not in the report');
+  } finally {
+    await new Promise((r) => srv.close(r));
+  }
 });

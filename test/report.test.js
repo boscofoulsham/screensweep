@@ -85,3 +85,18 @@ test('ignore rules match by check, route glob, state, selector and text', () => 
   assert.equal(ignored(i, [{ text: 'nope' }]), false);
   assert.equal(ignored({ ...i, selector: null }, [{ selector: '.hint' }]), false);
 });
+
+test('report names the route source file from Expo Router discovery, and pluralises counts', () => {
+  const i = issue({ path: '/settings', screen: '/settings' });
+  const r = buildReport({
+    meta: { ...meta, routes: ['/settings'], states: ['light/small/default-text'], routeFiles: { '/settings': 'app/(tabs)/settings.tsx' } },
+    result: { issues: [i], screens: [{ screen: '/settings', path: '/settings', state: 'light/small/default-text', screenshot: '/x.png' }], notes: [], durationMs: 1 },
+    known: new Set(),
+    failOn: 'medium',
+  });
+  assert.equal(r.issues[0].sourceFile, 'app/(tabs)/settings.tsx');
+  assert.equal(r.screens[0].sourceFile, 'app/(tabs)/settings.tsx');
+  assert.match(renderMarkdown(r, '/tmp'), /## \/settings · source: `app\/\(tabs\)\/settings\.tsx`/);
+  const summary = renderSummary(r, { md: 'r.md', json: 'r.json' }, makeColours({ isTTY: false }, {}));
+  assert.match(summary, /\(1 route × 1 state\)/);
+});

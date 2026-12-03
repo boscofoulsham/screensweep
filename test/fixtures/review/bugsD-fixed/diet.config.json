@@ -1,0 +1,1 @@
+{ "routes": ["/bio2"], "flows": [ { "name": "set diet", "steps": [ { "goto": "/bio2" }, { "tap": "Choose diet" }, { "expect": "Vegetarian" } ] } ], "states": ["light/small/default-text"] }

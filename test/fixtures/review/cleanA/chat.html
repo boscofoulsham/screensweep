@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/common.css"><title>Chat</title><style>
+.composer { position: fixed; left:0; right:0; bottom:64px; background: var(--bg); border-top:1px solid var(--border); padding: 8px 12px; display:flex; gap:8px; z-index: 10; }
+.composer input { flex:1; min-width:0; min-height:44px; border-radius:22px; border:1px solid var(--border); padding: 0 16px; font-size:16px; background:var(--bg); color: var(--fg); }
+.msgs { padding-bottom: 80px; }
+.msg { max-width: 78%; padding: 10px 14px; border-radius: 18px; margin: 6px 0; overflow-wrap:anywhere; }
+.me { margin-left:auto; background: var(--accent); color: var(--onaccent); }
+.them { background: var(--card); }
+.typing { color: var(--muted); font-style: italic; }
+</style></head><body>
+<header class="appbar"><h1>Jordan Ellis</h1><button class="iconbtn" aria-label="Call"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor"/></svg></button></header>
+<main class="main msgs">
+<div class="msg them">Are we still on for the long run on Sunday morning? 1</div><div class="msg me">Yes, 8am at the bridge. Bring water, it's 18 km.</div>
+<div class="msg them">Are we still on for the long run on Sunday morning? 2</div><div class="msg me">Yes, 8am at the bridge. Bring water, it's 18 km.</div>
+<div class="msg them">Are we still on for the long run on Sunday morning? 3</div><div class="msg me">Yes, 8am at the bridge. Bring water, it's 18 km.</div>
+<div class="msg them">Are we still on for the long run on Sunday morning? 4</div><div class="msg me">Yes, 8am at the bridge. Bring water, it's 18 km.</div>
+<div class="msg them">Are we still on for the long run on Sunday morning? 5</div><div class="msg me">Yes, 8am at the bridge. Bring water, it's 18 km.</div>
+<div class="msg them">Are we still on for the long run on Sunday morning? 6</div><div class="msg me">Yes, 8am at the bridge. Bring water, it's 18 km.</div>
+<div class="msg them">Are we still on for the long run on Sunday morning? 7</div><div class="msg me">Yes, 8am at the bridge. Bring water, it's 18 km.</div>
+<div class="msg them">Are we still on for the long run on Sunday morning? 8</div><div class="msg me">Yes, 8am at the bridge. Bring water, it's 18 km.</div>
+<div class="msg them">Are we still on for the long run on Sunday morning? 9</div><div class="msg me">Yes, 8am at the bridge. Bring water, it's 18 km.</div>
+<div class="msg them">Are we still on for the long run on Sunday morning? 10</div><div class="msg me">Yes, 8am at the bridge. Bring water, it's 18 km.</div>
+<div class="typing" aria-live="polite" id="typing"></div>
+</main>
+<!-- min-width:0 on the input added by the builder: the reviewer confirmed the original was a real overflow bug. --><form class="composer" onsubmit="return false"><label for="m" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Message</label><input id="m" placeholder="Message"><button class="btn" aria-label="Send">Send</button></form>
+<nav class="tabbar"><a href="/">Home</a><a href="/feed">Feed</a><a href="/chat">Chat</a><a href="/profile">Profile</a></nav>
+<script>setTimeout(()=>{document.getElementById('typing').textContent='Jordan is typing…'},300); setTimeout(()=>{document.getElementById('typing').textContent=''},1100);</script>
+</body></html>
