@@ -1,0 +1,9 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><title>Bugs</title></head><body>
+<header class="top"><h1>Addresses</h1></header>
+<main><div class="card"><b>Home</b><p id="line" style="margin:4px 0 0"></p><p class="sub" style="margin:0">Townby ZZ1 1ZZ</p></div><a class="btn ghost" href="/address/edit">Edit home address</a></main>
+<script>
+const cached='12 Test Road';const pending=sessionStorage.getItem('saved');
+const line=document.getElementById('line');line.textContent=pending||cached;
+// background refetch resolves from a stale cache and overwrites the optimistic value
+setTimeout(()=>{line.textContent=cached},700);
+</script></body></html>

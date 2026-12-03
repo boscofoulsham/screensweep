@@ -4,7 +4,7 @@
 //   https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-setFontSizes
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, pageNow, readTimeline, readIdentity, fontsReady } from '../inpage.js';
+import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, pageNow, readTimeline, readIdentity, fontsReady, rankTargets } from '../inpage.js';
 import { UsageError, sleep } from '../util.js';
 
 const CHROME_CANDIDATES = [
@@ -78,6 +78,13 @@ export function textMatches(target, s) {
   return wordRegExp(t).test(v);
 }
 
+// Errors that only mean "the page changed under us" (navigation, a re-render that dropped a handle).
+const STALE = /disposed|not attached|Execution context was destroyed|Target page, context or browser has been closed|Cannot find context|navigat/i;
+const compareScores = (a, b) => {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+};
+
 export class WebDriver {
   constructor(browser, config) {
     this.browser = browser;
@@ -124,6 +131,7 @@ export class WebDriver {
     });
     page.on('domcontentloaded', () => {
       track.lastTapped = null; // a new document: the old element handle is gone
+      track.lastTappedBefore = [];
     });
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
@@ -222,7 +230,14 @@ export class WebDriver {
     return page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' });
   }
 
-  /** Resolve a flow target to a Playwright locator; first visible match wins. */
+  /**
+   * Resolve a flow target to a Playwright locator, or null.
+   * Every match is ranked in the page (rankTargets): matches inside `inert`, `aria-hidden` or `hidden`
+   * subtrees are skipped; then the best is one on screen and on top at its centre, then one reachable by
+   * scrolling, then a covered one, then one parked off-screen to the side. Ties go to the more exact
+   * candidate (exact text before substring), then to a control over plain text, then to document order.
+   * `page.__ss.lastLocate` keeps what was found out about the chosen match (what covers it, if anything).
+   */
   async locate(page, target) {
     const candidates = [];
     if (target.testID) candidates.push(page.getByTestId(target.testID));
@@ -237,11 +252,28 @@ export class WebDriver {
       if (target.exact !== false) candidates.push(page.getByText(target.text, { exact: true }));
       if (target.exact !== true) candidates.push(page.getByText(target.text));
     }
-    for (const c of candidates) {
-      const v = c.filter({ visible: true });
-      if ((await v.count()) > 0) return v.first();
+    let best = null;
+    let hidden = 0;
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const v = candidates[ci].filter({ visible: true });
+      let ranked;
+      try {
+        ranked = await v.evaluateAll(rankTargets);
+      } catch (e) {
+        if (!STALE.test(e.message)) throw e;
+        continue; // the page navigated while we looked: try again on the next poll
+      }
+      for (const r of ranked) {
+        if (r.skip) {
+          hidden++;
+          continue;
+        }
+        const score = [r.tier, ci, r.interactive ? 0 : 1, r.index];
+        if (!best || compareScores(score, best.score) < 0) best = { score, loc: v.nth(r.index), info: r };
+      }
     }
-    return null;
+    if (page.__ss) page.__ss.lastLocate = best ? best.info : { hidden };
+    return best ? best.loc : null;
   }
 
   async waitForTarget(page, target, timeout) {
@@ -257,35 +289,74 @@ export class WebDriver {
    * For `expect`: is the target visible? Text targets match by `target.match`:
    * "word" (default: case-sensitive, whole words, anywhere in an element's text), "exact" (the
    * element's whole text, whitespace normalised) or "substring" (case-insensitive, anywhere).
-   * Text inside the control the flow last tapped never counts (a "Set vegetarian" button must not
-   * satisfy an expect for "Vegetarian").
+   * Text inside the control the flow last tapped does not count if that control already showed it
+   * before the tap (a "Set vegetarian" button must not satisfy an expect for "vegetarian"); text the
+   * control gained because of the tap ("Follow" → "Following", "✓ Correct" in the chosen answer) counts.
    */
   async isVisible(page, target) {
-    if (!target.text) return (await this.locate(page, target)) !== null;
+    return (await this.visibility(page, target)).visible;
+  }
+
+  /**
+   * {visible, onlyTapped}: `onlyTapped` is true when the text is not visible only because every match is
+   * inside the just-tapped control, which showed that text before the tap (see isVisible).
+   */
+  async visibility(page, target) {
+    if (!target.text) return { visible: (await this.locate(page, target)) !== null, onlyTapped: false };
     const mode = target.match || 'word';
     let loc;
     if (mode === 'exact') loc = page.getByText(target.text, { exact: true });
     else if (mode === 'substring') loc = page.getByText(target.text);
     else loc = page.getByText(wordRegExp(target.text));
-    const count = (t) =>
-      loc.filter({ visible: true }).evaluateAll((els, h) => els.filter((e) => !(h && h.isConnected && (h === e || h.contains(e)))).length, t);
-    let n;
+    const before = page.__ss.lastTappedBefore || [];
+    const handle = before.some((t) => textMatches(target, t)) ? page.__ss.lastTapped || null : null;
+    const count = (h) =>
+      loc.filter({ visible: true }).evaluateAll((els, c) => {
+        const inside = els.filter((e) => c && c.isConnected && (c === e || c.contains(e))).length;
+        return { all: els.length, inside };
+      }, h);
+    let r;
     try {
-      n = await count(page.__ss.lastTapped || null);
+      r = await count(handle);
     } catch (e) {
       // Only a stale handle (the tapped element belonged to a previous document) is expected here;
       // anything else is a real error and must not turn into "not visible".
-      if (!/disposed|not attached|Execution context was destroyed|Target page, context or browser has been closed|Cannot find context/i.test(e.message)) throw e;
+      if (!STALE.test(e.message)) throw e;
       page.__ss.lastTapped = null;
-      n = await count(null);
+      page.__ss.lastTappedBefore = [];
+      r = await count(null);
     }
-    return n > 0;
+    const n = r.all - r.inside;
+    return { visible: n > 0, onlyTapped: n === 0 && r.inside > 0 };
   }
 
-  /** Remember the element a flow is about to tap (see isVisible). */
+  /**
+   * Remember the control a flow is about to tap and the text it shows before the tap (see isVisible).
+   * `lastTappedText` is its label, so the timeline can treat the label changing as button feedback.
+   */
   async rememberTap(page, loc) {
-    page.__ss.lastTapped = await loc.elementHandle().catch(() => null);
-    page.__ss.lastTappedText = await loc.evaluate((e) => (e.closest('button,a,[role="button"]') || e).innerText.replace(/\s+/g, ' ').trim()).catch(() => '');
+    const control = await loc
+      .evaluateHandle((e) => e.closest('button,a,label,summary,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"],[role="menuitem"],[role="option"]') || e)
+      .catch(() => null);
+    page.__ss.lastTapped = control ? control.asElement() : null;
+    const texts = control
+      ? await control
+          .evaluate((c) => {
+            const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+            const out = [norm(c.innerText)];
+            for (const d of c.querySelectorAll('*')) {
+              if (out.length > 50) break;
+              // innerText of an element that is not rendered is its raw textContent: leave those out.
+              if (d.checkVisibility && !d.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+              const t = norm(d.innerText);
+              if (t) out.push(t);
+            }
+            return out.filter(Boolean);
+          })
+          .catch(() => [])
+      : [];
+    page.__ss.lastTappedBefore = texts;
+    page.__ss.lastTappedText = texts[0] || '';
   }
 
   async close() {

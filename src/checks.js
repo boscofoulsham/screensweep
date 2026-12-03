@@ -174,6 +174,34 @@ export function checkOverlap(snap) {
       });
     }
   }
+  // An opaque box that is not a control (a price pill, a badge, a label chip) painted over the letters of
+  // other text. Found in the page by hit-testing (the box is on top); the same thresholds as for text apply.
+  for (const c of snap.covers || []) {
+    const t = c.t ?? snap.texts[c.text];
+    if (!t || t.icon || t.occluded === true) continue;
+    let x = null;
+    for (const r of t.rects) {
+      const v = intersect(intersect(inkRect(r, t.fontSize), t.vis) || { x: 0, y: 0, w: 0, h: 0 }, c.box);
+      if (v && v.w >= 4 && v.h >= 0.3 * t.fontSize && (!x || v.w * v.h > x.w * x.h)) x = v;
+    }
+    if (!x) continue;
+    const pair = [c.el, t.el].sort((p, q) => p - q).join('|');
+    if (seen.has(pair)) continue;
+    seen.add(pair);
+    const sb = sel(snap, c.el);
+    const st = sel(snap, t.el);
+    const boxName = c.label ? `"${truncate(c.label, 40)}"` : `\`${sb}\``;
+    issues.push({
+      check: 'overlap',
+      severity: 'medium',
+      message: `${boxName} is drawn over part of "${truncate(t.text, 40)}" and hides some of its letters (${Math.round(x.w)}×${Math.round(x.h)}px).`,
+      selector: st,
+      text: `${truncate(t.text, 40)} / ${truncate(c.label || sb, 40)}`,
+      rect: unionRect(c.box, x),
+      key: `overlap|${[st, sb].sort().join('|')}`,
+      fix: `Keep "${truncate(t.text, 30)}" clear of \`${sb}\`: put them side by side in a flex row so the text wraps before it, or reserve space for it on \`${st}\` (padding or margin at least as wide as \`${sb}\`, which is ${Math.round(c.box.w)}px here and grows with large text).`,
+    });
+  }
   return issues;
 }
 
@@ -183,8 +211,8 @@ export function checkCutoff(snap) {
   const vh = snap.viewport.height;
   const maxScroll = Math.max(0, snap.scroll.height - vh);
   const items = [
-    ...snap.texts.map((t) => ({ el: t.el, path: t.path, vis: t.vis, fixed: t.fixed, innerScroll: t.innerScroll, occluded: t.occluded, label: t.text, sheet: t.sheet })),
-    ...snap.interactives.map((i) => ({ el: i.el, path: i.path, vis: i.vis, fixed: i.fixed, innerScroll: i.innerScroll, occluded: i.occluded, label: i.name, sheet: i.sheet })),
+    ...snap.texts.map((t) => ({ el: t.el, path: t.path, vis: t.vis, fixed: t.fixed, innerScroll: t.innerScroll, occluded: t.occluded, label: t.text, sheet: t.sheet, panel: t.panel })),
+    ...snap.interactives.map((i) => ({ el: i.el, path: i.path, vis: i.vis, fixed: i.fixed, innerScroll: i.innerScroll, occluded: i.occluded, label: i.name, sheet: i.sheet, panel: i.panel })),
   ];
   for (const bar of snap.bars) {
     const hidden = [];
@@ -233,10 +261,36 @@ export function checkCutoff(snap) {
       key: `above|${sel(snap, it.el)}`,
       fix: it.sheet
         ? `\`${sel(snap, it.el)}\` is in a panel pinned to the bottom that is taller than this ${snap.viewport.height}px-high screen: give the panel maxHeight: '100%' (or less) and let its content scroll.`
+        : it.panel
+        ? panelFix(snap, it.panel)
         : `Move \`${sel(snap, it.el)}\` down into the visible area: remove the negative margin/top offset, and respect the safe-area inset at the top.`,
     });
   }
   return issues;
+}
+
+/**
+ * Fix for content above the top of the screen inside a positioned panel (a dialog, a popup): name what
+ * puts the panel's top edge there, from its computed top, margin and vertical transform.
+ */
+export function panelFix(snap, p) {
+  const vh = snap.viewport.height;
+  const s = sel(snap, p.el);
+  const what = p.role === 'dialog' || p.role === 'alertdialog' ? `The ${p.role} \`${s}\`` : `The ${p.position} panel \`${s}\``;
+  if (p.height > vh) {
+    return `${what} is ${p.height}px tall, more than this ${vh}px-high screen: give it maxHeight: '100%' (or less) and let its content scroll.`;
+  }
+  const causes = [];
+  if (Number.isFinite(p.top)) causes.push(`top: ${Math.round(p.top)}px (${Math.round((p.top / vh) * 100)}% of the screen height)`);
+  if (p.ty) causes.push(`a vertical transform of ${p.ty}px`);
+  if (p.marginTop < 0) causes.push(`marginTop: ${Math.round(p.marginTop)}px`);
+  const centred = Number.isFinite(p.top) && p.ty < 0 && Math.abs(p.top / vh - 0.5) > 0.03;
+  return (
+    `${what} (${p.height}px tall) is positioned so its top edge is ${p.above}px above the screen${causes.length ? `, by ${causes.join(' with ')}` : ''}. ` +
+    (centred
+      ? `It is centred on a point ${Math.round((p.top / vh) * 100)}% down instead of 50%: centre it with top: '50%' (or a flex container with justifyContent: 'center'). If the higher position is meant to make room for an on-screen keyboard, apply it only while the keyboard is open.`
+      : `Position it so it fits below the safe-area inset at the top (adjust that offset), and give it maxHeight: '100%' with scrolling content for small screens.`)
+  );
 }
 
 /** Controls smaller than the minimum tap size (44×44 by default, Apple HIG). */
@@ -249,11 +303,17 @@ export function checkTapTargets(snap, { min = 44, wcagMin = 24 } = {}) {
     if (i.disabled || i.inline || i.occluded === true) continue;
     let w = i.rect.w;
     let h = i.rect.h;
+    let note = '';
+    if (i.thumb) {
+      // The track does not take taps (pointer-events: none); its thumb does.
+      w = i.thumb.w;
+      h = i.thumb.h;
+      note = ' (its thumb: the track itself does not take taps)';
+    }
     if (i.labelRect) {
       w = Math.max(w, i.labelRect.w);
       h = Math.max(h, i.labelRect.h);
     }
-    let note = '';
     if (i.rnwSwitch) {
       // React Native Web draws <Switch> at 40×20; on a phone it is the system switch (51×31 on iOS).
       w = Math.max(w, 51);
@@ -290,6 +350,7 @@ export function suggestColour(fg, bg, target) {
   return toHex(towards);
 }
 
+const RANK = { low: 0, medium: 1, high: 2 };
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 function distToSegment(p, a, b) {
   const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
@@ -393,14 +454,16 @@ export function checkContrast(snap, { png = null, scale = 1 } = {}) {
     }
     if (ratio >= need - 0.005) continue;
     const short = t.text.replace(/\s/g, '').length <= 2;
-    const severity = !varied && !short && ratio < 3 ? 'medium' : 'low';
-    const k = `${toHex(fg)}|${toHex(worstBg)}`;
+    // Below 1.5:1 the text cannot be read at all (black on black): near-certain breakage.
+    const severity = varied || short ? 'low' : ratio < 1.5 ? 'high' : ratio < 3 ? 'medium' : 'low';
+    // Text over a varied background is its own group: its wording ("check it by eye") and severity differ.
+    const k = `${toHex(fg)}|${toHex(worstBg)}${varied ? '|varied' : ''}`;
     const g = groups.get(k);
     if (!g) groups.set(k, { t, fg, bg: worstBg, ratio, need, count: 1, severity, varied: Boolean(varied) });
     else {
       g.count++;
-      if (severity === 'medium') g.severity = 'medium';
-      if (need > g.need) Object.assign(g, { t, need });
+      // The group is described by its most severe member (so the text quoted is the one that sets the severity).
+      if (RANK[severity] > RANK[g.severity] || (severity === g.severity && need > g.need)) Object.assign(g, { t, need, severity });
     }
   }
   const issues = [];
@@ -413,7 +476,7 @@ export function checkContrast(snap, { png = null, scale = 1 } = {}) {
       severity: g.severity,
       message: g.varied
         ? `Text "${truncate(g.t.text, 40)}" sits on a background that is not one colour (an image, a gradient, or something overlapping it); against its worst part the contrast is ${g.ratio.toFixed(2)}:1 (${toHex(g.fg)} on ${toHex(g.bg)}), WCAG AA needs ${g.need}:1. Check it by eye${more}.`
-        : `Text "${truncate(g.t.text, 40)}" has contrast ${g.ratio.toFixed(2)}:1 (${toHex(g.fg)} on ${toHex(g.bg)}); WCAG AA needs ${g.need}:1${more}.`,
+        : `Text "${truncate(g.t.text, 40)}" has contrast ${g.ratio.toFixed(2)}:1 (${toHex(g.fg)} on ${toHex(g.bg)}); WCAG AA needs ${g.need}:1${g.severity === 'high' ? ', and below 1.5:1 it is practically invisible' : ''}${more}.`,
       selector: s,
       text: truncate(g.t.text, 80),
       rect: g.t.rect,
@@ -437,6 +500,8 @@ export function withoutIgnored(snap, check) {
     interactives: snap.interactives.filter(keep),
     wide: snap.wide.filter(keep),
     bars: (snap.bars || []).filter(keep),
+    // covers refer to texts by index: resolve them before the texts are filtered.
+    covers: (snap.covers || []).map((c) => ({ ...c, t: c.t ?? snap.texts[c.text] })).filter((c) => c.t && keep(c) && keep(c.t)),
   };
 }
 

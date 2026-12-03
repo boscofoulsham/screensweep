@@ -1,0 +1,9 @@
+{"routes":["/","/inbox","/address","/quiz","/product","/summary","/checkout","/orders","/rate","/plans","/filters"],
+ "flows":[
+  {"name":"greeting","steps":[{"goto":"/"},{"expect":"Priya"}]},
+  {"name":"save address","steps":[{"goto":"/address/edit"},{"type":{"target":"Address line 1","text":"48 Sample Close"}},{"tap":"Save address","navigates":true},{"expect":"48 Sample Close"}]},
+  {"name":"answer quiz","steps":[{"goto":"/quiz"},{"expect":{"text":"Correct","visible":false}},{"tap":"Mars"},{"expect":"Correct"}]},
+  {"name":"onboarding","steps":[{"goto":"/setup/1"},{"tap":"Next","navigates":true},{"expect":"Step 2 of 3"},{"tap":"Next","navigates":true},{"expect":"Step 3 of 3"},{"tap":"Finish","navigates":true}]},
+  {"name":"filter","steps":[{"goto":"/filters"},{"tap":"Show 24 results","navigates":true},{"expect":"24 results"}]},
+  {"name":"place order","steps":[{"goto":"/checkout"},{"tap":"Place order"}]}
+ ]}

@@ -1,0 +1,5 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><title>Bugs</title></head><body>
+<header class="top"><a class="btn ghost" href="/address" aria-label="Back" style="min-width:44px;padding:0">‹</a><h1>Edit address</h1></header>
+<main><label class="f">Address line 1<input id="l1" value="12 Test Road"></label><label class="f">Postcode<input value="ZZ1 1ZZ"></label>
+<button class="btn" id="save">Save address</button></main>
+<script>document.getElementById('save').onclick=()=>{sessionStorage.setItem('saved',document.getElementById('l1').value);location.href='/address'};</script></body></html>

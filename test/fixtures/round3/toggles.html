@@ -1,0 +1,16 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><link rel="stylesheet" href="/base.css"><title>Toggles</title>
+<style>.opt{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:52px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--text);font:inherit;padding:0 16px;margin-bottom:8px}.opt .res[hidden]{display:none}.opt .res{font-weight:600}</style></head><body>
+<main>
+<div class="card"><h1>Jo Lindqvist</h1><p>Trail runner, 3 races this year</p><button class="btn" id="follow">Follow</button></div>
+<div class="card"><p>Interval session, 12:40 left</p><button class="btn" id="pause">Pause</button></div>
+<div class="card"><p>Which planet has the longest day?</p>
+<button class="opt">Venus <span class="res" hidden>✓ Correct</span></button><button class="opt">Mercury</button></div>
+<div class="card"><p>Diet: Omnivore</p><button class="btn" id="veg">Set vegetarian</button></div>
+</main>
+<script>
+const f = document.getElementById('follow'); f.onclick = () => { f.textContent = f.textContent === 'Follow' ? 'Following' : 'Follow'; };
+const p = document.getElementById('pause'); p.onclick = () => { p.textContent = p.textContent === 'Pause' ? 'Resume' : 'Pause'; };
+for (const o of document.querySelectorAll('.opt')) o.onclick = () => { const r = o.querySelector('.res'); if (r) r.hidden = false; };
+// "Set vegetarian" has no effect at all here: an expect for "vegetarian" can only be met by the button's own label.
+document.getElementById('veg').onclick = () => {};
+</script></body></html>

@@ -60,6 +60,7 @@ export class Sweep {
     this.notes = [];
     this.cropCount = 0;
     this.checkedIdentities = new Map(); // state id -> Set(identity)
+    this.flowScreens = []; // screens reached by flows, reported after all jobs finish (see run())
     this.on = (id) => config.checks[id] !== false;
   }
 
@@ -115,24 +116,35 @@ export class Sweep {
   }
 
   /** Snapshot + screenshot + layout checks for whatever is on screen now. */
-  async checkScreen(page, state, { screen, route, extraIssues = [], visualDiff = false }) {
+  async checkScreen(page, state, opts) {
+    const r = await this.inspectScreen(page, state, opts);
+    this.commitScreen(r);
+    return r.snap;
+  }
+
+  /** Look at the screen and run the layout checks, without recording anything yet (see commitScreen). */
+  async inspectScreen(page, state, { screen, route, extraIssues = [], visualDiff = false }) {
     const snap = await this.driver.snapshot(page);
     const buf = await this.driver.screenshot(page);
     const file = path.join(this.dirs().current, `${slug(screen)}__${state.key}.png`);
-    fs.writeFileSync(file, buf);
     const png = readPng(buf);
     const { issues, notes } = runLayoutChecks(snap, this.config, { png, scale: this.config.deviceScaleFactor });
-    for (const n of notes) this.notes.push(`${screen} [${state.id}] ${n}`);
     const all = [...extraIssues, ...issues];
     if (visualDiff && this.on('visual-diff')) {
       const vd = this.visualDiff(png, file);
       if (vd) all.push(vd);
     }
-    this.addIssues(all, { screen, path: route ?? snap.path, state, png, scale: this.config.deviceScaleFactor });
     // The visible text at check time, so other tools can verify "text X was visible" from report.json alone.
     const parts = await this.driver.identityParts(page).catch(() => ({ texts: [] }));
-    this.screens.push({ screen, path: route ?? snap.path, state: state.id, screenshot: file, visibleText: parts.texts });
-    return snap;
+    return { snap, buf, png, file, issues: all, notes, screen, path: route ?? snap.path, state, texts: parts.texts };
+  }
+
+  /** Record a looked-at screen: its screenshot, notes, issues and visible text. */
+  commitScreen(r) {
+    fs.writeFileSync(r.file, r.buf);
+    for (const n of r.notes) this.notes.push(`${r.screen} [${r.state.id}] ${n}`);
+    this.addIssues(r.issues, { screen: r.screen, path: r.path, state: r.state, png: r.png, scale: this.config.deviceScaleFactor });
+    this.screens.push({ screen: r.screen, path: r.path, state: r.state.id, screenshot: r.file, visibleText: r.texts });
   }
 
   visualDiff(png, file) {
@@ -293,6 +305,7 @@ export class Sweep {
     const flowIssues = []; // [issue, path]
     const revertedTexts = new Map(); // lower-cased text -> revert issue already reported in this flow
     const revertedAt = new Set(); // step indexes where a revert was found
+    const looked = new Set(); // screen identities already looked at in this run of the flow
     let stepIndex = 0;
     const push = (list, p) => {
       for (const it of list) flowIssues.push([it, p, stepIndex]);
@@ -324,14 +337,19 @@ export class Sweep {
               break;
             case 'tap': {
               const loc = await d.waitForTarget(page, step.target, c.stepTimeout);
-              if (!loc) throw new FlowError(`could not find ${describeTarget(step.target)} to tap`, true);
+              if (!loc) throw new FlowError(`could not find ${describeTarget(step.target)} to tap${hiddenNote(page)}`, true);
               await d.rememberTap(page, loc);
-              await loc.tap({ timeout: c.stepTimeout });
+              const found = page.__ss.lastLocate;
+              try {
+                await loc.tap({ timeout: c.stepTimeout });
+              } catch (e) {
+                throw tapError(e, step.target, found);
+              }
               break;
             }
             case 'type': {
               const loc = await d.waitForTarget(page, step.target, c.stepTimeout);
-              if (!loc) throw new FlowError(`could not find the field ${describeTarget(step.target)}`, true);
+              if (!loc) throw new FlowError(`could not find the field ${describeTarget(step.target)}${hiddenNote(page)}`, true);
               await loc.fill(step.text, { timeout: c.stepTimeout });
               break;
             }
@@ -363,6 +381,8 @@ export class Sweep {
           }
           if (step.kind === 'expect') {
             let ok = await this.waitExpect(page, step, c.expectTimeout);
+            // Not visible only because the text is the tapped control's own label from before the tap.
+            const onlyTapped = !ok && step.visible && (await d.visibility(page, step.target)).onlyTapped;
             // A transient message (toast, "Copied!") counts if it showed up at any point since the previous step began.
             if (!ok && step.transient && step.visible && step.target.text && prevMark !== null) {
               const tl0 = await d.timeline(page).catch(() => ({ log: [] }));
@@ -373,13 +393,15 @@ export class Sweep {
                 `expected ${describeTarget(step.target)} to be ${step.visible ? 'visible' : 'hidden'}, but it ${step.visible ? 'never appeared' : 'is visible'} (waited ${c.expectTimeout} ms)`,
                 false,
               );
+              failure.onlyTapped = onlyTapped;
             } else {
               const watchMs = step.watch ?? c.burst.duration;
               if (!step.transient) {
                 const p = (await d.identityParts(page)).path;
                 const shownAt = Date.now();
                 await sleep(watchMs);
-                const still = (await d.isVisible(page, step.target)) === step.visible;
+                const vis = await d.visibility(page, step.target);
+                const still = vis.visible === step.visible || vis.onlyTapped;
                 if (!still && this.on('revert')) {
                   const when = await this.changeTime(page, step.target, shownAt);
                   const sinceAction = lastAction ? ` (${Math.round((when - lastAction.mark) / 100) / 10} s after ${label(lastAction.i)}, ${describeStep(flow.steps[lastAction.i])})` : '';
@@ -460,7 +482,8 @@ export class Sweep {
             watched.splice(w, 1);
             continue;
           }
-          const still = (await d.isVisible(page, item.step.target)) === item.step.visible;
+          const vis = await d.visibility(page, item.step.target);
+          const still = vis.visible === item.step.visible || vis.onlyTapped;
           if (!still) {
             watched.splice(w, 1);
             if (this.on('revert')) {
@@ -496,7 +519,9 @@ export class Sweep {
         // An expected text that showed up right after the previous action but is gone now: a revert, not a plain failure.
         if (failure && step.kind === 'expect' && step.visible && step.target.text && prevMark !== null && this.on('revert')) {
           const needle = step.target.text.toLowerCase();
-          const has = (e) => e.texts.some((t) => textMatches(step.target, t));
+          // The tapped control's own text from before the tap is not a sighting of the result.
+          const own = new Set(page.__ss.lastTappedBefore || []);
+          const has = (e) => e.texts.some((t) => textMatches(step.target, t) && !own.has(t.replace(/\s+/g, ' ').trim()));
           const win = windowEntries(tl.log, prevMark);
           const beforeHad = win.length && win[0].t < prevMark && has(win[0]);
           const seenAfter = win.some((e) => e.t >= prevMark && has(e));
@@ -524,6 +549,22 @@ export class Sweep {
           }
         }
 
+        // The expected text is there, but only as the label the tapped control already had: the expect
+        // cannot tell anything from it. Say so (low), never as a revert or a failed step.
+        if (failure && failure.onlyTapped && this.on('flow')) {
+          stepIssues.push({
+            check: 'flow',
+            severity: 'low',
+            message: `${label(i)} (${describeStep(step)}) cannot be checked: ${describeTarget(step.target)} only shows on the control tapped at the step before, which already showed it before the tap, so it is not evidence that the tap worked.`,
+            selector: null,
+            text: step.target.text ?? null,
+            rect: null,
+            key: `onlytapped|${flow.name}|${i}`,
+            fix: `Update the flow: expect something the tap should change elsewhere on screen, or check the control itself with a role or testID target, e.g. {"expect": {"role": "button", "name": "${page.__ss.lastTappedText || step.target.text}"}}.`,
+          });
+          failure = null;
+        }
+
         if (failure) {
           // Back on a screen we already saw, and now the flow is stuck: that is a loop, not just a failed step.
           const lastChange = [...history].reverse().find((h) => h.identity !== afterId);
@@ -547,25 +588,28 @@ export class Sweep {
             stepIssues.push({
               check: 'flow',
               severity: 'high',
-              message: `${label(i)} (${describeStep(step)}) failed: ${failure.message}.${failure.abort ? ' The rest of the flow was skipped.' : ''}`,
+              message: `${label(i)} (${describeStep(step)}) failed: ${failure.message.replace(/[.\s]+$/, '')}.${failure.abort ? ' The rest of the flow was skipped.' : ''}`,
               selector: null,
               text: null,
               rect: null,
               key: `step|${flow.name}|${i}`,
               fix:
-                step.kind === 'expect'
+                failure.fix?.(after.path) ??
+                (step.kind === 'expect'
                   ? `Make the screen at ${after.path} ${step.visible ? 'show' : 'hide'} ${describeTarget(step.target)} at this point in the flow, or update the flow if the expectation is out of date.`
-                  : `Make ${describeTarget(step.target ?? {})} reachable on ${after.path}, or update the flow if the UI changed on purpose.`,
+                  : `Make ${describeTarget(step.target ?? {})} reachable on ${after.path}, or update the flow if the UI changed on purpose.`),
             });
           }
           if (failure.abort) aborted = true;
         }
 
         history.push({ i, identity: afterId, path: after.path });
-        const seen = this.identitySet(state);
-        if (!confirm && !seen.has(afterId)) {
-          seen.add(afterId);
-          await this.checkScreen(page, state, { screen: `${screenKey} step ${i + 1}`, route: after.path, extraIssues: [] }).catch(() => {});
+        // Every new screen this flow reaches is looked at; which of them get reported is decided after all
+        // jobs have finished (run()), in a fixed order, so it does not depend on which job finished first.
+        if (!confirm && !looked.has(afterId)) {
+          looked.add(afterId);
+          const r = await this.inspectScreen(page, state, { screen: `${screenKey} step ${i + 1}`, route: after.path, extraIssues: [] }).catch(() => null);
+          if (r) this.flowScreens.push({ order: [this.config.flows.indexOf(flow), this.states.indexOf(state), i], identity: afterId, result: r });
         }
         push(stepIssues, after.path);
         prevMark = mark;
@@ -624,6 +668,15 @@ export class Sweep {
     const stateJobs = this.states.map((s, i) => () => this.sweepState(s, i));
     const flowJobs = flowStates.flatMap((state) => this.config.flows.map((f) => () => this.runFlow(f, state)));
     await Promise.all([pool(stateJobs, this.config.concurrency, (job) => job()), pool(flowJobs, this.config.concurrency, (job) => job())]);
+    // Flow screens: report each screen not already checked as a route (or by an earlier flow, in config order).
+    const cmp = (a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1] || a.order[2] - b.order[2];
+    for (const f of this.flowScreens.sort(cmp)) {
+      const seen = this.identitySet(f.result.state);
+      if (seen.has(f.identity)) continue;
+      seen.add(f.identity);
+      this.commitScreen(f.result);
+    }
+    this.flowScreens = [];
     if (this.on('content')) {
       const ordered = [...this.screens].sort((a, b) => a.screen.localeCompare(b.screen) || a.state.localeCompare(b.state));
       for (const i of contentByScheme(ordered)) {
@@ -652,6 +705,34 @@ export function confirmIssues(candidates, seenAgain, how) {
   });
 }
 export const CONFIRMED_CHECKS = new Set(['flicker', 'revert', 'dead-loop']);
+
+/** A note for "could not find" when the target exists, but only inside inert, aria-hidden or hidden content. */
+function hiddenNote(page) {
+  const n = page.__ss && page.__ss.lastLocate && page.__ss.lastLocate.hidden;
+  return n ? ' (the only matches are inside inert, aria-hidden or hidden content, such as an inactive tab screen, which a user cannot tap)' : '';
+}
+
+/**
+ * A tap that Playwright could not perform. When something else is on top of the target (Playwright's
+ * call log says "<…> intercepts pointer events", or the in-page hit test found it), name it and point
+ * the fix at it rather than at the button.
+ */
+export function tapError(err, target, found) {
+  const full = String(err && err.message ? err.message : err);
+  const first = full.split('\n')[0].replace(/[.\s]+$/, '');
+  const m = /(<[^\n>]+>)(?:[^\n]*?<\/[a-z0-9-]+>)?(?: from <[^\n>]+> subtree)? intercepts pointer events/i.exec(full);
+  const cover = found && found.coveredBy;
+  const by = m ? m[1].replace(/\s*\/?>$/, '>') : cover ? cover.html : null;
+  if (!by) return new FlowError(first, true);
+  const notes = [];
+  if (cover && cover.invisible) notes.push('it is fully transparent, so the user cannot see it');
+  if (cover && cover.fixed && cover.fullScreen) notes.push('it is fixed over the whole screen');
+  const what = describeTarget(target);
+  const e = new FlowError(`${what} is covered: ${by} lies on top of it and takes the tap${notes.length ? `; ${notes.join(' and ')}` : ''}`, true);
+  e.fix = (where) =>
+    `Something covers ${what} on ${where}: ${by} catches the tap. Remove that element when it is not showing anything, or give it pointerEvents: 'none' / display: 'none' while it is hidden; ${what} itself is fine.`;
+  return e;
+}
 
 class FlowError extends Error {
   constructor(message, abort) {

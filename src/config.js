@@ -108,6 +108,9 @@ export function validateConfig(c, userKeys = []) {
   }
   if (!['web', 'ios'].includes(c.driver)) throw new UsageError(`"driver" must be "web" or "ios", got ${JSON.stringify(c.driver)}`);
   if (c.url !== null && typeof c.url !== 'string') throw new UsageError('"url" must be a string');
+  if (c.httpCredentials !== null && !(isObj(c.httpCredentials) && typeof c.httpCredentials.username === 'string' && typeof c.httpCredentials.password === 'string')) {
+    throw new UsageError('"httpCredentials" must be {"username": "…", "password": "…"} (or put user:pass@ in the URL)');
+  }
   if (!Array.isArray(c.routes) || c.routes.some((r) => typeof r !== 'string' || !r.startsWith('/'))) {
     throw new UsageError('"routes" must be a list of paths that start with "/", e.g. ["/", "/settings"]');
   }

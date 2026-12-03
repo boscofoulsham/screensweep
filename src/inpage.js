@@ -464,13 +464,41 @@ export function collectSnapshot() {
     }
     return false;
   };
+  // ...or inside some other positioned panel (a dialog, a popup) whose own top is above the screen:
+  // what positions it, so the fix can name the cause.
+  const panelOf = (node, r) => {
+    if (r.y >= 0) return null;
+    for (let a = node; a && a !== body; a = a.parentElement) {
+      const st = style(a);
+      if (st.position === 'fixed' || st.position === 'absolute') {
+        const b = a.getBoundingClientRect();
+        if (b.top >= -1) return null;
+        const m = /matrix\(([^)]+)\)/.exec(st.transform || '');
+        const ty = m ? parseFloat(m[1].split(',')[5]) || 0 : 0;
+        return {
+          el: idOf(a),
+          role: a.getAttribute('role') || '',
+          position: st.position,
+          top: parseFloat(st.top),
+          ty: Math.round(ty),
+          marginTop: parseFloat(st.marginTop) || 0,
+          height: Math.round(b.height),
+          above: Math.round(-b.top),
+        };
+      }
+    }
+    return null;
+  };
   const ignoreOf = (node) => {
     const a = node.closest('[data-screensweep-ignore]');
     return a ? a.getAttribute('data-screensweep-ignore').trim().split(/\s+/).filter(Boolean) : null;
   };
   // Icon fonts put glyphs in Unicode's Private Use Areas; emoji are pictures. Neither is "text" for overlap or contrast.
+  // One or two symbol characters on their own (≡, ☰, ›, ×, ★) are drawn as icons too, e.g. a tab icon made of a <Text> glyph.
   const isIconText = (t) =>
-    /^[\uE000-\uF8FF\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}\s]+$/u.test(t) || /^(?:\p{Extended_Pictographic}|\u200D|\uFE0F|\s)+$/u.test(t);
+    /^[\uE000-\uF8FF\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}\s]+$/u.test(t) ||
+    /^(?:\p{Extended_Pictographic}|\u200D|\uFE0F|\s)+$/u.test(t) ||
+    /^[\p{S}\u2010-\u2027\u2030-\u205E]{1,2}$/u.test(t.replace(/\s+/g, ''));
   // The form control a piece of text labels (floating and notched labels sit on top of their field on purpose).
   const labelledControl = (p) => {
     const label = p.closest('label');
@@ -606,6 +634,7 @@ export function collectSnapshot() {
         layer: layerOf(p),
         ignore: ignoreOf(p),
         sheet: sheetOf(p, rect),
+        panel: panelOf(p, rect),
         clip,
       });
     }
@@ -638,9 +667,43 @@ export function collectSnapshot() {
 
   // ---- interactive items ----
   const interactives = [];
+  // A range input that does not take taps itself (pointer-events: none, as in the usual dual-thumb price
+  // slider) is tapped by its thumb, which is a pseudo-element: find the thumb's box by hit-testing.
+  const thumbOf = (el, r) => {
+    const hits = (x, y) => document.elementFromPoint(x, y) === el;
+    // Horizontal and vertical extent of the hit area through a point, walking 1px at a time.
+    const across = (cx, y) => {
+      let a = cx;
+      let b = cx;
+      while (a > 0 && a > cx - 80 && hits(a - 1, y)) a--;
+      while (b < vw - 1 && b < cx + 80 && hits(b + 1, y)) b++;
+      return [a, b + 1];
+    };
+    const down = (x, cy) => {
+      let a = cy;
+      let b = cy;
+      while (a > 0 && a > cy - 80 && hits(x, a - 1)) a--;
+      while (b < vh - 1 && b < cy + 80 && hits(x, b + 1)) b++;
+      return [a, b + 1];
+    };
+    const cy0 = r.top + r.height / 2;
+    if (cy0 < 0 || cy0 >= vh) return null;
+    let start = null;
+    for (let x = Math.max(0, Math.floor(r.left)); x < Math.min(vw, r.right) && start === null; x++) if (hits(x + 0.5, cy0)) start = x + 0.5;
+    if (start === null) return null;
+    // A thumb is often not centred on the input's box: settle on its widest row and tallest column.
+    let [x0, x1] = across(start, cy0);
+    let [y0, y1] = down((x0 + x1) / 2, cy0);
+    [x0, x1] = across((x0 + x1) / 2, (y0 + y1) / 2);
+    [y0, y1] = down((x0 + x1) / 2, (y0 + y1) / 2);
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  };
   for (const el of body ? body.querySelectorAll(SEL) : []) {
     if (interactives.length >= 1500) break;
     if (!visible(el)) continue;
+    // A value-less, empty slider/progressbar role is a painted background, not a control
+    // (@gorhom/bottom-sheet draws its sheet background as an empty role="slider" view).
+    if (/^(slider|progressbar|scrollbar|spinbutton)$/.test(el.getAttribute('role') || '') && !el.hasAttribute('aria-valuenow') && !el.hasAttribute('aria-valuetext') && !el.children.length && !el.textContent.trim()) continue;
     const r = el.getBoundingClientRect();
     if (r.width < 0.5 || r.height < 0.5) continue;
     const rect = R(r);
@@ -666,6 +729,11 @@ export function collectSnapshot() {
     // React Native Web's <Switch>: a transparent checkbox over a 40×20 track. On a phone it is the native
     // system switch (51×31 on iOS), so its web size says little about the app.
     const rnwSwitch = el.tagName === 'INPUT' && el.type === 'checkbox' && el.getAttribute('role') === 'switch' && el.parentElement && el.parentElement.querySelectorAll(':scope > div').length >= 2;
+    let thumb = null;
+    if (el.tagName === 'INPUT' && el.type === 'range' && s.pointerEvents === 'none') {
+      thumb = thumbOf(el, r);
+      if (!thumb) continue; // neither the track nor a thumb on screen takes taps
+    }
     let labelRect = null;
     if (el.tagName === 'INPUT' && /^(checkbox|radio)$/.test(el.type)) {
       const label = el.closest('label') || (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`));
@@ -696,11 +764,63 @@ export function collectSnapshot() {
       layer: layerOf(el.parentElement || el),
       ignore: ignoreOf(el),
       sheet: sheetOf(el, rect),
+      panel: panelOf(el, rect),
+      thumb,
       labelRect,
       transparent: bg[3] === 0 && s.backgroundImage === 'none' && borderless && !ownText && !el.innerText.trim(),
       disabled: Boolean(el.closest(disabledSel)),
       occluded: occluded(el, ctxInfo.vis),
     });
+  }
+
+  // ---- small opaque boxes painted over the letters of other text (a price pill over the end of a title) ----
+  // Only boxes that are not controls (controls are compared as boxes already), not pinned, not in a floating
+  // layer, at most half the screen wide and 120px high; the box must be painted ABOVE the text at the
+  // middle of the overlap (a highlight or card drawn behind the text is not covering it).
+  const covers = [];
+  if (body) {
+    const textsByEl = new Map();
+    texts.forEach((t, i) => {
+      if (t.icon || t.text.replace(/\s/g, '').length <= 3 || t.occluded === true || t.fixed >= 0) return;
+      if (!textsByEl.has(t.el)) textsByEl.set(t.el, []);
+      textsByEl.get(t.el).push(i);
+    });
+    for (const el of body.querySelectorAll('*')) {
+      if (covers.length >= 200) break;
+      if (el.matches(SEL) || el.closest('svg')) continue;
+      const s = style(el);
+      if (s.display === 'none' || s.display === 'contents' || s.display === 'inline') continue;
+      if (!(rgba(s.backgroundColor)[3] >= 0.5 || (s.backgroundImage && s.backgroundImage !== 'none'))) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4 || r.width > vw * 0.5 || r.height > 120) continue;
+      if (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw) continue;
+      if (!visible(el)) continue;
+      const box = R(r);
+      const ctxInfo = context(el, box, false);
+      if (!ctxInfo.vis || ctxInfo.fixed >= 0) continue;
+      const myLayer = layerOf(el);
+      for (const [tid, idxs] of textsByEl) {
+        const tel = elements[tid];
+        if (tel === el || el.contains(tel) || tel.contains(el)) continue;
+        for (const i of idxs) {
+          const t = texts[i];
+          if (t.layer !== myLayer) continue;
+          for (const line of t.rects) {
+            const x = intersect(line, ctxInfo.vis);
+            if (!x) continue;
+            const cx = x.x + x.w / 2;
+            const cy = x.y + x.h / 2;
+            if (cx < 0 || cy < 0 || cx >= vw || cy >= vh) continue;
+            const stack = document.elementsFromPoint(cx, cy);
+            const iBox = stack.findIndex((h) => h === el || el.contains(h));
+            const iText = stack.findIndex((h) => h === tel || tel.contains(h));
+            if (iBox < 0 || (iText >= 0 && iText < iBox)) continue;
+            covers.push({ el: idOf(el), path: pathOf(el), text: i, box: ctxInfo.vis, label: (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 60), ignore: ignoreOf(el) });
+            break;
+          }
+        }
+      }
+    }
   }
 
   // ---- bars pinned to the top or bottom, and elements wider than the viewport ----
@@ -769,6 +889,8 @@ export function collectSnapshot() {
     if (t.fixed >= 0) referenced.add(t.fixed);
   }
   for (const i of interactives) referenced.add(i.el);
+  for (const c of covers) referenced.add(c.el);
+  for (const it of [...texts, ...interactives]) if (it.panel) referenced.add(it.panel.el);
   for (const b of bars) referenced.add(b.el);
   for (const w of wide) {
     referenced.add(w.el);
@@ -817,6 +939,7 @@ export function collectSnapshot() {
     elements: info,
     texts,
     interactives,
+    covers,
     bars,
     wide,
   };
@@ -838,4 +961,61 @@ export function readIdentity() {
 }
 export function fontsReady() {
   return document.fonts ? document.fonts.ready.then(() => true) : true;
+}
+
+/**
+ * Rank the elements a flow target matched, so a tap goes to the one a person would tap.
+ * Skipped: anything inside `inert`, `aria-hidden="true"` or `hidden` (an inactive tab screen that
+ * React Navigation keeps mounted has the same title as its tab button), or not rendered
+ * (display:none / visibility:hidden anywhere up the tree).
+ * tier 0: in the viewport and on top at its centre; 1: above or below the fold (reachable by scrolling);
+ * 2: covered by something else at its centre; 3: parked off-screen to the side (an inactive stack screen).
+ * `coveredBy` describes the covering element, for the error message.
+ */
+export function rankTargets(els) {
+  const CONTROL =
+    'a[href],button,input,select,textarea,summary,label,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"],[role="menuitem"],[role="option"],[role="slider"],[tabindex]:not([tabindex="-1"])';
+  const vw = document.documentElement.clientWidth || window.innerWidth;
+  const vh = document.documentElement.clientHeight || window.innerHeight;
+  const describe = (e) => {
+    const attrs = [];
+    if (e.id) attrs.push(`id="${e.id}"`);
+    const tid = e.getAttribute('data-testid');
+    if (tid) attrs.push(`data-testid="${tid}"`);
+    const cls = typeof e.className === 'string' ? e.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).join(' ') : '';
+    if (cls) attrs.push(`class="${cls}"`);
+    const role = e.getAttribute('role');
+    if (role) attrs.push(`role="${role}"`);
+    const label = e.getAttribute('aria-label');
+    if (label) attrs.push(`aria-label="${label.slice(0, 40)}"`);
+    let invisible = false;
+    for (let a = e; a && a.nodeType === 1; a = a.parentElement) {
+      if (parseFloat(getComputedStyle(a).opacity) < 0.05) invisible = true;
+    }
+    const s = getComputedStyle(e);
+    const r = e.getBoundingClientRect();
+    return {
+      html: `<${e.tagName.toLowerCase()}${attrs.length ? ` ${attrs.join(' ')}` : ''}>`,
+      invisible,
+      fixed: s.position === 'fixed',
+      fullScreen: r.width >= vw * 0.9 && r.height >= vh * 0.9,
+    };
+  };
+  return els.map((el, index) => {
+    if (el.closest('[inert],[aria-hidden="true"],[hidden]')) return { index, skip: 'hidden' };
+    if (el.checkVisibility && !el.checkVisibility({ visibilityProperty: true })) return { index, skip: 'hidden' };
+    const control = el.closest(CONTROL);
+    const interactive = Boolean(control) || getComputedStyle(el).cursor === 'pointer';
+    const r = el.getBoundingClientRect();
+    if (r.right <= 0 || r.left >= vw) return { index, tier: 3, interactive };
+    const x0 = Math.max(0, r.left);
+    const x1 = Math.min(vw, r.right);
+    const y0 = Math.max(0, r.top);
+    const y1 = Math.min(vh, r.bottom);
+    if (y1 <= y0) return { index, tier: 1, interactive };
+    const hit = document.elementFromPoint((x0 + x1) / 2, (y0 + y1) / 2);
+    const target = control || el;
+    if (!hit || hit === target || target.contains(hit) || hit.contains(target)) return { index, tier: 0, interactive };
+    return { index, tier: 2, interactive, coveredBy: describe(hit) };
+  });
 }

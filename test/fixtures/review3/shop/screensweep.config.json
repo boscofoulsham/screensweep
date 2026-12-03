@@ -1,0 +1,6 @@
+{"routes":["/","/filters","/product","/zoom","/cart"],
+ "flows":[
+  {"name":"add to bag","steps":[{"goto":"/product"},{"tap":{"label":"Slate"}},{"expect":"Colour: Slate"},{"tap":"10"},{"tap":"Add to bag"},{"expect":"Added to bag","transient":true},{"expect":{"label":"Bag, 2 items"}}]},
+  {"name":"filters","steps":[{"goto":"/"},{"tap":"Filters"},{"expect":"Show 8 results"},{"tap":"Accessories"},{"tap":"Show 8 results"},{"expect":"8 products"}]},
+  {"name":"zoom","steps":[{"goto":"/product"},{"tap":"Zoom","navigates":true},{"expect":"Pinch or double-tap to zoom"},{"tap":{"label":"Close zoom"},"navigates":true},{"expect":"Trail runner GTX"}]}
+ ]}

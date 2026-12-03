@@ -1,0 +1,12 @@
+{
+  "routes": ["/layers", "/dialog"],
+  "flows": [
+    { "name": "switch tabs", "steps": [{ "goto": "/tabs" }, { "tap": "Activity", "navigates": true }, { "expect": "Nothing new this week" }, { "tap": "Home", "navigates": true }, { "expect": "Welcome back, Robin" }] },
+    { "name": "follow", "steps": [{ "goto": "/toggles" }, { "tap": "Follow" }, { "expect": "Following" }] },
+    { "name": "pause", "steps": [{ "goto": "/toggles" }, { "tap": "Pause" }, { "expect": "Resume" }, { "tap": "Resume" }, { "expect": "Pause" }] },
+    { "name": "answer", "steps": [{ "goto": "/toggles" }, { "expect": { "text": "Correct", "visible": false } }, { "tap": "Venus" }, { "expect": "Correct" }] },
+    { "name": "own label", "steps": [{ "goto": "/toggles" }, { "tap": "Set vegetarian" }, { "expect": { "text": "vegetarian", "match": "substring" } }] },
+    { "name": "hidden only", "steps": [{ "goto": "/tabs" }, { "tap": "Nothing new this week" }] },
+    { "name": "covered button", "steps": [{ "goto": "/veil" }, { "tap": "Show 12 results", "navigates": true }, { "expect": "Following" }] }
+  ]
+}

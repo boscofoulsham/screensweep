@@ -1,0 +1,8 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><title>Bugs</title></head><body>
+<header class="top"><h1 id="greet"></h1></header>
+<main><div class="card"><p style="margin:0">You have 2 runs planned this week.</p></div><a class="btn" href="/plans">See plans</a></main>
+<script>
+const user={first:'Priya',last:'Raman'};const mockUser={first:'Alex',last:'Sample'};
+const compact=matchMedia('(max-width: 400px)').matches;
+document.getElementById('greet').textContent=compact?'Hi, '+mockUser.first:'Good morning, '+user.first;
+</script></body></html>

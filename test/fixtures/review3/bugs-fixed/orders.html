@@ -1,0 +1,11 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><title>Bugs</title></head><body>
+<header class="top"><h1>Your orders</h1></header>
+<main id="list"></main>
+<script>
+const orders=[['A-1042','Trail runner GTX','Arrives Thursday'],['A-1031','Merino socks','Delivered 12 Nov'],['A-1017','Insulated bottle','Delivered 2 Oct']];
+const list=document.getElementById('list');
+function show(os){list.innerHTML=os.length?os.map(o=>'<div class="card"><b>'+o[1]+'</b><p class="sub" style="margin:4px 0 0">'+o[0]+' · '+o[2]+'</p></div>').join(''):'<div class="card"><p style="margin:0">You have no orders yet.</p><a class="btn" href="/product" style="margin-top:12px">Start shopping</a></div>'}
+setTimeout(()=>show(orders),150);
+// second request uses the wrong filter and replaces the cached list
+
+</script></body></html>

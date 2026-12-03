@@ -38,3 +38,15 @@ Changes after the second independent review (still 0.1.0, unreleased):
 - New `content` check: text that differs between light and dark mode.
 - Suppression with `data-screensweep-ignore` (all checks or listed ones) in the page.
 - `--routes ""` is a usage error; a config with a BOM is accepted; a 401 is reported as a credentials problem (exit 2); names are trimmed; "1 combination"; quitting `| head` no longer crashes.
+
+Changes after the third independent review (still 0.1.0, unreleased):
+
+- Flow taps skip matches inside `inert`, `aria-hidden="true"` or `hidden` subtrees and unrendered ones, and prefer a match that is on screen and on top at its centre, then a control over plain text; switching back to a tab in an Expo Router `Tabs` app by its title now works.
+- An `expect` counts text that the tapped control gained because of the tap ("Follow" → "Following", "Pause" → "Resume", "✓ Correct" in the chosen answer); only text it already showed before the tap is left out, and an expect that fails for that reason alone is a `low` flow note, never a failure or a revert.
+- A tap blocked by something on top of the target names that element (and whether it is invisible) and points the fix at it; no doubled full stops.
+- `overlap` also finds a small opaque box (a price pill, a badge) painted over the letters of other text; skips empty value-less `role="slider"` backgrounds (`@gorhom/bottom-sheet`) and one- or two-character symbol glyphs used as icons.
+- `tap-target` judges a range input that ignores taps (dual-thumb sliders) by its thumb.
+- `contrast` below 1.5:1 is `high`; text over a varied background is grouped separately; a group is described by its most severe member.
+- `cutoff` inside a positioned dialog or panel names the offset (top, transform, margin) that puts its top above the screen.
+- Which screens reached by flows get the layout checks no longer depends on job timing: they are reported after all jobs finish, in config order, skipping screens already checked as routes.
+- `httpCredentials` is validated; the README documents `driver` and `httpCredentials`.

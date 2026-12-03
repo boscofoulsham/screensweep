@@ -1,0 +1,7 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><link rel="stylesheet" href="/base.css"><title>Filters</title>
+<style>.hintveil{position:fixed;inset:0;z-index:20;opacity:0;background:#000}</style></head><body>
+<main><h1>Filters</h1><label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" checked style="width:24px;height:24px"> Waterproof</label>
+<button class="btn" id="apply">Show 12 results</button></main>
+<!-- A hint overlay faded out with opacity but never removed: it still takes every tap. -->
+<div class="hintveil" id="hint"></div>
+<script>document.getElementById('apply').onclick = () => { location.href = '/toggles'; };</script></body></html>

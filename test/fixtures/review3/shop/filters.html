@@ -1,0 +1,29 @@
+<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#9a3412"><link rel="stylesheet" href="/style.css"><title>Trailhead</title></head><body>
+<header class="topbar"><h1>Trailhead</h1><a class="iconbtn" href="/cart" aria-label="Bag, 2 items"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 7h12l-1 13H7z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg><span class="count">2</span></a></header>
+<div class="toolbar"><span class="results">8 products · <span class="countdown" id="cd"></span></span><button class="pillbtn" id="fbtn" aria-haspopup="dialog">Filters <span class="n">2</span></button></div>
+<main class="grid" id="grid"></main>
+<div class="drawer-backdrop" id="bd" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="fh" hidden>
+<header><h2 id="fh">Filters</h2><button class="iconbtn" id="fclose" aria-label="Close filters">✕</button></header>
+<div class="scroll">
+<fieldset><legend>Category</legend>
+<label class="check"><input type="checkbox" checked> Footwear</label>
+<label class="check"><input type="checkbox" checked> Base layers</label>
+<label class="check"><input type="checkbox"> Accessories</label></fieldset>
+<fieldset><legend>Price</legend>
+<div class="range"><input type="range" min="0" max="200" value="20" aria-label="Minimum price"><input type="range" min="0" max="200" value="150" aria-label="Maximum price"></div>
+<div class="rangevals"><span>£20</span><span>£150</span></div></fieldset>
+<fieldset><legend>Size</legend>
+<label class="check"><input type="radio" name="sz"> UK 6–8</label>
+<label class="check"><input type="radio" name="sz" checked> UK 9–11</label></fieldset>
+</div>
+<footer><button class="btn ghost" id="fclear">Clear all</button><button class="btn primary" id="fapply">Show 8 results</button></footer>
+</aside>
+<script src="/app.js"></script>
+<script>
+grid(document.getElementById('grid'));countdown(document.getElementById('cd'));
+const d=document.getElementById('drawer'),b=document.getElementById('bd'),g=document.getElementById('grid');
+function open(o){d.hidden=!o;b.hidden=!o;g.inert=o;}
+document.getElementById('fbtn').onclick=()=>open(true);document.getElementById('fclose').onclick=()=>open(false);b.onclick=()=>open(false);document.getElementById('fapply').onclick=()=>open(false);
+if(location.pathname==='/filters')open(true);
+</script></body></html>

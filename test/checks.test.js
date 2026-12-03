@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkOverflow, checkOverlap, checkCutoff, checkTapTargets, checkContrast, consoleIssues, runLayoutChecks, suggestColour } from '../src/checks.js';
+import { checkOverflow, checkOverlap, checkCutoff, checkTapTargets, checkContrast, consoleIssues, runLayoutChecks, suggestColour, panelFix } from '../src/checks.js';
 import { defaults } from '../src/config.js';
 import { contrastRatio } from '../src/color.js';
 import { snap, el, text, control } from './helpers.js';
@@ -373,4 +373,89 @@ test('contrast under something partly covering the text (a toast) uses the CSS c
   for (let i = 0; i < 100 * 40; i++) png.data.set([20, 20, 20, 255], i * 4);
   const s = snap({ elements: [el('body'), el('p')], texts: [text(1, 'Tab label', R(0, 0, 60, 20), { fg: [17, 17, 17, 1], partlyCovered: true })] });
   assert.deepEqual(checkContrast(s, { png }).issues, [], 'dark toast pixels are ignored; dark text on the white canvas is fine');
+});
+
+// ---- Round 3 review regressions ----
+
+test('L6: text below 1.5:1 (black on black) is high; 1.5-3:1 stays medium', () => {
+  const s = snap({
+    elements: [el('body'), el('a'), el('b')],
+    texts: [
+      text(1, 'Delivery note', R(0, 0, 100, 20), { fg: [0, 0, 0, 1], layers: [[0, 0, 0, 1]] }), // 1.00:1
+      text(2, 'Faint copy', R(0, 30, 100, 20), { fg: [200, 200, 200, 1] }), // 1.7:1
+    ],
+  });
+  const by = Object.fromEntries(checkContrast(s).issues.map((i) => [i.text, i]));
+  assert.equal(by['Delivery note'].severity, 'high');
+  assert.match(by['Delivery note'].message, /1\.00:1.*practically invisible/);
+  assert.equal(by['Faint copy'].severity, 'medium');
+});
+
+test('L8: text over a varied background is grouped apart from the same colour pair on a solid background', () => {
+  // "Ends tonight" sits over red with a navy stripe (varied; its worst part is the red), "-20%" over solid red:
+  // the same white-on-red pair, but one is "check by eye" (low) and the other a plain medium finding.
+  const red = [248, 113, 113];
+  const png = pngWith(200, 60, (x, y) => (y < 20 && x >= 10 && x < 30 ? [20, 30, 90] : red));
+  const fg = [255, 255, 255, 1];
+  const s = snap({
+    elements: [el('body'), el('.ends'), el('.sale')],
+    texts: [text(1, 'Ends tonight', R(10, 0, 60, 20), { fg, layers: [[...red, 1]] }), text(2, '-20%', R(10, 30, 40, 20), { fg, layers: [[...red, 1]] })],
+  });
+  const issues = checkContrast(s, { png }).issues;
+  assert.equal(issues.length, 2, JSON.stringify(issues.map((i) => i.message)));
+  const solid = issues.find((i) => i.text === '-20%');
+  assert.equal(solid.severity, 'medium');
+  assert.doesNotMatch(solid.message, /not one colour/);
+  const varied = issues.find((i) => i.text === 'Ends tonight');
+  assert.equal(varied.severity, 'low');
+  assert.match(varied.message, /not one colour/);
+});
+
+test('L8: a group is described by the member that sets its severity', () => {
+  const s = snap({
+    elements: [el('body'), el('.count'), el('.badge')],
+    texts: [text(1, '2', R(0, 0, 20, 20), { fg: [255, 255, 255, 1], layers: [[248, 113, 113, 1]] }), text(2, '-20%', R(0, 30, 40, 20), { fg: [255, 255, 255, 1], layers: [[248, 113, 113, 1]] })],
+  });
+  const [i] = checkContrast(s).issues;
+  assert.equal(i.severity, 'medium');
+  assert.match(i.message, /^Text "-20%"/);
+});
+
+test('L4: an opaque box painted over the end of a line of text is an overlap, with a reserve-space fix', () => {
+  const s = snap({
+    elements: [el('body'), el('.card > h2'), el('.card > .pill')],
+    texts: [text(1, 'Merino socks, pack of three', R(16, 16, 260, 24), { fontSize: 18 })],
+  });
+  s.covers = [{ el: 2, path: [2, 0], text: 0, box: R(240, 14, 90, 26), label: '£18.00' }];
+  const [i] = checkOverlap(s);
+  assert.ok(i, 'reported');
+  assert.equal(i.severity, 'medium');
+  assert.match(i.message, /"£18\.00" is drawn over part of "Merino socks, pack of three"/);
+  assert.match(i.fix, /reserve space/);
+  // A box that only touches the edge of the line box (not the letters) is not reported.
+  s.covers = [{ el: 2, path: [2, 0], text: 0, box: R(274, 14, 90, 26), label: '£18.00' }];
+  assert.deepEqual(checkOverlap(s), []);
+  // Ignored text drops the cover too.
+  s.texts[0].ignore = [];
+  s.covers = [{ el: 2, path: [2, 0], text: 0, box: R(240, 14, 90, 26), label: '£18.00' }];
+  assert.deepEqual(runLayoutChecks(s, defaults()).issues.filter((x) => x.check === 'overlap'), []);
+});
+
+test('L3: a range input that ignores taps is judged by its thumb', () => {
+  const s = snap({
+    elements: [el('body'), el('input')],
+    interactives: [control(1, 'Minimum price', R(16, 12, 298, 20), { tag: 'input', type: 'range', thumb: R(40, 10, 28, 28) })],
+  });
+  const [i] = checkTapTargets(s);
+  assert.equal(i.severity, 'low');
+  assert.match(i.message, /28×28px.*its thumb/);
+});
+
+test('L5: content above the screen in a dialog centred too high names the offset that puts it there', () => {
+  const s = snap({ elements: [el('body'), el('#dt'), el('#dlg')], texts: [text(1, 'How was your run?', R(36, -14, 200, 28), { panel: { el: 2, role: 'dialog', position: 'fixed', top: 227, ty: -264, marginTop: 0, height: 528, above: 37 } })] });
+  const [i] = checkCutoff(s);
+  assert.match(i.fix, /The dialog `#dlg` \(528px tall\) is positioned so its top edge is 37px above the screen, by top: 227px \(34% of the screen height\) with a vertical transform of -264px/);
+  assert.match(i.fix, /instead of 50%/);
+  assert.equal(panelFix(s, { el: 2, role: '', position: 'absolute', top: 10, ty: 0, marginTop: -60, height: 900, above: 50 }).startsWith('The absolute panel `#dlg` is 900px tall'), true);
+  assert.match(panelFix(s, { el: 2, role: '', position: 'absolute', top: 10, ty: 0, marginTop: -60, height: 300, above: 50 }), /marginTop: -60px.*safe-area/);
 });

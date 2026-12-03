@@ -1,0 +1,4 @@
+{"routes":["/","/chat"],
+ "flows":[
+  {"name":"open chat","steps":[{"goto":"/"},{"tap":"Mum","navigates":true},{"expect":"Running club"},{"type":{"target":"Message","text":"On my way, 5 minutes"}},{"tap":{"label":"Send"}},{"tap":{"label":"Back"},"navigates":true},{"expect":"Chats"}]}
+ ]}
