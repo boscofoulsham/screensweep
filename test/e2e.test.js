@@ -55,7 +55,7 @@ test('demo: finds every planted bug, in the right states, with a readable report
   }
   // And nothing unplanned.
   // 14 planted bugs, plus a low note that the name's background is not uniform (the PRO badge sits on it).
-  assert.ok(find('/profile', 'contrast', /"Alexandra Montgomery-Smith" sits on a varied background/).severity === 'low');
+  assert.ok(find('/profile', 'contrast', /"Alexandra Montgomery-Smith" sits on a background that is not one colour/).severity === 'low');
   assert.equal(issues.length, 15, issues.map((i) => `${i.screen} ${i.check}: ${i.message}`).join('\n'));
   // report.md: grouped by screen, then states, with fixes and crops.
   assert.match(md, /## \/profile\n\n### All 8 states/);

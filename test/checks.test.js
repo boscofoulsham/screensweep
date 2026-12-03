@@ -263,7 +263,7 @@ test('contrast: a varied background is at most low, with a scrim fix', () => {
   const { issues } = checkContrast(s, { png });
   assert.equal(issues.length, 1);
   assert.equal(issues[0].severity, 'low');
-  assert.match(issues[0].message, /varied background/);
+  assert.match(issues[0].message, /not one colour/);
   assert.match(issues[0].fix, /scrim/);
 });
 

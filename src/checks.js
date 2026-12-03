@@ -373,14 +373,14 @@ export function checkContrast(snap, { png = null, scale = 1 } = {}) {
       check: 'contrast',
       severity: g.severity,
       message: g.varied
-        ? `Text "${truncate(g.t.text, 40)}" sits on a varied background (an image or gradient); against its darkest/lightest part the contrast is ${g.ratio.toFixed(2)}:1 (${toHex(g.fg)} on ${toHex(g.bg)}), WCAG AA needs ${g.need}:1. Check it by eye${more}.`
+        ? `Text "${truncate(g.t.text, 40)}" sits on a background that is not one colour (an image, a gradient, or something overlapping it); against its worst part the contrast is ${g.ratio.toFixed(2)}:1 (${toHex(g.fg)} on ${toHex(g.bg)}), WCAG AA needs ${g.need}:1. Check it by eye${more}.`
         : `Text "${truncate(g.t.text, 40)}" has contrast ${g.ratio.toFixed(2)}:1 (${toHex(g.fg)} on ${toHex(g.bg)}); WCAG AA needs ${g.need}:1${more}.`,
       selector: s,
       text: truncate(g.t.text, 80),
       rect: g.t.rect,
       key: `contrast|${k}`,
       fix: g.varied
-        ? `Make "${truncate(g.t.text, 30)}" readable over the whole background: add a scrim or text shadow behind \`${s}\`, or move it onto a solid area.`
+        ? `If another element overlaps "${truncate(g.t.text, 30)}", fix that overlap first; otherwise make it readable over the whole background with a scrim or text shadow behind \`${s}\`, or move it onto a solid area.`
         : `Change the text colour of \`${s}\` to about ${suggestion} (or change its background) so it reaches ${g.need}:1 against ${toHex(g.bg)}.`,
     });
   }
