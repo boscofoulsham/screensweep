@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><style>body{margin:0;padding:16px;font:16px/22px "DejaVu Sans",Arial,sans-serif;background:#fff;color:#111}</style><title>Layout bugs</title>
+<style>
+  .box { height: 44px; overflow: hidden; width: 200px; border: 1px solid #888; }
+  .neg { margin-top: -34px; }
+  .left { margin-left: -46px; background: #eee; }
+  .small { width: 16px; height: 16px; background: #ddd; display: inline-block; }
+  .mid { width: 30px; height: 30px; background: #ddd; display: inline-block; }
+  .faint { color: rgba(0, 0, 0, 0.25); }
+</style></head><body>
+  <div class="box" id="box">This sentence is far too long to fit inside a fixed-height box of this size.</div>
+  <p id="first">First paragraph text here</p>
+  <p class="neg" id="second">Second paragraph lands on top</p>
+  <div class="left" id="left">Pushed past the left edge</div>
+  <div class="small" role="button" tabindex="0" aria-label="Tiny"></div>
+  <div class="mid" role="button" tabindex="0" aria-label="Smallish"></div>
+  <p class="faint">Faint helper text</p>
+</body></html>

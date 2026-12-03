@@ -1,0 +1,189 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { checkOverflow, checkOverlap, checkCutoff, checkTapTargets, checkContrast, consoleIssues, runLayoutChecks, suggestColour } from '../src/checks.js';
+import { defaults } from '../src/config.js';
+import { contrastRatio } from '../src/color.js';
+import { snap, el, text, control } from './helpers.js';
+
+const R = (x, y, w, h) => ({ x, y, w, h });
+
+test('overflow: clipped text is reported once per container with a fix', () => {
+  const s = snap({
+    elements: [el('body'), el('.name', 'Alexandra'), el('.box')],
+    texts: [
+      text(1, 'Alexandra Montgomery-Smith', R(16, 70, 330, 30), { clip: { axis: 'x', by: 1, over: 180, box: R(16, 70, 150, 30) } }),
+      text(1, 'second run in same box', R(16, 100, 330, 30), { clip: { axis: 'x', by: 1, over: 180, box: R(16, 70, 150, 30) } }),
+      text(2, 'Tall text', R(0, 0, 100, 90), { clip: { axis: 'y', by: 2, over: 40, box: R(0, 0, 100, 44) } }),
+    ],
+  });
+  const issues = checkOverflow(s);
+  assert.equal(issues.length, 2);
+  assert.match(issues[0].message, /cut off horizontally by 180px/);
+  assert.match(issues[0].fix, /wrap|numberOfLines/);
+  assert.match(issues[1].message, /vertically/);
+  assert.match(issues[1].fix, /minHeight/);
+});
+
+test('overflow: elements past the screen edge, left or right', () => {
+  const s = snap({ elements: [el('body'), el('.stats', '128 Notes'), el('.left')], wide: [{ el: 1, path: [1, 0], rect: R(16, 100, 400, 50) }, { el: 2, path: [2, 0], rect: R(-30, 0, 100, 20) }] });
+  const issues = checkOverflow(s);
+  assert.equal(issues.length, 2);
+  assert.match(issues[0].message, /41px past the right edge/);
+  assert.match(issues[1].message, /30px past the left edge/);
+});
+
+test('overlap: true positive between siblings', () => {
+  const s = snap({ elements: [el('body'), el('.name'), el('.badge')], texts: [text(1, 'Alexandra', R(16, 70, 200, 30)), text(2, 'PRO', R(100, 72, 40, 22))] });
+  const issues = checkOverlap(s);
+  assert.equal(issues.length, 1);
+  assert.match(issues[0].message, /"Alexandra" and "PRO" overlap/);
+});
+
+test('overlap: ignores parent/child, occluded items, tiny touches, stretched links and bar content', () => {
+  const s = snap({
+    elements: [el('body'), el('button'), el('span'), el('p1'), el('p2'), el('hidden'), el('a.stretched'), el('card'), el('header'), el('content')],
+    texts: [
+      text(2, 'Label', R(10, 10, 60, 20), { path: [2, 1, 0] }), // inside the button
+      text(3, 'Line one', R(10, 100, 200, 20)),
+      text(4, 'Line two', R(10, 118, 200, 20)), // 2px touch: below the 25% height rule
+      text(5, 'Behind modal', R(10, 10, 60, 20), { occluded: true }),
+      text(7, 'Card title', R(10, 300, 100, 20), { path: [7, 0] }),
+      text(9, 'Content under header', R(10, 410, 200, 20), { path: [9, 0] }),
+      text(8, 'Header text', R(10, 412, 200, 20), { path: [8, 0] }),
+    ],
+    interactives: [control(1, 'Label', R(0, 0, 100, 44)), control(6, '', R(0, 290, 375, 80), { transparent: true })],
+    bars: [{ el: 8, path: [8, 0], rect: R(0, 400, 375, 50), anchor: 'top' }],
+  });
+  assert.deepEqual(checkOverlap(s), []);
+});
+
+test('overlap: fixed and non-fixed items are left to the cutoff check', () => {
+  const s = snap({ elements: [el('body'), el('a'), el('b')], texts: [text(1, 'A', R(0, 0, 100, 20), { fixed: 3 }), text(2, 'B', R(0, 0, 100, 20))] });
+  assert.equal(checkOverlap(s).length, 0);
+});
+
+test('cutoff: content under a top bar, under a bottom bar at max scroll, and above the screen', () => {
+  const s = snap({
+    elements: [el('body'), el('header'), el('h1'), el('nav'), el('p.last'), el('h2.high')],
+    scroll: { width: 375, height: 1200 },
+    texts: [
+      text(2, 'Title', R(16, 20, 100, 30)),
+      text(4, 'Last line', R(16, 1180, 100, 20)),
+      text(5, 'Too high', R(16, -10, 100, 30)),
+    ],
+    bars: [
+      { el: 1, path: [1, 0], rect: R(0, 0, 375, 56), anchor: 'top', above: [] },
+      { el: 3, path: [3, 0], rect: R(0, 603, 375, 64), anchor: 'bottom', above: [] },
+    ],
+  });
+  const issues = checkCutoff(s);
+  const msgs = issues.map((i) => i.message).join('\n');
+  assert.match(msgs, /"Title".*hidden under the header pinned to the top/);
+  assert.match(msgs, /"Last line".*bar pinned to the bottom.*scrolled to the end/);
+  assert.match(msgs, /"Too high" starts 10px above the top/);
+});
+
+test('cutoff: no false positives for padded content, items painted above the bar, or bar children', () => {
+  const s = snap({
+    elements: [el('body'), el('header'), el('h1'), el('button.avatar'), el('title-in-header')],
+    texts: [text(2, 'Title', R(16, 72, 100, 30)), text(4, 'Inbox', R(16, 10, 100, 30), { path: [4, 1, 0] })],
+    interactives: [control(3, 'Account', R(300, 34, 48, 48))],
+    bars: [{ el: 1, path: [1, 0], rect: R(0, 0, 375, 56), anchor: 'top', above: [3] }],
+  });
+  assert.deepEqual(checkCutoff(s), []);
+});
+
+test('cutoff: a bottom bar does not hide content that can scroll inside an inner scroller', () => {
+  const s = snap({
+    elements: [el('body'), el('nav'), el('row')],
+    texts: [text(2, 'Row 40', R(16, 620, 100, 20), { innerScroll: true })],
+    bars: [{ el: 1, path: [1, 0], rect: R(0, 603, 375, 64), anchor: 'bottom', above: [] }],
+  });
+  assert.deepEqual(checkCutoff(s), []);
+});
+
+test('tap-target: sizes, severities and exceptions', () => {
+  const s = snap({
+    elements: [el('body'), el('.close'), el('.chip'), el('a.inline'), el('button[disabled]'), el('input'), el('.ok'), el('.behind')],
+    interactives: [
+      control(1, '×', R(0, 0, 20, 20)),
+      control(2, 'Chip', R(0, 0, 80, 32)),
+      control(3, 'terms', R(0, 0, 40, 18), { inline: true }),
+      control(4, 'Off', R(0, 0, 20, 20), { disabled: true }),
+      control(5, '', R(0, 0, 16, 16), { labelRect: R(0, 0, 300, 48) }),
+      control(6, 'OK', R(0, 0, 44, 44)),
+      control(7, 'Hidden', R(0, 0, 10, 10), { occluded: true }),
+    ],
+  });
+  const issues = checkTapTargets(s, { min: 44 });
+  assert.equal(issues.length, 2);
+  assert.equal(issues[0].severity, 'medium');
+  assert.match(issues[0].message, /20×20px/);
+  assert.equal(issues[1].severity, 'low');
+});
+
+test('contrast: low contrast found, grouped, with a passing suggestion', () => {
+  const grey = [196, 196, 196, 1];
+  const s = snap({
+    elements: [el('body'), el('p.synced'), el('p.other')],
+    texts: [text(1, 'Last synced', R(0, 0, 100, 20), { fg: grey }), text(2, 'Also synced', R(0, 30, 100, 20), { fg: grey })],
+  });
+  const { issues } = checkContrast(s);
+  assert.equal(issues.length, 1);
+  assert.match(issues[0].message, /1\.74:1 \(#c4c4c4 on #ffffff\); WCAG AA needs 4\.5:1 \(2 text runs/);
+  const hex = /about (#[0-9a-f]{6})/.exec(issues[0].fix)[1];
+  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  assert.ok(contrastRatio(rgb, [255, 255, 255]) >= 4.5);
+});
+
+test('contrast: large text uses 3:1, translucent text and dark canvas are handled', () => {
+  const mid = [130, 130, 130, 1]; // 3.9:1 on white
+  const s = snap({
+    elements: [el('body'), el('h1'), el('p')],
+    texts: [text(1, 'Big heading', R(0, 0, 200, 30), { fg: mid, fontSize: 26 }), text(2, 'small', R(0, 40, 100, 20), { fg: mid })],
+  });
+  assert.equal(checkContrast(s).issues.length, 1);
+  const dark = snap({ elements: [el('body'), el('p')], canvas: [18, 18, 18, 1], texts: [text(1, 'Grey on dark', R(0, 0, 100, 20), { fg: [51, 51, 51, 1] })] });
+  assert.match(checkContrast(dark).issues[0].message, /on #121212/);
+  const faint = snap({ elements: [el('body'), el('p')], texts: [text(1, 'Faint', R(0, 0, 100, 20), { fg: [0, 0, 0, 0.25] })] });
+  assert.equal(checkContrast(faint).issues.length, 1);
+});
+
+test('contrast: skips disabled, invisible and image-backed text (with a note)', () => {
+  const s = snap({
+    elements: [el('body'), el('a'), el('b'), el('c')],
+    texts: [
+      text(1, 'Disabled', R(0, 0, 10, 10), { fg: [230, 230, 230, 1], disabled: true }),
+      text(2, 'Invisible', R(0, 0, 10, 10), { fg: [230, 230, 230, 1], alphaMul: 0 }),
+      text(3, 'On a photo', R(0, 0, 10, 10), { fg: [230, 230, 230, 1], bgImage: true }),
+    ],
+  });
+  const r = checkContrast(s);
+  assert.equal(r.issues.length, 0);
+  assert.match(r.notes[0], /skipped 1 text run/);
+});
+
+test('suggestColour lightens on dark backgrounds', () => {
+  const hex = suggestColour([58, 58, 58], [18, 18, 18, 1], 4.5);
+  assert.ok(parseInt(hex.slice(1, 3), 16) > 58);
+});
+
+test('console issues: page errors high, console.error medium, deduplicated', () => {
+  const issues = consoleIssues([
+    { type: 'pageerror', text: 'TypeError: x is undefined' },
+    { type: 'console', text: 'Failed to load avatar', location: 'app.js:1' },
+    { type: 'console', text: 'Failed to load avatar', location: 'app.js:1' },
+    { type: 'load', text: 'Page returned HTTP 404' },
+  ]);
+  assert.deepEqual(issues.map((i) => i.severity), ['high', 'medium', 'high']);
+  assert.match(issues[0].message, /Uncaught error/);
+});
+
+test('runLayoutChecks respects disabled checks', () => {
+  const s = snap({ elements: [el('body'), el('.x')], interactives: [control(1, 'x', R(0, 0, 10, 10))], texts: [text(1, 'x', R(0, 0, 10, 10), { fg: [250, 250, 250, 1] })] });
+  const config = defaults();
+  assert.equal(runLayoutChecks(s, config).issues.length, 2);
+  config.checks['tap-target'] = false;
+  config.checks.contrast = false;
+  assert.equal(runLayoutChecks(s, config).issues.length, 0);
+});

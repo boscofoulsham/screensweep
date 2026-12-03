@@ -1,0 +1,70 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { loadConfig, validateConfig, defaults, normaliseStep, describeStep, DEFAULT_JUDGE_MODEL } from '../src/config.js';
+import { UsageError } from '../src/util.js';
+import { tmpDir } from './helpers.js';
+
+const v = (over) => validateConfig({ ...defaults(), ...over }, Object.keys(over));
+
+test('defaults load when there is no config file', () => {
+  const { config, path: p } = loadConfig({ cwd: tmpDir() });
+  assert.equal(p, null);
+  assert.equal(config.url, 'http://localhost:8081');
+  assert.equal(config.failOn, 'medium');
+  assert.equal(config.judge.model, DEFAULT_JUDGE_MODEL);
+});
+
+test('a config file is merged over the defaults (deeply)', () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'screensweep.config.json'), JSON.stringify({ url: 'http://localhost:3000', burst: { duration: 500 } }));
+  const { config } = loadConfig({ cwd: dir });
+  assert.equal(config.url, 'http://localhost:3000');
+  assert.equal(config.burst.duration, 500);
+  assert.equal(config.burst.interval, 150);
+});
+
+test('bad config is a UsageError with a helpful message', () => {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, 'screensweep.config.json'), '{not json');
+  assert.throws(() => loadConfig({ cwd: dir }), (e) => e instanceof UsageError && /not valid JSON/.test(e.message));
+  fs.writeFileSync(path.join(dir, 'screensweep.config.json'), '[]');
+  assert.throws(() => loadConfig({ cwd: dir }), /JSON object/);
+  assert.throws(() => loadConfig({ cwd: dir, file: 'missing.json' }), /not found/);
+  assert.throws(() => v({ colour: 'red' }), /Unknown config key "colour"/);
+  assert.throws(() => v({ routes: ['settings'] }), /start with "\/"/);
+  assert.throws(() => v({ driver: 'android' }), /"driver"/);
+  assert.throws(() => v({ failOn: 'critical' }), /failOn/);
+  assert.throws(() => v({ checks: { spelling: true } }), /Unknown check/);
+  assert.throws(() => v({ ignore: [{ checkk: 'x' }] }), /Unknown key "checkk"/);
+  assert.throws(() => v({ concurrency: 0 }), /concurrency/);
+  assert.throws(() => v({ flicker: { ignoreText: ['('], maxFlashMs: 1000 } }), /regular expression/);
+  assert.throws(() => v({ viewports: { small: { width: 0, height: 1 } } }), /viewport "small"/);
+  assert.throws(() => v({ largeTextScale: 9 }), /largeTextScale/);
+  assert.throws(() => v({ flows: [{ name: 'a', steps: [{ tap: 'x' }] }] }), /first step must be a "goto"/);
+  assert.throws(() => v({ flows: [{ name: 'a', steps: [{ goto: '/' }] }, { name: 'a', steps: [{ goto: '/' }] }] }), /unique/);
+});
+
+test('flow steps normalise shorthands and reject typos', () => {
+  assert.deepEqual(normaliseStep({ goto: '/x' }, 's'), { kind: 'goto', route: '/x' });
+  assert.deepEqual(normaliseStep({ tap: 'Save' }, 's'), { kind: 'tap', target: { text: 'Save' }, navigates: false });
+  assert.deepEqual(normaliseStep({ tap: { testID: 'send' }, navigates: true }, 's').navigates, true);
+  assert.deepEqual(normaliseStep({ type: { target: 'Name', text: 'Sam' } }, 's').target, { field: 'Name' });
+  assert.deepEqual(normaliseStep({ expect: 'Saved' }, 's'), { kind: 'expect', target: { text: 'Saved' }, visible: true, transient: false, watch: null });
+  const e = normaliseStep({ expect: { testID: 'tick', visible: false } }, 's');
+  assert.equal(e.visible, false);
+  assert.deepEqual(e.target, { testID: 'tick' });
+  assert.equal(normaliseStep({ expect: 'Copied', transient: true }, 's').transient, true);
+  assert.equal(normaliseStep({ wait: 100 }, 's').ms, 100);
+  assert.deepEqual(normaliseStep({ reload: true }, 's'), { kind: 'reload' });
+  assert.throws(() => normaliseStep({ tapp: 'x' }, 'flow "f" step 2'), /flow "f" step 2: a step needs exactly one/);
+  assert.throws(() => normaliseStep({ tap: 'x', navigate: true }, 's'), /unknown step key "navigate"/);
+  assert.throws(() => normaliseStep({ tap: { txt: 'x' } }, 's'), /unknown target key "txt"/);
+  assert.throws(() => normaliseStep({ tap: {} }, 's'), /needs one of/);
+  assert.throws(() => normaliseStep({ wait: 'soon' }, 's'), /milliseconds/);
+  assert.throws(() => normaliseStep({ goto: 'x' }, 's'), /starting with/);
+  assert.throws(() => normaliseStep({ type: { text: 'x' } }, 's'), /"type" needs/);
+  assert.equal(describeStep(normaliseStep({ tap: { role: 'button', name: 'Go' } }, 's')), 'tap button "Go"');
+  assert.equal(describeStep(normaliseStep({ expect: { testID: 't', visible: false } }, 's')), 'expect testID "t" not visible');
+});

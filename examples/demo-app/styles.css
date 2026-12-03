@@ -1,0 +1,105 @@
+/* Pebble: a pretend mobile app with planted UI bugs for screensweep's demo.
+   Rules marked "BUG" are what screensweep should catch; html.fixed overrides each one. */
+:root {
+  --bg: #ffffff;
+  --card: #f2f2f7;
+  --text: #111111;
+  --muted: #555555;
+  --accent: #0a58ca;
+  --on-accent: #ffffff;
+  --border: #d0d0d6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121212;
+    --card: #1e1e22;
+    --text: #f2f2f2;
+    --muted: #b0b0b0;
+    --accent: #7ab8ff;
+    --on-accent: #0b1a2c;
+    --border: #3a3a40;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body {
+  font-family: "DejaVu Sans", Arial, Helvetica, sans-serif;
+  font-size: 16px;
+  line-height: 22px;
+  padding: 16px 16px 88px;
+}
+h1 { font-size: 26px; line-height: 32px; margin: 8px 0 12px; }
+h2 { font-size: 19px; line-height: 26px; margin: 16px 0 8px; }
+p { margin: 8px 0; }
+.card { background: var(--card); border-radius: 12px; padding: 14px; margin: 12px 0; }
+.muted { color: var(--muted); }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 48px; padding: 10px 18px; border: 0; border-radius: 10px;
+  background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 700;
+  text-decoration: none; cursor: pointer;
+}
+.btn.secondary { background: var(--card); color: var(--text); border: 1px solid var(--border); }
+.row { display: flex; gap: 8px; align-items: center; }
+.stack > * + * { margin-top: 8px; }
+input[type="text"] {
+  width: 100%; min-height: 48px; padding: 10px 12px; font: inherit;
+  color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+}
+label { display: block; font-weight: 700; margin-bottom: 6px; }
+
+.tabs {
+  position: fixed; left: 0; right: 0; bottom: 0; height: 64px;
+  display: flex; background: var(--card); border-top: 1px solid var(--border);
+}
+.tabs a {
+  flex: 1; display: flex; align-items: center; justify-content: center;
+  color: var(--muted); text-decoration: none; font-size: 13px; line-height: 16px;
+}
+.tabs a[aria-current="page"] { color: var(--accent); font-weight: 700; }
+
+/* ---------- Home ---------- */
+/* BUG (contrast, light mode): very light grey on white. */
+.synced { color: #c4c4c4; font-size: 14px; }
+html.fixed .synced { color: var(--muted); }
+.tip { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+/* BUG (tap-target): a 20x20 close button. */
+.close { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 10px; background: var(--border); color: var(--text); font-size: 12px; line-height: 20px; }
+html.fixed .close { width: 44px; height: 44px; border-radius: 22px; }
+
+/* ---------- Profile ---------- */
+.name-row { position: relative; }
+/* BUG (overflow): long names are clipped, no ellipsis, no wrapping. */
+.name { width: 150px; white-space: nowrap; overflow: hidden; font-size: 22px; line-height: 30px; font-weight: 700; }
+html.fixed .name { width: auto; white-space: normal; overflow: visible; }
+/* BUG (overlap): the badge is absolutely positioned on top of the name. */
+.badge { position: absolute; left: 96px; top: 2px; background: #b3261e; color: #ffffff; font-size: 13px; line-height: 18px; padding: 4px 8px; border-radius: 8px; font-weight: 700; }
+html.fixed .name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+html.fixed .badge { position: static; }
+/* BUG (overflow, small phones only): the stats row has a fixed minimum width of 400px. */
+.stats { display: flex; gap: 8px; min-width: 400px; }
+.stats .card { flex: 1; margin: 0; text-align: center; }
+html.fixed .stats { min-width: 0; flex-wrap: wrap; }
+
+/* ---------- Settings ---------- */
+.header {
+  position: fixed; top: 0; left: 0; right: 0; height: 56px; z-index: 2;
+  display: flex; align-items: center; padding: 0 16px;
+  background: var(--card); border-bottom: 1px solid var(--border);
+  font-size: 18px; font-weight: 700;
+}
+/* BUG (cutoff): content starts under the fixed header. */
+.settings-body { margin-top: -8px; }
+html.fixed .settings-body { margin-top: 56px; }
+/* BUG (contrast, dark mode only): a hard-coded dark grey hint. */
+.hint { color: #3a3a3a; font-size: 14px; }
+@media (prefers-color-scheme: light) { .hint { color: #555555; } }
+html.fixed .hint { color: var(--muted); }
+/* BUG (overflow, large text only): a pill with a fixed height. */
+.pill { display: inline-block; width: 200px; height: 24px; overflow: hidden; padding: 1px 10px; border-radius: 12px; background: var(--card); border: 1px solid var(--border); font-size: 14px; line-height: 20px; }
+html.fixed .pill { height: auto; min-height: 24px; }
+
+/* ---------- Quiz ---------- */
+.options { display: grid; gap: 8px; }
+.tick { color: #146c2e; font-weight: 700; }
+@media (prefers-color-scheme: dark) { .tick { color: #7ee2a0; } }

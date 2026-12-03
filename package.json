@@ -1,0 +1,59 @@
+{
+  "name": "screensweep",
+  "version": "0.1.0",
+  "description": "After an AI coding agent changes your app, check every screen in light/dark, small/large phone and large text, and write a fix list the agent can act on.",
+  "type": "module",
+  "bin": {
+    "screensweep": "bin/screensweep.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "examples/demo-app/",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/",
+    "coverage": "node --test --test-concurrency=1 --experimental-test-coverage test/",
+    "lint": "eslint ."
+  },
+  "keywords": [
+    "expo",
+    "expo-router",
+    "react-native",
+    "ui-testing",
+    "visual-regression",
+    "dark-mode",
+    "accessibility",
+    "contrast",
+    "playwright",
+    "simulator",
+    "claude-code",
+    "ai-agents"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/boscofoulsham/screensweep.git"
+  },
+  "homepage": "https://github.com/boscofoulsham/screensweep#readme",
+  "bugs": {
+    "url": "https://github.com/boscofoulsham/screensweep/issues"
+  },
+  "author": "Bosco Foulsham",
+  "license": "MIT",
+  "dependencies": {
+    "pixelmatch": "^8.0.0",
+    "playwright-core": "^1.65.2",
+    "pngjs": "^7.0.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0"
+  }
+}

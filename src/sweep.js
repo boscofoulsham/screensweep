@@ -1,0 +1,527 @@
+// Orchestrates a sweep: every route × state, then every flow, then visual diff and the report data.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { runLayoutChecks, consoleIssues } from './checks.js';
+import { analyseFlicker, compileIgnore, windowEntries, screenIdentity } from './timeline.js';
+import { readPng, writePng, cropWithBox, diffPngs, diffBounds } from './visual.js';
+import { describeStep, describeTarget } from './config.js';
+import { slug, sleep, truncate } from './util.js';
+
+export function fingerprint(issue) {
+  const raw = `${issue.check}|${issue.path}|${issue.state}|${issue.key}`;
+  return crypto.createHash('sha1').update(raw).digest('hex').slice(0, 12);
+}
+
+/** Does an `ignore` rule match this issue? Strings match exactly or as "*" globs; text matches as a substring. */
+export function ignored(issue, rules) {
+  const glob = (pat, v) => {
+    if (pat === undefined) return true;
+    if (v === null || v === undefined) return false;
+    const re = new RegExp(`^${String(pat).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
+    return re.test(String(v));
+  };
+  return rules.some(
+    (r) =>
+      glob(r.check, issue.check) &&
+      glob(r.route, issue.path) &&
+      glob(r.state, issue.state) &&
+      glob(r.selector, issue.selector) &&
+      (r.text === undefined || String(issue.text ?? '').includes(r.text) || String(issue.message).includes(r.text)),
+  );
+}
+
+async function pool(items, n, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+export class Sweep {
+  constructor({ config, driver, baseUrl, routes, states, outDir, log = () => {} }) {
+    this.config = config;
+    this.driver = driver;
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
+    this.routes = routes;
+    this.states = states;
+    this.outDir = outDir;
+    this.log = log;
+    this.ignoreRe = compileIgnore(config.flicker.ignoreText);
+    this.screens = [];
+    this.issues = [];
+    this.notes = [];
+    this.cropCount = 0;
+    this.checkedIdentities = new Map(); // state id -> Set(identity)
+    this.on = (id) => config.checks[id] !== false;
+  }
+
+  dirs() {
+    return {
+      current: path.join(this.outDir, 'current'),
+      shots: path.join(this.outDir, 'shots'),
+      diff: path.join(this.outDir, 'diff'),
+      baseline: path.join(this.outDir, 'baseline'),
+    };
+  }
+
+  prepare() {
+    const d = this.dirs();
+    // Only folders screensweep itself generates are cleared; the baseline is never touched here.
+    for (const k of ['current', 'shots', 'diff']) fs.rmSync(d[k], { recursive: true, force: true });
+    for (const k of ['current', 'shots']) fs.mkdirSync(d[k], { recursive: true });
+  }
+
+  url(route) {
+    return `${this.baseUrl}${route}`;
+  }
+
+  addIssues(list, { screen, path: p, state, png, scale }) {
+    for (const issue of list) {
+      const full = { ...issue, screen, path: p, state: state.id };
+      if (ignored(full, this.config.ignore)) continue;
+      full.fingerprint = fingerprint(full);
+      // The same problem seen from a route visit and from a flow: keep one, preferring the route's
+      // label so the report does not depend on which job happened to finish first.
+      const dup = this.issues.findIndex((x) => x.fingerprint === full.fingerprint);
+      if (dup >= 0) {
+        if (!(this.issues[dup].screen.startsWith('flow:') && !screen.startsWith('flow:'))) continue;
+        this.issues.splice(dup, 1);
+      }
+      if (png && issue.rect && issue.rect.w > 0 && issue.rect.h > 0) {
+        const file = path.join(this.dirs().shots, `${String(++this.cropCount).padStart(3, '0')}-${slug(p)}-${state.key}-${issue.check}.png`);
+        try {
+          writePng(file, cropWithBox(png, issue.rect, { scale }));
+          full.crop = file;
+        } catch {
+          /* rect outside the image: no crop */
+        }
+      }
+      delete full.rect;
+      this.issues.push(full);
+    }
+  }
+
+  identitySet(state) {
+    if (!this.checkedIdentities.has(state.id)) this.checkedIdentities.set(state.id, new Set());
+    return this.checkedIdentities.get(state.id);
+  }
+
+  /** Snapshot + screenshot + layout checks for whatever is on screen now. */
+  async checkScreen(page, state, { screen, route, extraIssues = [], visualDiff = false }) {
+    const snap = await this.driver.snapshot(page);
+    const buf = await this.driver.screenshot(page);
+    const file = path.join(this.dirs().current, `${slug(screen)}__${state.key}.png`);
+    fs.writeFileSync(file, buf);
+    const png = readPng(buf);
+    const { issues, notes } = runLayoutChecks(snap, this.config);
+    for (const n of notes) this.notes.push(`${screen} [${state.id}] ${n}`);
+    const all = [...extraIssues, ...issues];
+    if (visualDiff && this.on('visual-diff')) {
+      const vd = this.visualDiff(png, file);
+      if (vd) all.push(vd);
+    }
+    this.addIssues(all, { screen, path: route ?? snap.path, state, png, scale: this.config.deviceScaleFactor });
+    this.screens.push({ screen, path: route ?? snap.path, state: state.id, screenshot: file });
+    return snap;
+  }
+
+  visualDiff(png, file) {
+    const base = path.join(this.dirs().baseline, path.basename(file));
+    if (!fs.existsSync(base)) return null;
+    const d = diffPngs(readPng(base), png, { threshold: this.config.visualDiff.threshold });
+    if (d.sizeChanged) {
+      return {
+        check: 'visual-diff',
+        severity: 'medium',
+        message: `Screenshot size changed from ${d.from.join('×')} to ${d.to.join('×')} px compared with the baseline.`,
+        selector: null,
+        text: null,
+        rect: null,
+        key: 'visual|size',
+        baseline: base,
+        fix: 'If this change is intended, accept it with `screensweep baseline`; otherwise find what changed the page height.',
+      };
+    }
+    if (d.ratio <= this.config.visualDiff.maxDiffRatio) return null;
+    const diffFile = path.join(this.dirs().diff, path.basename(file));
+    writePng(diffFile, d.diffPng);
+    const b = diffBounds(d.diffPng);
+    const s = this.config.deviceScaleFactor;
+    return {
+      check: 'visual-diff',
+      severity: 'medium',
+      message: `${(d.ratio * 100).toFixed(2)}% of pixels differ from the baseline (limit ${(this.config.visualDiff.maxDiffRatio * 100).toFixed(2)}%).`,
+      selector: null,
+      text: null,
+      rect: b ? { x: b.x / s, y: b.y / s, w: b.w / s, h: b.h / s } : null,
+      key: 'visual|pixels',
+      baseline: base,
+      diff: diffFile,
+      fix: `Compare ${path.basename(file)} with the baseline (diff image: ${diffFile}). If the change is intended, run \`screensweep baseline\`; if not, revert the visual change.`,
+    };
+  }
+
+  flicker(entries, kind, end) {
+    if (!this.on('flicker')) return [];
+    return analyseFlicker(entries, { kind, ignore: this.ignoreRe, maxFlashMs: this.config.flicker.maxFlashMs, end });
+  }
+
+  async visitRoute(page, state, route, withBurst) {
+    const d = this.driver;
+    d.takeEvents(page);
+    const start = Date.now();
+    let status = null;
+    let loadError = null;
+    try {
+      status = await d.goto(page, this.url(route));
+    } catch (e) {
+      loadError = e.message.split('\n')[0];
+    }
+    await d.settle(page);
+    if (withBurst) {
+      const left = this.config.burst.duration - (Date.now() - start);
+      if (left > 0) await sleep(left);
+    }
+    const extra = [];
+    const events = d.takeEvents(page);
+    if (loadError || (status && status >= 400)) {
+      events.unshift({ type: 'load', text: loadError ? `Page failed to load: ${loadError}` : `Page returned HTTP ${status}` });
+    }
+    if (this.on('console-error')) extra.push(...consoleIssues(events));
+    if (withBurst) {
+      const tl = await d.timeline(page);
+      extra.push(...this.flicker(tl.log, 'load', Date.now()));
+    }
+    const snap = await this.checkScreen(page, state, { screen: route, route, extraIssues: extra, visualDiff: true });
+    const parts = await d.identityParts(page);
+    this.identitySet(state).add(screenIdentity(parts.path, parts.texts));
+    return snap;
+  }
+
+  async sweepState(state, index) {
+    const d = this.driver;
+    const context = await d.newContext(state);
+    try {
+      const page = await d.newPage(context);
+      const burst = this.config.burst.onLoad === 'all' || (this.config.burst.onLoad === 'first' && index === 0);
+      for (const route of this.routes) {
+        this.log(`  ${state.id}  ${route}`);
+        await this.visitRoute(page, state, route, burst);
+      }
+    } finally {
+      await context.close().catch(() => {});
+    }
+  }
+
+  flowStates() {
+    const fs_ = this.config.flowStates;
+    if (fs_ === 'all') return this.states;
+    if (Array.isArray(fs_)) return this.states.filter((s) => fs_.includes(s.id));
+    return this.states.slice(0, 1);
+  }
+
+  async runFlow(flow, state) {
+    const d = this.driver;
+    const c = this.config;
+    const context = await d.newContext(state);
+    const page = await d.newPage(context);
+    const label = (i) => `flow "${flow.name}" step ${i + 1}`;
+    const history = []; // {i, identity, path}
+    const watched = []; // {i, step, path}
+    const screenKey = `flow:${flow.name}`;
+    const issueBase = (p) => ({ screen: screenKey, path: p, state, png: null, scale: 1 });
+    let aborted = false;
+    let prevMark = null;
+    const flowIssues = []; // [issue, path]
+    const revertedTexts = new Map(); // lower-cased text -> revert issue already reported in this flow
+    const push = (list, p) => {
+      for (const it of list) flowIssues.push([it, p]);
+    };
+    try {
+      for (let i = 0; i < flow.steps.length && !aborted; i++) {
+        const step = flow.steps[i];
+        this.log(`  ${state.id}  ${label(i)}: ${describeStep(step)}`);
+        // A user action may legitimately change what is on screen, so earlier expectations stop being watched.
+        // Only reload, wait and expect steps keep them (that is how "saved, then lost on reload" is caught).
+        if (step.kind === 'tap' || step.kind === 'type' || step.kind === 'goto') watched.length = 0;
+        const before = await d.identityParts(page).catch(() => ({ path: '', texts: [], docId: null }));
+        const beforeId = screenIdentity(before.path, before.texts);
+        const mark = await d.now(page).catch(() => Date.now());
+        d.takeEvents(page);
+        let failure = null;
+        let isLoad = false;
+        let attempts = 0;
+        const act = async () => {
+          switch (step.kind) {
+            case 'goto':
+              isLoad = true;
+              await d.goto(page, this.url(step.route));
+              break;
+            case 'reload':
+              isLoad = true;
+              await page.reload({ waitUntil: 'load' });
+              break;
+            case 'tap': {
+              const loc = await d.waitForTarget(page, step.target, c.stepTimeout);
+              if (!loc) throw new FlowError(`could not find ${describeTarget(step.target)} to tap`, true);
+              await loc.tap({ timeout: c.stepTimeout });
+              break;
+            }
+            case 'type': {
+              const loc = await d.waitForTarget(page, step.target, c.stepTimeout);
+              if (!loc) throw new FlowError(`could not find the field ${describeTarget(step.target)}`, true);
+              await loc.fill(step.text, { timeout: c.stepTimeout });
+              break;
+            }
+            case 'wait':
+              await sleep(step.ms);
+              break;
+            case 'expect':
+              break;
+          }
+        };
+        try {
+          await act();
+          attempts = 1;
+          if (step.kind !== 'wait' && step.kind !== 'expect') {
+            await d.settle(page);
+            await sleep(Math.max(0, c.burst.duration - (Date.now() - mark)));
+          }
+          if (step.kind === 'tap' && step.navigates) {
+            // Dead tap: the screen did not change. Try again (up to deadLoop.attempts taps in total).
+            for (; attempts < c.deadLoop.attempts; attempts++) {
+              const now = await d.identityParts(page);
+              if (screenIdentity(now.path, now.texts) !== beforeId) break;
+              await act();
+              await d.settle(page);
+              await sleep(c.burst.duration);
+            }
+          }
+          if (step.kind === 'expect') {
+            let ok = await this.waitExpect(page, step, c.expectTimeout);
+            // A transient message (toast, "Copied!") counts if it showed up at any point since the previous step began.
+            if (!ok && step.transient && step.visible && step.target.text && prevMark !== null) {
+              const needle = step.target.text.toLowerCase();
+              const tl0 = await d.timeline(page).catch(() => ({ log: [] }));
+              ok = windowEntries(tl0.log, prevMark).some((e) => e.t >= prevMark && e.texts.some((t) => t.toLowerCase().includes(needle)));
+            }
+            if (!ok) {
+              failure = new FlowError(
+                `expected ${describeTarget(step.target)} to be ${step.visible ? 'visible' : 'hidden'}, but it ${step.visible ? 'never appeared' : 'is visible'} (waited ${c.expectTimeout} ms)`,
+                false,
+              );
+            } else {
+              const watchMs = step.watch ?? c.burst.duration;
+              if (!step.transient) {
+                const p = (await d.identityParts(page)).path;
+                await sleep(watchMs);
+                const still = (await d.isVisible(page, step.target)) === step.visible;
+                if (!still && this.on('revert')) {
+                  push(
+                    [
+                      {
+                        check: 'revert',
+                        severity: 'high',
+                        message: `${describeTarget(step.target)} was ${step.visible ? 'showing' : 'hidden'} at ${label(i)}, but ${step.visible ? 'disappeared' : 'came back'} within ${watchMs} ms.`,
+                        selector: null,
+                        text: step.target.text ?? step.target.testID ?? null,
+                        rect: null,
+                        key: `revert|${flow.name}|${i}`,
+                        fix: `Something overwrites the new value after it is shown (a stale fetch, a cache or an effect re-running with old data). Make the saved value the source of truth so ${describeTarget(step.target)} stays ${step.visible ? 'visible' : 'hidden'}.`,
+                      },
+                    ],
+                    p,
+                  );
+                } else if (still) {
+                  watched.push({ i, step, path: p });
+                }
+              }
+            }
+          }
+        } catch (e) {
+          failure = e instanceof FlowError ? e : new FlowError(e.message.split('\n')[0], true);
+        }
+
+        const after = await d.identityParts(page).catch(() => ({ path: before.path, texts: [], docId: null }));
+        const afterId = screenIdentity(after.path, after.texts);
+        const events = d.takeEvents(page);
+        const tl = await d.timeline(page).catch(() => ({ log: [] }));
+        const entries = windowEntries(tl.log, after.docId === before.docId ? mark : 0);
+        const stepIssues = [...this.flicker(entries, isLoad ? 'load' : 'action', Date.now())];
+        if (this.on('console-error')) stepIssues.push(...consoleIssues(events));
+
+        if (step.kind === 'tap' && step.navigates && !failure && afterId === beforeId && this.on('dead-loop')) {
+          stepIssues.push({
+            check: 'dead-loop',
+            severity: 'high',
+            message: `Tapping ${describeTarget(step.target)} (${label(i)}) did nothing: the screen was unchanged after ${attempts} tap${attempts === 1 ? '' : 's'}.`,
+            selector: null,
+            text: step.target.text ?? null,
+            rect: null,
+            key: `deadtap|${flow.name}|${i}`,
+            fix: `Wire up ${describeTarget(step.target)} so it navigates (check its onPress handler and the route it pushes).`,
+          });
+        }
+
+        // Watched expectations must still hold while we stay on the same path (this is what catches reverts after reload).
+        for (let w = watched.length - 1; w >= 0; w--) {
+          const item = watched[w];
+          if (item.i === i) continue;
+          if (after.path !== item.path) {
+            watched.splice(w, 1);
+            continue;
+          }
+          const still = (await d.isVisible(page, item.step.target)) === item.step.visible;
+          if (!still) {
+            watched.splice(w, 1);
+            if (this.on('revert')) {
+              const t = item.step.target.text;
+              const revertIssue = {
+                check: 'revert',
+                severity: 'high',
+                message: `${describeTarget(item.step.target)} was ${item.step.visible ? 'showing' : 'hidden'} at ${label(item.i)}, but ${item.step.visible ? 'is gone' : 'is back'} after ${label(i)} (${describeStep(step)}).`,
+                selector: null,
+                text: item.step.target.text ?? item.step.target.testID ?? null,
+                rect: null,
+                key: `revert|${flow.name}|${item.i}`,
+                fix:
+                  step.kind === 'reload'
+                    ? `Persist the new value (storage or server) and read it back on load, so ${describeTarget(item.step.target)} survives a reload.`
+                    : `Stop the later update from overwriting the value shown at ${label(item.i)}.`,
+              };
+              stepIssues.push(revertIssue);
+              if (t && item.step.visible) revertedTexts.set(t.toLowerCase(), revertIssue);
+            }
+          }
+        }
+
+        // Still missing after we already reported it reverted: same problem, say so on the existing issue.
+        if (failure && step.kind === 'expect' && step.visible && step.target.text && revertedTexts.has(step.target.text.toLowerCase())) {
+          const it = revertedTexts.get(step.target.text.toLowerCase());
+          it.message += ` It was still missing at ${label(i)} (after ${describeStep(flow.steps[i - 1])}).`;
+          failure = null;
+        }
+        // An expected text that showed up right after the previous action but is gone now: a revert, not a plain failure.
+        if (failure && step.kind === 'expect' && step.visible && step.target.text && prevMark !== null && this.on('revert')) {
+          const needle = step.target.text.toLowerCase();
+          const has = (e) => e.texts.some((t) => t.toLowerCase().includes(needle));
+          const win = windowEntries(tl.log, prevMark);
+          const beforeHad = win.length && win[0].t < prevMark && has(win[0]);
+          const seenAfter = win.some((e) => e.t >= prevMark && has(e));
+          if (!beforeHad && seenAfter) {
+            const prev = flow.steps[i - 1];
+            const revertIssue = {
+              check: 'revert',
+              severity: 'high',
+              message: `"${step.target.text}" appeared after ${label(i - 1)} (${describeStep(prev)}) but was gone again by ${label(i)}: the value reverted.`,
+              selector: null,
+              text: step.target.text,
+              rect: null,
+              key: `revert|${flow.name}|${i}`,
+              fix: `Something overwrites "${step.target.text}" shortly after it is shown (a stale fetch, cache or effect re-running with the old value). Make the saved value the source of truth so it stays.`,
+            };
+            stepIssues.push(revertIssue);
+            revertedTexts.set(needle, revertIssue);
+            // The same event also looks like a short flash; report it once, as the revert.
+            for (let k = flowIssues.length - 1; k >= 0; k--) {
+              const [it] = flowIssues[k];
+              if (it.check === 'flicker' && String(it.text).toLowerCase().includes(needle)) flowIssues.splice(k, 1);
+            }
+            failure = null;
+          }
+        }
+
+        if (failure) {
+          // Back on a screen we already saw, and now the flow is stuck: that is a loop, not just a failed step.
+          const lastChange = [...history].reverse().find((h) => h.identity !== afterId);
+          const earlier = history.find((h) => h.identity === afterId);
+          const loopStep = [...history].reverse().find((h, k, arr) => h.identity === afterId && arr[k + 1] && arr[k + 1].identity !== afterId);
+          if (earlier && lastChange && lastChange.i > earlier.i && this.on('dead-loop')) {
+            const via = loopStep ?? history[history.length - 1];
+            stepIssues.push({
+              check: 'dead-loop',
+              severity: 'high',
+              message: `Flow loops: after ${label(via.i)} (${describeStep(flow.steps[via.i])}) the app is back on the same screen as ${label(earlier.i)} (${after.path}), so ${label(i)} failed: ${failure.message}.`,
+              selector: null,
+              text: null,
+              rect: null,
+              key: `loop|${flow.name}|${earlier.i}`,
+              fix: `${describeStep(flow.steps[via.i])} should move the user forward; check where its handler navigates (it returns to ${after.path}) and that the success state is saved before navigating.`,
+            });
+          } else if (this.on('flow')) {
+            stepIssues.push({
+              check: 'flow',
+              severity: 'high',
+              message: `${label(i)} (${describeStep(step)}) failed: ${failure.message}.${failure.abort ? ' The rest of the flow was skipped.' : ''}`,
+              selector: null,
+              text: null,
+              rect: null,
+              key: `step|${flow.name}|${i}`,
+              fix:
+                step.kind === 'expect'
+                  ? `Make the screen at ${after.path} ${step.visible ? 'show' : 'hide'} ${describeTarget(step.target)} at this point in the flow, or update the flow if the expectation is out of date.`
+                  : `Make ${describeTarget(step.target ?? {})} reachable on ${after.path}, or update the flow if the UI changed on purpose.`,
+            });
+          }
+          if (failure.abort) aborted = true;
+        }
+
+        history.push({ i, identity: afterId, path: after.path });
+        const seen = this.identitySet(state);
+        if (!seen.has(afterId)) {
+          seen.add(afterId);
+          await this.checkScreen(page, state, { screen: `${screenKey} step ${i + 1}`, route: after.path, extraIssues: [] }).catch(() => {});
+        }
+        push(stepIssues, after.path);
+        prevMark = mark;
+      }
+    } finally {
+      for (const [it, p] of flowIssues) this.addIssues([it], issueBase(p));
+      await context.close().catch(() => {});
+    }
+  }
+
+  async waitExpect(page, step, timeout) {
+    const end = Date.now() + timeout;
+    for (;;) {
+      if ((await this.driver.isVisible(page, step.target)) === step.visible) return true;
+      if (Date.now() > end) return false;
+      await sleep(100);
+    }
+  }
+
+  async run() {
+    this.prepare();
+    const started = Date.now();
+    const flowStates = this.flowStates();
+    // One queue for everything so flows run alongside the route sweep.
+    const jobs = [
+      ...this.states.map((s, i) => () => this.sweepState(s, i)),
+      ...flowStates.flatMap((state) => this.config.flows.map((f) => () => this.runFlow(f, state))),
+    ];
+    await pool(jobs, this.config.concurrency, (job) => job());
+    return {
+      screens: this.screens,
+      issues: this.issues,
+      notes: this.notes,
+      durationMs: Date.now() - started,
+      flowStates: flowStates.map((s) => s.id),
+    };
+  }
+}
+
+class FlowError extends Error {
+  constructor(message, abort) {
+    super(message);
+    this.abort = abort;
+  }
+}
+
+export { truncate };

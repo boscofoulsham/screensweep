@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Tricky but correct</title>
+<link rel="icon" href="data:,">
+<style>
+  /* Every pattern on this page is intended. screensweep must report nothing here. */
+  body { margin: 0; font: 16px/22px "DejaVu Sans", Arial, sans-serif; padding: 72px 16px 96px; }
+  .appbar { position: absolute; top: 0; left: 0; right: 0; height: 56px; background: #1d4ed8; color: #fff; display: flex; align-items: center; padding: 0 16px; font-weight: 700; z-index: 1; }
+  .avatar { position: absolute; top: 34px; right: 16px; width: 48px; height: 48px; border-radius: 24px; border: 0; background: #f59e0b; color: #111; z-index: 2; font-weight: 700; }
+  .ellipsis { width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .card { position: relative; border: 1px solid #888; border-radius: 12px; padding: 12px; margin: 12px 0; }
+  .stretched { position: absolute; inset: 0; }
+  .row { display: flex; align-items: center; min-height: 48px; gap: 8px; }
+  .btn { min-width: 44px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: #1d4ed8; color: #fff; font: inherit; position: relative; }
+  .btn .badge { position: absolute; top: -6px; right: -6px; background: #b91c1c; color: #fff; border-radius: 9px; font-size: 12px; line-height: 18px; padding: 0 5px; }
+  .btn[disabled] { opacity: 0.4; }
+  .carousel { display: flex; gap: 8px; overflow-x: auto; }
+  .carousel > div { flex: 0 0 260px; height: 80px; background: #e5e7eb; color: #111; border-radius: 8px; padding: 8px; }
+  .drawer { position: fixed; top: 0; bottom: 0; left: 0; width: 280px; transform: translateX(-100%); background: #fff; color: #111; }
+  .gradient { background: linear-gradient(90deg, #ffffff, #fefefe); color: #eeeeee; padding: 8px; }
+  .sticky { position: sticky; top: 0; background: #f3f4f6; color: #111; padding: 8px; }
+  .tight p { line-height: 1; margin: 0; }
+  .accordion { height: 0; overflow: hidden; }
+  .scroller { height: 120px; overflow-y: auto; border: 1px solid #888; }
+  .scroller div { height: 40px; }
+  .ghost { position: absolute; left: 16px; visibility: hidden; }
+  .fading { opacity: 0; }
+  .tabs { position: fixed; bottom: 0; left: 0; right: 0; height: 64px; display: flex; background: #f3f4f6; }
+  .tabs a { flex: 1; display: flex; align-items: center; justify-content: center; color: #1f2937; }
+  .pressable { width: 48px; height: 48px; display: inline-flex; align-items: center; justify-content: center; background: #e5e7eb; color: #111; }
+  @media (prefers-color-scheme: dark) {
+    .drawer { background: #111; color: #eee; }
+    .sticky { background: #1f2937; color: #f9fafb; }
+    .tabs { background: #1f2937; }
+    .tabs a { color: #e5e7eb; }
+  }
+</style>
+</head>
+<body>
+  <div class="appbar">Inbox</div>
+  <button class="avatar" aria-label="Account">AB</button>
+  <a class="sr-only" href="#main">Skip to content</a>
+  <h1 id="main">Messages</h1>
+  <p id="status-line">Loading…</p>
+  <div class="sticky">Pinned (sticky header)</div>
+  <div class="ellipsis">A very long subject line that is truncated on purpose</div>
+  <p class="clamp">This preview is clamped to two lines on purpose. It goes on and on, well past two lines, so the rest is hidden behind a line clamp, which is how React Native numberOfLines renders on the web.</p>
+  <span class="sr-only">Only for screen readers</span>
+  <div class="card"><strong>Card title</strong><p>Tap anywhere on this card.</p><a class="stretched" href="#card" aria-label="Open card"></a></div>
+  <p>Read the <a href="#terms">terms</a> before you continue.</p>
+  <label class="row"><input type="checkbox"> Remember me</label>
+  <div class="row"><button class="btn">Inbox<span class="badge">3</span></button><button class="btn" disabled>Archived</button><div class="pressable" role="button" tabindex="0">+</div></div>
+  <div class="carousel"><div>Slide one</div><div>Slide two</div><div>Slide three</div></div>
+  <nav class="drawer"><a href="#a">Drawer link</a></nav>
+  <div class="gradient">Text on a gradient</div>
+  <div class="tight"><p>Tight line one</p><p>Tight line two</p><p>Tight line three</p></div>
+  <div class="accordion">Collapsed accordion content</div>
+  <div class="scroller"><div>Row 1</div><div>Row 2</div><div>Row 3</div><div>Row 4</div><div>Row 5</div><div>Row 6</div></div>
+  <p style="position:relative">Visible line<span class="ghost">Hidden overlapping text</span></p>
+  <p style="position:relative">Another line<span class="fading" style="position:absolute;left:0">Invisible overlapping text</span></p>
+  <svg width="120" height="30"><text x="0" y="20">SVG label</text></svg>
+  <input type="text" placeholder="Search" style="min-height:44px;width:100%;font:inherit">
+  <p>Elapsed: <span id="clock">0.0</span>s</p>
+  <div role="status" id="toast"></div>
+  <div id="dialog-root"></div>
+  <p style="margin-top:600px">End of the long page</p>
+  <nav class="tabs"><a href="#1">Home</a><a href="#2">Search</a><a href="#3">Me</a></nav>
+  <script>
+    const t0 = Date.now();
+    setInterval(() => { document.getElementById('clock').textContent = ((Date.now() - t0) / 1000).toFixed(1); }, 100);
+    setTimeout(() => { document.getElementById('status-line').textContent = '12 unread'; }, 250);
+    setTimeout(() => { document.getElementById('toast').textContent = 'Synced'; }, 200);
+    setTimeout(() => { document.getElementById('toast').textContent = ''; }, 700);
+  </script>
+</body>
+</html>

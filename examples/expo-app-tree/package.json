@@ -1,0 +1,6 @@
+{
+  "name": "expo-app-tree-fixture",
+  "private": true,
+  "main": "expo-router/entry",
+  "description": "File tree only (no dependencies): used to test screensweep's Expo Router route discovery."
+}

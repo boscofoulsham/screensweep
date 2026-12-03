@@ -1,0 +1,35 @@
+{
+  "routes": ["/", "/friends", "/quiz", "/profile", "/settings", "/invite"],
+  "flows": [
+    {
+      "name": "save display name",
+      "steps": [
+        { "goto": "/settings" },
+        { "type": { "target": "Display name", "text": "Sam Taylor" } },
+        { "tap": "Save" },
+        { "expect": "Sam Taylor" },
+        { "reload": true },
+        { "expect": "Sam Taylor" }
+      ]
+    },
+    {
+      "name": "answer quiz",
+      "steps": [
+        { "goto": "/quiz" },
+        { "expect": { "testID": "answer-tick", "visible": false } },
+        { "tap": "Jupiter" },
+        { "expect": { "testID": "answer-tick" } }
+      ]
+    },
+    {
+      "name": "invite a friend",
+      "steps": [
+        { "goto": "/friends" },
+        { "tap": "Invite someone", "navigates": true },
+        { "tap": "Invite Sam", "navigates": true },
+        { "tap": "Send invite", "navigates": true },
+        { "expect": "Invite sent to Sam" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,680 @@
+// Functions in this file run INSIDE the browser page (Playwright serialises them with
+// Function.prototype.toString), so each one must be self-contained: no imports, no outer variables.
+
+/**
+ * Init script: records a timeline of the visible text on the page, so flicker and
+ * "appears then disappears" can be found after the fact, and tracks the time of the
+ * last DOM change so the driver can wait for the screen to settle.
+ * Text inside role=status/alert/progressbar, aria-live regions and aria-busy subtrees
+ * is left out on purpose: toasts and spinners are supposed to come and go.
+ */
+export function timelineInit(opts) {
+  if (window.__ss || window.top !== window) return;
+  const IGNORE_SEL =
+    '[role="status"],[role="alert"],[role="progressbar"],[aria-live]:not([aria-live="off"]),[aria-busy="true"]';
+  const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'TITLE', 'OPTION']);
+  const ss = {
+    docId: Math.random().toString(36).slice(2),
+    log: [],
+    lastSig: null,
+    lastMutation: Date.now(),
+    pending: false,
+  };
+  Object.defineProperty(window, '__ss', { value: ss, enumerable: false });
+
+  function visible(el) {
+    return el.checkVisibility ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : true;
+  }
+
+  const isInline = (el) => {
+    const d = getComputedStyle(el).display;
+    return d === 'inline' || d === 'contents';
+  };
+  // The text of a block's own inline content, split where child blocks interrupt it.
+  function segments(block) {
+    const parts = [''];
+    const visit = (node) => {
+      for (const c of node.childNodes) {
+        if (c.nodeType === 3) parts[parts.length - 1] += c.nodeValue;
+        else if (c.nodeType === 1 && !SKIP.has(c.tagName)) {
+          if (c.tagName === 'BR') parts[parts.length - 1] += ' ';
+          else if (isInline(c) && visible(c)) visit(c);
+          else parts.push('');
+        }
+      }
+    };
+    visit(block);
+    return parts.map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  }
+
+  // One string per run of inline text: the nearest non-inline ancestor of each visible text node.
+  function texts() {
+    const out = [];
+    const root = document.body;
+    if (!root) return out;
+    const blockOf = new Map();
+    const seen = new Set();
+    const okCache = new Map();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = walker.nextNode())) {
+      const p = n.parentElement;
+      if (!p || SKIP.has(p.tagName)) continue;
+      if (!/\S/.test(n.nodeValue)) continue;
+      let ok = okCache.get(p);
+      if (ok === undefined) {
+        ok = visible(p) && !p.closest(IGNORE_SEL) && !p.closest('svg') && p.getClientRects().length > 0;
+        okCache.set(p, ok);
+      }
+      if (!ok) continue;
+      let block = blockOf.get(p);
+      if (block === undefined) {
+        block = p;
+        while (block.parentElement && block !== root && isInline(block)) block = block.parentElement;
+        blockOf.set(p, block);
+      }
+      if (seen.has(block)) continue;
+      seen.add(block);
+      for (const seg of segments(block)) out.push(seg);
+    }
+    return out;
+  }
+
+  function snap() {
+    ss.pending = false;
+    let t;
+    try {
+      t = texts();
+    } catch {
+      return;
+    }
+    const sig = t.join('\u0001');
+    if (sig !== ss.lastSig) {
+      ss.lastSig = sig;
+      ss.log.push({ t: Date.now(), texts: t });
+      if (ss.log.length > 3000) ss.log.splice(0, ss.log.length - 3000);
+    }
+  }
+  function schedule() {
+    if (ss.pending) return;
+    ss.pending = true;
+    requestAnimationFrame(snap);
+    setTimeout(() => ss.pending && snap(), 50);
+  }
+  ss.snap = snap;
+  ss.texts = texts;
+  ss.now = () => Date.now();
+
+  // A change "counts" for settling unless it is inline-style churn (JS animations) or a number ticking
+  // (clocks, countdowns, counters): digits are ignored when comparing old and new text.
+  const nd = (t) => String(t || '').replace(/\d/g, '#');
+  const textOf = (nodes) => [...nodes].map((n) => n.nodeValue).join('');
+  const onlyText = (nodes) => [...nodes].every((n) => n.nodeType === 3);
+  function significant(m) {
+    if (m.type === 'attributes') return m.attributeName !== 'style';
+    if (m.type === 'characterData') return nd(m.oldValue) !== nd(m.target.nodeValue);
+    if (onlyText(m.addedNodes) && onlyText(m.removedNodes)) return nd(textOf(m.removedNodes)) !== nd(textOf(m.addedNodes));
+    return true;
+  }
+  const mo = new MutationObserver((muts) => {
+    if (muts.some(significant)) ss.lastMutation = Date.now();
+    schedule();
+  });
+  mo.observe(document, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    characterDataOldValue: true,
+    attributes: true,
+    attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'open'],
+  });
+  document.addEventListener('DOMContentLoaded', schedule);
+  window.addEventListener('load', schedule);
+  setInterval(snap, Math.max(16, (opts && opts.interval) || 150));
+}
+
+/**
+ * Init script for the "large text" state. Multiplies every absolute (px/pt) font-size and
+ * line-height declaration by `scale`, in stylesheets (including rules added later with
+ * insertRule/replaceSync, which is how React Native Web injects styles) and in inline styles.
+ * Relative units (rem/em/%/keywords) are scaled separately by raising the browser's default
+ * font size through the DevTools protocol (Page.setFontSizes), see drivers/web.js.
+ */
+export function textScaleInit(scale) {
+  if (window.__ssScaled) return;
+  Object.defineProperty(window, '__ssScaled', { value: scale, enumerable: false });
+  const done = new WeakSet();
+  const written = new WeakMap();
+  const RE = /^\s*(-?\d*\.?\d+)(px|pt)\s*$/;
+  function scaleDecl(style) {
+    for (const prop of ['font-size', 'line-height']) {
+      const v = style.getPropertyValue(prop);
+      const m = v && RE.exec(v);
+      if (!m) continue;
+      style.setProperty(prop, `${(parseFloat(m[1]) * scale).toFixed(2)}${m[2]}`, style.getPropertyPriority(prop));
+    }
+  }
+  function scaleRules(rules) {
+    for (const r of rules) {
+      if (r.style && !done.has(r.style)) {
+        done.add(r.style);
+        scaleDecl(r.style);
+      }
+      if (r.cssRules) scaleRules(r.cssRules);
+    }
+  }
+  function scaleSheet(sheet) {
+    try {
+      scaleRules(sheet.cssRules);
+    } catch {
+      /* cross-origin sheet: cannot read rules */
+    }
+  }
+  function scaleAllSheets() {
+    for (const s of document.styleSheets) scaleSheet(s);
+    for (const s of document.adoptedStyleSheets || []) scaleSheet(s);
+  }
+  function scaleInline(el) {
+    if (!el.style) return;
+    const before = written.get(el);
+    const fs = el.style.getPropertyValue('font-size');
+    const lh = el.style.getPropertyValue('line-height');
+    if (before && before.fs === fs && before.lh === lh) return;
+    scaleDecl(el.style);
+    written.set(el, { fs: el.style.getPropertyValue('font-size'), lh: el.style.getPropertyValue('line-height') });
+  }
+  const proto = CSSStyleSheet.prototype;
+  const insert = proto.insertRule;
+  proto.insertRule = function (rule, index) {
+    const i = insert.call(this, rule, index);
+    try {
+      scaleRules([this.cssRules[i]]);
+    } catch {
+      /* ignore */
+    }
+    return i;
+  };
+  for (const name of ['replaceSync']) {
+    const orig = proto[name];
+    if (orig) {
+      proto[name] = function (text) {
+        const r = orig.call(this, text);
+        scaleSheet(this);
+        return r;
+      };
+    }
+  }
+  const mo = new MutationObserver((muts) => {
+    let sheets = false;
+    for (const m of muts) {
+      if (m.type === 'attributes') {
+        scaleInline(m.target);
+      } else {
+        for (const node of m.addedNodes) {
+          if (node.nodeType === 3 && node.parentElement && node.parentElement.tagName === 'STYLE') sheets = true;
+          if (node.nodeType !== 1) continue;
+          if (node.tagName === 'STYLE' || node.tagName === 'LINK') {
+            sheets = true;
+            node.addEventListener('load', scaleAllSheets);
+          }
+          if (node.hasAttribute('style')) scaleInline(node);
+          for (const el of node.querySelectorAll('[style]')) scaleInline(el);
+        }
+        if (m.target && m.target.tagName === 'STYLE') sheets = true;
+      }
+    }
+    if (sheets) scaleAllSheets();
+  });
+  mo.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style'] });
+  document.addEventListener('DOMContentLoaded', scaleAllSheets);
+  window.addEventListener('load', scaleAllSheets);
+}
+
+/** Wait until there are no DOM changes for `quiet` ms (ignoring inline style churn from JS animations). */
+export function domQuietFor(quiet) {
+  const ss = window.__ss;
+  if (!ss) return true;
+  return Date.now() - ss.lastMutation >= quiet;
+}
+
+/**
+ * Collect everything the layout checks need, at scroll position 0, as plain data.
+ * The checks themselves run in Node (src/checks.js) so they can be unit-tested.
+ */
+export function collectSnapshot() {
+  window.scrollTo(0, 0);
+  const de = document.documentElement;
+  // Layout viewport, not window.innerWidth: mobile Chrome zooms out when content is too wide,
+  // which would hide exactly the overflow we are looking for.
+  const vw = de.clientWidth || window.innerWidth;
+  const vh = de.clientHeight || window.innerHeight;
+  const body = document.body;
+  const ids = new Map();
+  const elements = [];
+  const styleCache = new Map();
+  const style = (el) => {
+    let s = styleCache.get(el);
+    if (!s) {
+      s = getComputedStyle(el);
+      styleCache.set(el, s);
+    }
+    return s;
+  };
+  const idOf = (el) => {
+    let i = ids.get(el);
+    if (i === undefined) {
+      i = elements.length;
+      ids.set(el, i);
+      elements.push(el);
+    }
+    return i;
+  };
+  const pathOf = (el) => {
+    const p = [];
+    for (let c = el; c && c.nodeType === 1; c = c.parentElement) p.push(idOf(c));
+    return p;
+  };
+  const R = (r) => ({ x: r.left, y: r.top, w: r.width, h: r.height });
+  const visible = (el) =>
+    el.checkVisibility ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : true;
+
+  const canvasEl = document.createElement('canvas');
+  canvasEl.width = canvasEl.height = 1;
+  const ctx = canvasEl.getContext('2d', { willReadFrequently: true });
+  const rgba = (str) => {
+    const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/.exec(str);
+    if (m) {
+      let a = m[4] === undefined ? 1 : parseFloat(m[4]);
+      if (m[5] === '%') a /= 100;
+      return [+m[1], +m[2], +m[3], a];
+    }
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = '#000';
+    ctx.fillStyle = str;
+    ctx.fillRect(0, 0, 1, 1);
+    const d = ctx.getImageData(0, 0, 1, 1).data;
+    return [d[0], d[1], d[2], d[3] / 255];
+  };
+
+  // Page canvas colour: what shows through when nothing has a background.
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:absolute;width:0;height:0;background-color:Canvas';
+  (body || de).appendChild(probe);
+  const canvas = rgba(getComputedStyle(probe).backgroundColor);
+  probe.remove();
+
+  const isClipper = (s, axis) => s[axis === 'x' ? 'overflowX' : 'overflowY'] !== 'visible';
+  const paddingBox = (el) => {
+    const r = el.getBoundingClientRect();
+    const s = style(el);
+    return {
+      x: r.left + parseFloat(s.borderLeftWidth),
+      y: r.top + parseFloat(s.borderTopWidth),
+      w: r.width - parseFloat(s.borderLeftWidth) - parseFloat(s.borderRightWidth),
+      h: r.height - parseFloat(s.borderTopWidth) - parseFloat(s.borderBottomWidth),
+    };
+  };
+  const intersect = (a, b) => {
+    const x = Math.max(a.x, b.x);
+    const y = Math.max(a.y, b.y);
+    const x2 = Math.min(a.x + a.w, b.x + b.w);
+    const y2 = Math.min(a.y + a.h, b.y + b.h);
+    return x2 > x && y2 > y ? { x, y, w: x2 - x, h: y2 - y } : null;
+  };
+
+  // Context shared by text and interactive items: visible region after ancestor clipping,
+  // fixed/sticky ancestor, whether it sits inside a scrolling container.
+  // `selfClips`: for text, the element's own overflow clips its text; for a control it does not clip its own box.
+  function context(el, rect, selfClips) {
+    let vis = rect;
+    let fixed = -1;
+    let innerScroll = false;
+    let hidden = false;
+    for (let a = el; a && a !== body && a !== de; a = a.parentElement) {
+      const s = style(a);
+      if (fixed < 0 && (s.position === 'fixed' || s.position === 'sticky')) fixed = idOf(a);
+      if (s.clip && s.clip !== 'auto') hidden = true;
+      if (s.clipPath && /inset\(\s*50%/.test(s.clipPath)) hidden = true;
+      if ((selfClips || a !== el) && (isClipper(s, 'x') || isClipper(s, 'y'))) {
+        const box = paddingBox(a);
+        if (box.w <= 1 || box.h <= 1) hidden = true; // visually-hidden (sr-only) pattern
+        const clipBox = {
+          x: isClipper(s, 'x') ? box.x : -1e9,
+          y: isClipper(s, 'y') ? box.y : -1e9,
+          w: isClipper(s, 'x') ? box.w : 2e9,
+          h: isClipper(s, 'y') ? box.h : 2e9,
+        };
+        vis = vis && intersect(vis, clipBox);
+        if (/(auto|scroll)/.test(s.overflowY) && a.scrollHeight > a.clientHeight + 1) innerScroll = true;
+      }
+    }
+    return { vis: hidden ? null : vis, fixed, innerScroll };
+  }
+
+  // Is the item painted on top at a few sample points? (null = could not test: outside the viewport)
+  function occluded(el, r) {
+    const pts = [
+      [0.5, 0.5],
+      [0.25, 0.25],
+      [0.75, 0.25],
+      [0.25, 0.75],
+      [0.75, 0.75],
+    ];
+    let tested = 0;
+    let covered = 0;
+    for (const [fx, fy] of pts) {
+      const x = r.x + r.w * fx;
+      const y = r.y + r.h * fy;
+      if (x < 0 || y < 0 || x >= vw || y >= vh) continue;
+      tested++;
+      // Walk the stack at this point from the top; only something that actually paints
+      // (an opaque-ish background, an image, a video) can hide the item.
+      for (const hit of document.elementsFromPoint(x, y)) {
+        if (hit === el || el.contains(hit) || hit.contains(el)) break;
+        if (paints(hit)) {
+          covered++;
+          break;
+        }
+      }
+    }
+    return tested === 0 ? null : covered === tested;
+  }
+  function paints(e) {
+    if (/^(IMG|VIDEO|CANVAS|IFRAME|svg|OBJECT|EMBED)$/.test(e.tagName)) return true;
+    const s = style(e);
+    return rgba(s.backgroundColor)[3] >= 0.5 || (s.backgroundImage && s.backgroundImage !== 'none');
+  }
+
+  const disabledSel = '[disabled],[aria-disabled="true"]';
+
+  // ---- text items ----
+  const texts = [];
+  const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'OPTION', 'TITLE']);
+  if (body) {
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let n;
+    while ((n = walker.nextNode()) && texts.length < 3000) {
+      const p = n.parentElement;
+      if (!p || SKIP.has(p.tagName) || p.closest('svg')) continue;
+      const text = n.nodeValue.replace(/\s+/g, ' ').trim();
+      if (!text) continue;
+      if (!visible(p)) continue;
+      const s = style(p);
+      const fontSize = parseFloat(s.fontSize);
+      if (!(fontSize >= 1)) continue;
+      range.selectNodeContents(n);
+      const rects = [...range.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5).map(R);
+      if (!rects.length) continue;
+      let x = Infinity,
+        y = Infinity,
+        x2 = -Infinity,
+        y2 = -Infinity;
+      for (const r of rects) {
+        x = Math.min(x, r.x);
+        y = Math.min(y, r.y);
+        x2 = Math.max(x2, r.x + r.w);
+        y2 = Math.max(y2, r.y + r.h);
+      }
+      const rect = { x, y, w: x2 - x, h: y2 - y };
+      if (rect.x >= vw || rect.x + rect.w <= 0) continue; // parked off-canvas (e.g. a closed drawer)
+      const ctxInfo = context(p, rect, true);
+      if (!ctxInfo.vis) continue; // fully clipped away (collapsed, scrolled out) or visually hidden on purpose
+
+      // Clipping by the nearest clipping ancestor on each axis.
+      let clip = null;
+      let foundX = false;
+      let foundY = false;
+      for (let a = p; a && a !== body && a !== de && !(foundX && foundY); a = a.parentElement) {
+        const as = style(a);
+        for (const axis of ['x', 'y']) {
+          if (axis === 'x' ? foundX : foundY) continue;
+          if (!isClipper(as, axis)) continue;
+          if (axis === 'x') foundX = true;
+          else foundY = true;
+          const mode = axis === 'x' ? as.overflowX : as.overflowY;
+          if (mode !== 'hidden' && mode !== 'clip') continue; // scrollable: user can reach it
+          if (clip) continue;
+          const box = paddingBox(a);
+          let over;
+          let tol;
+          if (axis === 'x') {
+            if (as.textOverflow === 'ellipsis' || s.textOverflow === 'ellipsis') continue; // intended truncation
+            over = Math.max(box.x - rect.x, rect.x + rect.w - (box.x + box.w));
+            tol = 1;
+          } else {
+            const clamp = (st) => st.webkitLineClamp && st.webkitLineClamp !== 'none';
+            if (clamp(as) || clamp(s)) continue; // intended line clamp (numberOfLines)
+            over = Math.max(box.y - rect.y, rect.y + rect.h - (box.y + box.h));
+            tol = 1 + 0.15 * fontSize; // glyph boxes may poke past a tight line-height
+          }
+          if (over > tol) clip = { axis, by: idOf(a), over: Math.round(over), box };
+        }
+      }
+
+      // Contrast inputs: background layers from the text's element outwards.
+      const layers = [];
+      let bgImage = false;
+      let alphaMul = 1;
+      for (let a = p; a; a = a.parentElement) {
+        const as = style(a);
+        if (as.backgroundImage && as.backgroundImage !== 'none') {
+          bgImage = true;
+          break;
+        }
+        const c = rgba(as.backgroundColor);
+        if (c[3] > 0) layers.push(c);
+        if (c[3] >= 1) break;
+        const op = parseFloat(as.opacity);
+        if (op < 1) alphaMul *= op;
+      }
+      texts.push({
+        el: idOf(p),
+        path: pathOf(p),
+        text: text.slice(0, 120),
+        rects,
+        rect,
+        vis: ctxInfo.vis,
+        fixed: ctxInfo.fixed,
+        innerScroll: ctxInfo.innerScroll,
+        fontSize,
+        fontWeight: Number(s.fontWeight) || 400,
+        fg: rgba(s.webkitTextFillColor || s.color),
+        layers,
+        bgImage,
+        alphaMul,
+        disabled: Boolean(p.closest(disabledSel)),
+        occluded: occluded(p, ctxInfo.vis),
+        clip,
+      });
+    }
+  }
+
+  // ---- interactive items ----
+  const SEL =
+    'a[href],button,input:not([type="hidden"]),select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="option"],[role="slider"],[role="spinbutton"],[role="combobox"],[contenteditable="true"],[tabindex]:not([tabindex="-1"])';
+  const interactives = [];
+  for (const el of body ? body.querySelectorAll(SEL) : []) {
+    if (interactives.length >= 1500) break;
+    if (!visible(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 0.5 || r.height < 0.5) continue;
+    const rect = R(r);
+    if (rect.x >= vw || rect.x + rect.w <= 0) continue;
+    const ctxInfo = context(el, rect, false);
+    if (!ctxInfo.vis) continue;
+    const s = style(el);
+    const ownText = [...el.childNodes].some((c) => c.nodeType === 3 && /\S/.test(c.nodeValue));
+    let inline = false;
+    if (el.tagName === 'A' && s.display === 'inline' && el.parentElement) {
+      inline = [...el.parentElement.childNodes].some((c) => c !== el && c.nodeType === 3 && /\S/.test(c.nodeValue));
+    }
+    let labelRect = null;
+    if (el.tagName === 'INPUT' && /^(checkbox|radio)$/.test(el.type)) {
+      const label = el.closest('label') || (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`));
+      if (label) labelRect = R(label.getBoundingClientRect());
+    }
+    const bg = rgba(s.backgroundColor);
+    const borderless = ['Top', 'Right', 'Bottom', 'Left'].every((k) => parseFloat(s[`border${k}Width`]) === 0);
+    interactives.push({
+      el: idOf(el),
+      path: pathOf(el),
+      rect,
+      vis: ctxInfo.vis,
+      fixed: ctxInfo.fixed,
+      innerScroll: ctxInfo.innerScroll,
+      tag: el.tagName.toLowerCase(),
+      role: el.getAttribute('role') || '',
+      type: el.getAttribute('type') || '',
+      name: (
+        el.getAttribute('aria-label') ||
+        el.innerText ||
+        el.getAttribute('title') ||
+        el.value ||
+        el.getAttribute('placeholder') ||
+        ''
+      )
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 80),
+      inline,
+      labelRect,
+      transparent: bg[3] === 0 && s.backgroundImage === 'none' && borderless && !ownText && !el.innerText.trim(),
+      disabled: Boolean(el.closest(disabledSel)),
+      occluded: occluded(el, ctxInfo.vis),
+    });
+  }
+
+  // ---- bars pinned to the top or bottom, and elements wider than the viewport ----
+  const bars = [];
+  const wide = [];
+  const wideSet = new Set();
+  for (const el of body ? body.querySelectorAll('*') : []) {
+    const s = style(el);
+    if (s.display === 'none' || s.display === 'contents') continue;
+    const pos = s.position;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) continue;
+    if ((pos === 'fixed' || pos === 'absolute') && r.width >= vw * 0.6 && r.height <= vh * 0.4 && visible(el)) {
+      const bg = rgba(s.backgroundColor);
+      const opaque = bg[3] >= 0.5 || s.backgroundImage !== 'none' || (s.backdropFilter && s.backdropFilter !== 'none');
+      if (opaque && Math.abs(r.top) <= 1) bars.push({ el: idOf(el), path: pathOf(el), rect: R(r), anchor: 'top', position: pos });
+      else if (opaque && pos === 'fixed' && Math.abs(r.bottom - vh) <= 1) {
+        bars.push({ el: idOf(el), path: pathOf(el), rect: R(r), anchor: 'bottom', position: pos });
+      }
+    }
+    if (r.right > vw + 1 || r.left < -1) {
+      if (r.left >= vw || r.right <= 0) continue; // fully off-canvas: parked on purpose
+      if (!visible(el)) continue;
+      // Fixed bars stretched to a zoomed-out visual viewport are a symptom of some other overflow.
+      if (pos === 'fixed' && window.innerWidth > vw && Math.abs(r.right - window.innerWidth) <= 1 && r.left >= -1) {
+        wideSet.add(el); // its children are part of the same symptom
+        continue;
+      }
+      let contained = false;
+      let parentWide = false;
+      for (let a = el.parentElement; a && a !== body && a !== de; a = a.parentElement) {
+        if (wideSet.has(a)) parentWide = true;
+        if (style(a).overflowX !== 'visible') contained = true;
+      }
+      if (contained || parentWide) continue;
+      wideSet.add(el);
+      if (wide.length < 10) wide.push({ el: idOf(el), path: pathOf(el), rect: R(r) });
+    }
+  }
+
+  // Which elements are painted on top of each bar (e.g. an avatar deliberately overlapping a header)?
+  for (const bar of bars) {
+    const barEl = elements[bar.el];
+    const above = new Set();
+    const r = bar.rect;
+    const x0 = Math.max(0, r.x);
+    const y0 = Math.max(0, r.y);
+    const x1 = Math.min(vw, r.x + r.w);
+    const y1 = Math.min(vh, r.y + r.h);
+    const step = Math.max(6, Math.ceil(Math.max(x1 - x0, y1 - y0) / 80));
+    for (let y = y0 + step / 2; y < y1; y += step) {
+      for (let x = x0 + step / 2; x < x1; x += step) {
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || hit === barEl || barEl.contains(hit)) continue;
+        for (let a = hit; a && !a.contains(barEl); a = a.parentElement) above.add(idOf(a));
+      }
+    }
+    bar.above = [...above];
+  }
+
+  // ---- describe the elements we refer to ----
+  const referenced = new Set();
+  for (const t of texts) {
+    referenced.add(t.el);
+    if (t.clip) referenced.add(t.clip.by);
+    if (t.fixed >= 0) referenced.add(t.fixed);
+  }
+  for (const i of interactives) referenced.add(i.el);
+  for (const b of bars) referenced.add(b.el);
+  for (const w of wide) referenced.add(w.el);
+  const selectorFor = (el) => {
+    const parts = [];
+    for (let cur = el; cur && cur.nodeType === 1 && cur !== body && cur !== de && parts.length < 5; cur = cur.parentElement) {
+      const tid = cur.getAttribute('data-testid');
+      if (tid) {
+        parts.unshift(`[data-testid="${tid}"]`);
+        break;
+      }
+      if (cur.id && document.querySelectorAll(`#${CSS.escape(cur.id)}`).length === 1) {
+        parts.unshift(`#${CSS.escape(cur.id)}`);
+        break;
+      }
+      let part = cur.tagName.toLowerCase();
+      const parent = cur.parentElement;
+      if (parent) {
+        const same = [...parent.children].filter((c) => c.tagName === cur.tagName);
+        if (same.length > 1) part += `:nth-of-type(${same.indexOf(cur) + 1})`;
+      }
+      parts.unshift(part);
+    }
+    return parts.join(' > ') || el.tagName.toLowerCase();
+  };
+  const info = elements.map((el, i) =>
+    referenced.has(i)
+      ? {
+          selector: selectorFor(el),
+          tag: el.tagName.toLowerCase(),
+          testID: el.getAttribute('data-testid') || null,
+          text: (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+        }
+      : null,
+  );
+
+  return {
+    url: location.href,
+    path: location.pathname + location.search + location.hash,
+    title: document.title,
+    viewport: { width: vw, height: vh },
+    scroll: { width: de.scrollWidth, height: Math.max(de.scrollHeight, body ? body.scrollHeight : 0) },
+    canvas,
+    elements: info,
+    texts,
+    interactives,
+    bars,
+    wide,
+  };
+}
+
+/** Small readers used by the driver. */
+export function pageNow() {
+  return window.__ss ? window.__ss.now() : Date.now();
+}
+export function readTimeline() {
+  return window.__ss ? { docId: window.__ss.docId, log: window.__ss.log } : { docId: null, log: [] };
+}
+export function readIdentity() {
+  return {
+    path: location.pathname + location.search + location.hash,
+    texts: window.__ss ? window.__ss.texts() : [],
+    docId: window.__ss ? window.__ss.docId : null,
+  };
+}
+export function fontsReady() {
+  return document.fonts ? document.fonts.ready.then(() => true) : true;
+}
