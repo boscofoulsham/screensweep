@@ -29,7 +29,7 @@ screensweep 0.1.0: checked 49 screen×state combinations (6 routes × 8 states, 
   [high]   flow:invite a friend  dead-loop: Flow loops: after flow "invite a friend" step 4 (tap "Send invite") the app is back …
   [high]   flow:save display name  revert: "Sam Taylor" appeared after flow "save display name" step 3 (tap "Save") but was gone…
   [medium] /  contrast: Text "Last synced 2 min ago" has contrast 1.74:1 (#c4c4c4 on #ffffff); WCAG AA needs 4.5:1.
-  [medium] /  flicker: "Your streak: 5 days" appeared for 600 ms and then disappeared.
+  [medium] /  flicker: "Your streak: 5 days" appeared for 599 ms and then disappeared.
   [medium] /  tap-target: Tap target "Dismiss tip" is 20×20px; WCAG 2.5.8 needs at least 24×24.
   [medium] /friends  flicker: Screen flickers: "You + Sam" was replaced by "Invite Sam" for 350 ms, then came back.
   [medium] /profile  overlap: "Alexandra Montgomery-Smith" and "PRO" overlap (41×15px).
@@ -58,7 +58,7 @@ An excerpt of the `screensweep-demo/report.md` that run wrote:
 - **[medium] overlap**: "Alexandra Montgomery-Smith" and "PRO" overlap (41×15px).
   - Where: `#app > div:nth-of-type(1) > div` · "Alexandra Montgomery-Smith / PRO"
   - Screenshot: shots/007-profile-light-small-large-text-overlap.png
-  - Suggested fix: Stop `#app > div:nth-of-type(1) > div` and `#app > div:nth-of-type(1) > span` covering each other: keep them in normal flex layout (avoid absolute positioning or negative margins) or reserve space for both at this screen size.
+  - Suggested fix: Stop the div "Alexandra Montgomery-Smith" (`#app > div:nth-of-type(1) > div`) and the span "PRO" (`#app > div:nth-of-type(1) > span`) covering each other: keep them in normal flex layout (avoid absolute positioning or negative margins) or reserve space for both at this screen size.
 
 ### light/small/default-text, light/small/large-text, dark/small/default-text, dark/small/large-text
 
