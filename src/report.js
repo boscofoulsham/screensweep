@@ -113,6 +113,7 @@ export function renderMarkdown(report, outDir) {
     }
     const byStateSet = new Map();
     for (const m of merged.values()) {
+      m.states.sort((a, b) => allStates.indexOf(a) - allStates.indexOf(b));
       const statesLabel =
         m.states.length === allStates.length && allStates.length > 1 ? `All ${allStates.length} states` : m.states.join(', ');
       if (!byStateSet.has(statesLabel)) byStateSet.set(statesLabel, []);
@@ -154,7 +155,7 @@ export function writeReport(report, outDir) {
 }
 
 /** Short terminal summary. */
-export function renderSummary(report, paths, c) {
+export function renderSummary(report, paths, c, { demo = false } = {}) {
   const s = report.summary;
   const L = [];
   const secs = (report.durationMs / 1000).toFixed(1);
@@ -183,15 +184,25 @@ export function renderSummary(report, paths, c) {
       top.push(i);
     }
     L.push(`${top.length} distinct issue${top.length === 1 ? '' : 's'} (the same issue in several states counts once here):`);
-    for (const i of top.slice(0, 12)) {
-      L.push(`  ${paint[i.severity](`[${i.severity}]`.padEnd(8))} ${i.screen.padEnd(14)} ${i.check.padEnd(13)} ${i.message.length > 110 ? `${i.message.slice(0, 109)}…` : i.message}`);
+    for (const i of top.slice(0, 16)) {
+      const head = `${i.screen}  ${i.check}: `;
+      const room = Math.max(40, 118 - head.length);
+      const msg = i.message.length > room ? `${i.message.slice(0, room - 1)}…` : i.message;
+      L.push(`  ${paint[i.severity](`[${i.severity}]`.padEnd(8))} ${head}${msg}`);
     }
-    if (top.length > 12) L.push(`  … and ${top.length - 12} more in the report`);
+    if (top.length > 16) L.push(`  … and ${top.length - 16} more in the report`);
     L.push('');
   }
   L.push(`Report: ${relPath(paths.md)}  (JSON: ${relPath(paths.json)})`);
-  if (report.failOn === 'none') L.push('Exit 0 (--fail-on none).');
-  else if (s.failing) L.push(c.red(`Exit 1: ${s.failing} new issue${s.failing === 1 ? '' : 's'} at ${report.failOn} or above.`));
+  const plural = s.failing === 1 ? '' : 's';
+  if (demo) {
+    L.push(
+      s.failing
+        ? `"screensweep run" would exit 1 here (${s.failing} new issue${plural} at ${report.failOn} or above); the demo itself exits 0.`
+        : `"screensweep run" would exit 0 here (no new issues at ${report.failOn} or above).`,
+    );
+  } else if (report.failOn === 'none') L.push('Exit 0 (--fail-on none).');
+  else if (s.failing) L.push(c.red(`Exit 1: ${s.failing} new issue${plural} at ${report.failOn} or above.`));
   else L.push(c.green(`Exit 0: no new issues at ${report.failOn} or above.`));
   return L.join('\n');
 }

@@ -136,8 +136,19 @@ export class WebDriver {
     return false;
   }
 
+  /**
+   * Navigate and wait for the load event. A cold dev server (Metro bundling on first request)
+   * can take a while, so a timeout is retried once before it is reported.
+   */
   async goto(page, url) {
-    const res = await page.goto(url, { waitUntil: 'load', timeout: 30000 });
+    const timeout = this.config.settle.loadTimeout;
+    let res;
+    try {
+      res = await page.goto(url, { waitUntil: 'load', timeout });
+    } catch (e) {
+      if (!/Timeout/i.test(e.message)) throw e;
+      res = await page.goto(url, { waitUntil: 'load', timeout });
+    }
     return res ? res.status() : null;
   }
 

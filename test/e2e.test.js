@@ -21,7 +21,7 @@ test('demo: finds every planted bug, in the right states, with a readable report
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /^screensweep 0\.1\.0: checked \d+ screen×state combinations \(6 routes × 8 states, plus 3 flows\)/);
   assert.match(r.stdout, /Report: screensweep-demo\/report\.md/);
-  assert.match(r.stdout, /Exit 1: \d+ new issues at medium or above\./);
+  assert.match(r.stdout, /"screensweep run" would exit 1 here \(\d+ new issues at medium or above\); the demo itself exits 0\./);
   assert.ok(!r.stdout.includes('\x1b['), 'no colour codes when piped');
   const report = JSON.parse(fs.readFileSync(path.join(cwd, 'screensweep-demo', 'report.json'), 'utf8'));
   const md = fs.readFileSync(path.join(cwd, 'screensweep-demo', 'report.md'), 'utf8');
@@ -63,6 +63,8 @@ test('demo: finds every planted bug, in the right states, with a readable report
   assert.ok(fs.existsSync(crop));
   assert.match(md, /Screenshot: shots\/\d{3}-profile-/);
   assert.equal(report.summary.exitCode, 1);
+  const profile = report.screens.find((x) => x.screen === '/profile' && x.state === 'dark/large/default-text');
+  assert.ok(profile.visibleText.includes('Alexandra Montgomery-Smith') && profile.visibleText.includes('PRO'));
 });
 
 test('demo --fixed: the same app with the bugs fixed reports nothing', async () => {

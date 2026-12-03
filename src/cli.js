@@ -373,9 +373,9 @@ async function sweepCommand(flags, io, { cwd, configOverride = null, label = nul
   return { report, paths, outDir };
 }
 
-function printResult({ report, paths }, flags, io) {
+function printResult({ report, paths }, flags, io, opts = {}) {
   if (flags.json) io.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-  else io.stdout.write(`${renderSummary(report, paths, makeColours(io.stdout, io.env))}\n`);
+  else io.stdout.write(`${renderSummary(report, paths, makeColours(io.stdout, io.env), opts)}\n`);
 }
 
 async function cmdRun(flags, io) {
@@ -399,7 +399,7 @@ async function cmdDemo(flags, io) {
       io,
       { cwd: io.cwd, configOverride: loaded, label: `the bundled demo app${fixed ? ' (fixed version)' : ''} at ${server.url}` },
     );
-    printResult(res, flags, io);
+    printResult(res, flags, io, { demo: true });
     if (!flags.json) {
       io.stdout.write(
         fixed

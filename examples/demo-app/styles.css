@@ -95,9 +95,9 @@ html.fixed .settings-body { margin-top: 56px; }
 .hint { color: #3a3a3a; font-size: 14px; }
 @media (prefers-color-scheme: light) { .hint { color: #555555; } }
 html.fixed .hint { color: var(--muted); }
-/* BUG (overflow, large text only): a pill with a fixed height. */
-.pill { display: inline-block; width: 200px; height: 24px; overflow: hidden; padding: 1px 10px; border-radius: 12px; background: var(--card); border: 1px solid var(--border); font-size: 14px; line-height: 20px; }
-html.fixed .pill { height: auto; min-height: 24px; }
+/* BUG (overflow, large text only): a two-line pill with a fixed height that only fits the default text size. */
+.pill { display: inline-block; width: min-content; height: 44px; overflow: hidden; padding: 1px 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--border); font-size: 14px; line-height: 20px; }
+html.fixed .pill { height: auto; min-height: 44px; }
 
 /* ---------- Quiz ---------- */
 .options { display: grid; gap: 8px; }

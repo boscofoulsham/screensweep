@@ -128,7 +128,9 @@ export class Sweep {
       if (vd) all.push(vd);
     }
     this.addIssues(all, { screen, path: route ?? snap.path, state, png, scale: this.config.deviceScaleFactor });
-    this.screens.push({ screen, path: route ?? snap.path, state: state.id, screenshot: file });
+    // The visible text at check time, so other tools can verify "text X was visible" from report.json alone.
+    const parts = await this.driver.identityParts(page).catch(() => ({ texts: [] }));
+    this.screens.push({ screen, path: route ?? snap.path, state: state.id, screenshot: file, visibleText: parts.texts });
     return snap;
   }
 

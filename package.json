@@ -18,8 +18,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=1 test/",
-    "coverage": "node --test --test-concurrency=1 --experimental-test-coverage test/",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "coverage": "node --test --test-concurrency=1 --experimental-test-coverage --test-coverage-exclude=test/** test/*.test.js",
     "lint": "eslint ."
   },
   "keywords": [

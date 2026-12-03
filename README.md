@@ -1,0 +1,349 @@
+# screensweep
+
+After an AI coding agent changes your app, screensweep checks every screen in light and dark mode, on a small and a large phone, at default and large text size, catches the UI breaks a person would catch, and writes a fix list the agent can act on.
+
+## Why
+
+I build an Expo app mostly with Claude Code, and after every change I was re-walking the whole app by hand: text clipped in dark mode, a badge sitting on top of a name, a screen that flashes the wrong state for half a second, a save that quietly reverts, an invite flow that loops back to where it started. The agent never sees any of that, because it never looks. screensweep looks for it on every screen and state, then hands the agent a `report.md` it can work through.
+
+Other people are asking for the same thing: the "ProofShot: give AI coding agents eyes to verify the UI they build" Show HN ([161 points, 106 comments](https://news.ycombinator.com/item?id=47499672)) has commenters asking how it would work for mobile apps and the iOS Simulator, and Maestro's [visual regression testing feature request](https://github.com/mobile-dev-inc/Maestro/issues/1222) has been open since 2023.
+
+## Real output
+
+This is `screensweep demo` run against the bundled demo app, which has planted bugs for every check, some only in dark mode, on small phones or with large text (copied from a real run; nothing edited):
+
+```text
+$ screensweep demo
+screensweep 0.1.0: checked 49 screen×state combinations (6 routes × 8 states, plus 3 flows) in 33.8s
+
+  HIGH    36   flicker 1, overflow 16, overlap 8, cutoff 8, flow 1, dead-loop 1, revert 1
+  MEDIUM  25   console-error 8, contrast 8, flicker 1, tap-target 8
+  LOW      0
+
+14 distinct issues (the same issue in several states counts once here):
+  [high]   /friends  flicker: Screen flickers: "You + Sam" was replaced by "Invite Sam" for 351 ms, then came back.
+  [high]   /profile  overflow: Text "Alexandra Montgomery-Smith" is cut off horizontally by 352px (its container hides the overf…
+  [high]   /profile  overflow: Element sticks out 41px past the right edge of the 375px-wide screen ("128 Notes 14 Lists 6 Frien…
+  [high]   /profile  overlap: "Alexandra Montgomery-Smith" and "PRO" overlap (41×20px).
+  [high]   /settings  cutoff: "Sam" is hidden under the header pinned to the top `#app > div:nth-of-type(1)`.
+  [high]   /settings  overflow: Text "Notifications paused" is cut off vertically by 10px (its container hides the overflow).
+  [high]   flow:answer quiz  flow: flow "answer quiz" step 2 (expect testID "answer-tick" not visible) failed: expected testID "…
+  [high]   flow:invite a friend  dead-loop: Flow loops: after flow "invite a friend" step 4 (tap "Send invite") the app is back …
+  [high]   flow:save display name  revert: "Sam Taylor" appeared after flow "save display name" step 3 (tap "Save") but was gone…
+  [medium] /  console-error: console.error: Failed to load avatar for user 42
+  [medium] /  contrast: Text "Last synced 2 min ago" has contrast 1.74:1 (#c4c4c4 on #ffffff); WCAG AA needs 4.5:1.
+  [medium] /  flicker: "Your streak: 5 days" appeared for 598 ms and then disappeared.
+  [medium] /  tap-target: Tap target "Dismiss tip" is 20×20px; aim for at least 44×44.
+  [medium] /settings  contrast: Text "Your name is shown to friends you invit…" has contrast 1.65:1 (#3a3a3a on #121212); WCAG A…
+
+Report: screensweep-demo/report.md  (JSON: screensweep-demo/report.json)
+"screensweep run" would exit 1 here (61 new issues at medium or above); the demo itself exits 0.
+
+This was the demo app with planted bugs; "screensweep demo --fixed" sweeps the fixed version.
+```
+
+`screensweep demo --fixed` sweeps the same app with every bug fixed and reports nothing (the test suite checks both).
+
+An excerpt of the `screensweep-demo/report.md` that run wrote:
+
+```markdown
+## /profile
+
+### All 8 states
+
+- **[high] overflow**: Text "Alexandra Montgomery-Smith" is cut off horizontally by 352px (its container hides the overflow).
+  - Where: `#app > div:nth-of-type(1) > div` · "Alexandra Montgomery-Smith"
+  - Screenshot: shots/005-profile-light-small-large-text-overflow.png
+  - Suggested fix: Let "Alexandra Montgomery-Smith" wrap or shrink inside `#app > div:nth-of-type(1) > div` (remove the fixed width or nowrap), or truncate on purpose with numberOfLines={1} / text-overflow: ellipsis.
+- **[high] overlap**: "Alexandra Montgomery-Smith" and "PRO" overlap (41×20px).
+  - Where: `#app > div:nth-of-type(1) > div` · "Alexandra Montgomery-Smith / PRO"
+  - Screenshot: shots/007-profile-light-small-large-text-overlap.png
+  - Suggested fix: Stop `#app > div:nth-of-type(1) > div` and `#app > div:nth-of-type(1) > span` covering each other: keep them in normal flex layout (avoid absolute positioning or negative margins) or reserve space for both at this screen size.
+
+### light/small/default-text, light/small/large-text, dark/small/default-text, dark/small/large-text
+
+- **[high] overflow**: Element sticks out 41px past the right edge of the 375px-wide screen ("128 Notes 14 Lists 6 Friends"), so it is cut off or the page scrolls sideways.
+  - Where: `#app > div:nth-of-type(2)` · "128 Notes 14 Lists 6 Friends"
+  - Screenshot: shots/006-profile-light-small-large-text-overflow.png
+  - Suggested fix: Make `#app > div:nth-of-type(2)` fit the screen width: drop fixed widths larger than 375px, use maxWidth: '100%' / flexShrink: 1, or let the row wrap.
+
+...
+
+## flow:invite a friend (/invite)
+
+### light/small/default-text
+
+- **[high] dead-loop**: Flow loops: after flow "invite a friend" step 4 (tap "Send invite") the app is back on the same screen as flow "invite a friend" step 2 (/invite), so flow "invite a friend" step 5 failed: expected "Invite sent to Sam" to be visible, but it never appeared (waited 2000 ms).
+  - Suggested fix: tap "Send invite" should move the user forward; check where its handler navigates (it returns to /invite) and that the success state is saved before navigating.
+```
+
+## Quickstart
+
+You need Node 22 or newer and Google Chrome (or Chromium) installed. screensweep does not download a browser.
+
+See it work on the bundled demo (no app needed):
+
+```sh
+npx screensweep demo
+```
+
+Then on your own app. For Expo, start the web dev server in one terminal and sweep it from another:
+
+```sh
+npx expo start --web
+npx screensweep run --url http://localhost:8081
+```
+
+Run it from your project root: if there is an Expo Router `app/` or `src/app/` folder, the routes are found automatically. Read `.screensweep/report.md` (or hand it to your agent).
+
+> **Try it before it's published.** screensweep is not on npm yet, so `npx screensweep` will not find it. From a clone of this repo:
+>
+> ```sh
+> npm pack
+> npm install -g ./screensweep-0.1.0.tgz
+> screensweep demo
+> ```
+
+## Usage
+
+```text
+screensweep demo       Serve the bundled demo app (planted bugs) and sweep it
+screensweep run        Sweep your app and write .screensweep/report.md and report.json
+screensweep baseline   Accept the last run's screenshots and issues as the baseline
+screensweep report     Print the last report again
+screensweep init       Write screensweep.config.json (and, with --agent, a Claude Code skill)
+```
+
+Every command takes `--help` and `--version`.
+
+`screensweep run` options:
+
+| Option | What it does |
+| --- | --- |
+| `--url <url>` | Base URL of the running app (default: config `url`, or `http://localhost:8081`) |
+| `--serve <dir>` | Serve a static build instead, e.g. Expo's `dist/` from `npx expo export --platform web` |
+| `--port <n>` | Port for `--serve` (default: any free port) |
+| `--routes <list>` | Comma-separated routes, e.g. `/,/settings` |
+| `--states <list>` | Limit the matrix, e.g. `dark`, `light,small`, `large-text` or a full id `dark/small/large-text` |
+| `--driver web\|ios` | `web` (default) or `ios` (experimental, macOS only) |
+| `--fail-on <level>` | `high`, `medium` (default), `low` or `none` |
+| `--judge` | Also ask Claude to review the screenshots (needs `ANTHROPIC_API_KEY`; off by default) |
+| `--config <file>` | Config file (default `./screensweep.config.json`) |
+| `--out <dir>` | Output folder (default `.screensweep`) |
+| `--chrome <path>` | Chrome or Chromium binary (default: auto-detect, or `SCREENSWEEP_CHROME`) |
+| `--concurrency <n>` | States swept in parallel (default 2) |
+| `--json` | Print `report.json` to stdout instead of the summary |
+| `-q, --quiet` | No progress lines |
+
+`screensweep baseline` copies the last run's screenshots to `.screensweep/baseline/` and records its issues as known, so later runs show visual changes against those screenshots and only fail on new issues. If a baseline already exists it does a dry run and tells you what it would replace; add `--force` to replace it. `--rerun` sweeps first.
+
+`screensweep init` writes `screensweep.config.json`. It never overwrites an existing file unless you pass `--force`, and `--dry-run` prints what it would write. `--agent` also writes `.claude/skills/screensweep/SKILL.md` (a [Claude Code project skill](https://code.claude.com/docs/en/skills)) telling the agent to run `npx screensweep run` after UI changes, read the report, fix and re-run until it exits 0.
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | No new issues at or above `--fail-on` (`screensweep demo` also exits 0 when it ran) |
+| 1 | New issues at or above `--fail-on` |
+| 2 | Usage, config or environment problem: bad flag or config, URL not reachable, no Chrome, no report yet |
+
+Use `--fail-on high` in CI if you only want to block on the serious ones, or `--fail-on none` to never fail.
+
+### Output and colour
+
+The terminal summary goes to stdout, progress lines go to stderr only when stderr is a terminal. Colour is used only on a terminal, and never when `NO_COLOR` is set.
+
+## Configuration
+
+`screensweep.config.json` in the project root. Every key is optional; unknown keys are rejected so typos do not pass silently.
+
+```json
+{
+  "url": "http://localhost:8081",
+  "routes": ["/", "/settings"],
+  "appDir": "app",
+  "params": { "id": "42", "/user/[id]": { "id": "7" } },
+  "states": ["light", "dark"],
+  "flows": [
+    {
+      "name": "save display name",
+      "steps": [
+        { "goto": "/settings" },
+        { "type": { "target": "Display name", "text": "Sam Taylor" } },
+        { "tap": "Save" },
+        { "expect": "Sam Taylor" },
+        { "reload": true },
+        { "expect": "Sam Taylor" }
+      ]
+    }
+  ],
+  "ignore": [{ "check": "tap-target", "route": "/legal/*" }],
+  "failOn": "medium"
+}
+```
+
+| Key | Default | Notes |
+| --- | --- | --- |
+| `url` | `http://localhost:8081` | Expo's web dev server default |
+| `routes` | `[]` | Explicit routes. When empty, routes come from `appDir` (or `app/` / `src/app/` if found), else `/` |
+| `appDir` | auto | Expo Router folder to discover routes from |
+| `params` | `{}` | Sample values for dynamic routes, by param name or by pattern. Dynamic routes without one are skipped and listed in the report |
+| `states` | all 8 | Same tokens as `--states` |
+| `viewports` | `small` 375×667, `large` 430×932 | Add your own, e.g. `"tablet": {"width": 768, "height": 1024}` (it becomes a `--states` token) |
+| `largeTextScale` | `1.35` | See "What large text means on the web" |
+| `deviceScaleFactor` | `1` | Screenshot pixel density; layout checks work in CSS px either way |
+| `checks` | all on | e.g. `{"contrast": false}`. Ids: `overflow overlap cutoff tap-target contrast console-error flicker revert dead-loop flow visual-diff judge` |
+| `ignore` | `[]` | Drop issues matching all given fields: `check`, `route` (`*` glob), `state` (glob), `selector`, `text` (substring) |
+| `flows` | `[]` | See below |
+| `flowStates` | `"first"` | Flows run in the first state only; `"all"` or a list of state ids to run more |
+| `burst` | `{"interval": 150, "duration": 1500, "onLoad": "first"}` | Timeline capture after each step; `onLoad` also watches route loads for flicker in the `first` state, `all` states or `none` |
+| `settle` | `{"quiet": 300, "timeout": 5000, "loadTimeout": 60000}` | A screen is settled when the DOM and network are quiet for `quiet` ms |
+| `flicker` | `{"ignoreText": ["^(Loading\|Saving\|…)\\b"], "maxFlashMs": 1000}` | Regexes for text that is allowed to come and go |
+| `expectTimeout` / `stepTimeout` | `2000` / `3000` | ms to wait for an `expect` to hold / a tap or type target to appear |
+| `deadLoop` | `{"attempts": 2}` | Taps tried before a `navigates` tap counts as dead |
+| `visualDiff` | `{"threshold": 0.1, "maxDiffRatio": 0.002}` | pixelmatch colour threshold, and the share of pixels that may differ |
+| `tapTarget` | `{"min": 44}` | Minimum tap size in CSS px |
+| `failOn` | `"medium"` | Same as `--fail-on` |
+| `concurrency` | `2` | Same as `--concurrency` |
+| `judge` | `{"model": "claude-sonnet-5-5", "maxScreens": 8, "maxTokens": 1024}` | Only used with `--judge` |
+| `ios` | see the iOS section | Only used with `--driver ios` |
+| `outDir` / `chromePath` | `.screensweep` / auto | Same as `--out` / `--chrome` |
+
+### Flows
+
+A flow is a named list of steps. The first step must be a `goto`.
+
+| Step | Meaning |
+| --- | --- |
+| `{"goto": "/route"}` | Open a route |
+| `{"tap": "Save"}` | Tap the first visible element with that exact text (falls back to a substring match) |
+| `{"tap": {"testID": "send"}}` | Also `{"role": "button", "name": "Send"}`, `{"label": "…"}`, `{"placeholder": "…"}`, `{"selector": "css"}`. React Native's `testID` renders as `data-testid` on the web |
+| `{"tap": "Next", "navigates": true}` | This tap should change the screen; if it does not, it is a dead tap |
+| `{"type": {"target": "Display name", "text": "Sam"}}` | Fill a field found by label, placeholder or testID |
+| `{"wait": 500}` | Wait in ms |
+| `{"expect": "Saved"}` | Text must become visible within `expectTimeout`. Also `{"expect": {"testID": "tick", "visible": false}}` |
+| `{"expect": "Copied!", "transient": true}` | Fine if it showed up and went again (toasts, "Copied!") |
+| `{"reload": true}` | Reload the page |
+
+After every `goto`, `reload`, `tap` and `type`, screensweep waits for the screen to settle and keeps recording for `burst.duration` ms, so it can see flicker and late reverts. Each new screen a flow reaches also gets the layout checks.
+
+### What "large text" means on the web
+
+iOS Dynamic Type and Android font scaling do not exist in a browser, so screensweep approximates them. In the large-text states it:
+
+1. raises Chrome's default font size by `largeTextScale` (16px becomes 22px at 1.35, via the DevTools protocol's `Page.setFontSizes`), which scales `rem`, `em`, `%` and keyword font sizes; and
+2. multiplies every `px` or `pt` `font-size` and `line-height` declaration by the same factor, in stylesheets (including rules React Native Web inserts at runtime) and in inline styles.
+
+The viewport and device pixel ratio stay the same. 1.35 is roughly iOS's largest standard text size (xxxL) compared with the default (L); the accessibility sizes go much higher, so set `largeTextScale` to 2 or more if you support them. Sizes written with `calc()`, `clamp()` or viewport units are not scaled.
+
+## The checks
+
+Each issue has a check id, a severity, a message, where it is (CSS selector and text), a cropped screenshot with a red box, and a one-line suggested fix written for a coding agent.
+
+| Check | Severity | What it flags |
+| --- | --- | --- |
+| `overflow` | high | Text partly cut off by a container with `overflow: hidden`, unless the cut is intended (`text-overflow: ellipsis`, `-webkit-line-clamp`, which is what `numberOfLines` renders to). Also elements sticking out past the left or right edge of the screen. Fully hidden text (collapsed sections, scrolled-away rows, screen-reader-only text) is not flagged |
+| `overlap` | high | Visible text or controls covering each other by more than a sliver. Ignores parent/child, things hidden under something opaque (a modal backdrop), transparent "stretched link" overlays, and content under pinned bars (that is `cutoff`) |
+| `cutoff` | high | Content under a header pinned to the top at scroll 0, content still under a pinned bottom bar when scrolled to the very end, and content starting above the top of the screen. Things deliberately drawn on top of a bar (an avatar overlapping a header) are found by hit-testing and skipped |
+| `tap-target` | medium below 24×24, low below 44×44 | Interactive elements smaller than `tapTarget.min`. Skips disabled controls, links inside a sentence, and checkboxes whose label is big enough |
+| `contrast` | medium | Text below WCAG AA (4.5:1, or 3:1 for 24px+ or 18.66px+ bold) against the background worked out by compositing the ancestors' background colours over the page canvas (which follows the colour scheme). Skips disabled controls; text over background images or gradients is skipped and counted in the report's notes. Same colour pair on one screen is one issue |
+| `console-error` | high for uncaught errors and failed page loads, medium for `console.error` | Anything logged while the screen or flow step was showing |
+| `flicker` | high for A→B→A, medium for appear-then-disappear | See the definitions below |
+| `revert` | high | An expected value that showed up after an action but was gone by the end of the burst, or after a later `wait`/`expect`/`reload` while still on the same route |
+| `dead-loop` | high | See below |
+| `flow` | high | An `expect` that failed, or a tap/type target that never appeared (the rest of that flow is then skipped) |
+| `visual-diff` | medium | More than `visualDiff.maxDiffRatio` of pixels changed against the baseline screenshot, or the screenshot size changed. A diff image is saved |
+| `judge` | as returned | Only with `--judge`; marked "may be wrong" |
+
+**Flicker**, from a timeline of the visible text recorded on every DOM change and every `burst.interval` ms:
+
+- *A→B→A*: a piece of text disappears, different text shows in its place, then the original comes back. On a screen load any duration counts; after a tap or type it only counts when the swap lasted at most `flicker.maxFlashMs` (so "Copy" → "Copied!" → "Copy" after 1.5 s is not flagged).
+- *Appears then disappears*: text that was not there at the start shows up and is gone again by the end, having been visible for at most `flicker.maxFlashMs`. Digits are ignored for this rule so clocks and counters do not trigger it.
+- Text inside `role="status"`, `role="alert"`, `role="progressbar"`, `aria-live` regions and `aria-busy` subtrees is ignored, as is text matching `flicker.ignoreText` (by default anything starting with Loading, Saving, Sending, Submitting, Please wait, Redirecting or Updating). Going blank and coming back (a plain loading state) is not called flicker.
+
+**Dead loop**, kept deliberately simple:
+
+- A `tap` marked `"navigates": true` that leaves the route and the visible text unchanged after `deadLoop.attempts` taps.
+- A flow that ends up back on a screen it already visited (same route and same visible text, with a different screen in between) and then fails its next step. If the next step passes, going back is treated as intended (a Back button), so add an `expect` after any step that should move forward.
+
+## Report format
+
+`report.md` is grouped by screen, then by the set of states an issue appears in ("All 8 states", or the specific ones), most severe first.
+
+`report.json` (`reportVersion` 1):
+
+```text
+{
+  tool: "screensweep", reportVersion: 1, version, generatedAt, driver, url,
+  routes: string[], skippedRoutes: [{pattern, file, reason}], states: string[],
+  flows: string[], flowStates: string[], failOn, durationMs,
+  summary: { screensChecked, total, new, known, bySeverity: {high, medium, low},
+             newBySeverity: {...}, failing, exitCode },
+  screens: [{ screen, path, state, screenshot, visibleText? }],
+  issues: [{ id, fingerprint, check, severity, screen, path, state, message, fix,
+             selector|null, text|null, key, isNew, crop?, diff?, baseline?, states?, frames? }],
+  notes: string[]
+}
+```
+
+`visibleText` (web driver only) lists the visible text on that screen and state when it was checked, one string per run of inline text, in document order; text in `role="status"`, `role="alert"`, `role="progressbar"`, `aria-live` and `aria-busy` regions is left out, as for flicker. `screen` is the route, or `flow:<name>` / `flow:<name> step N` for things found during flows. `fingerprint` is a hash of check, path, state and `key` (not the message), and is what `baseline` stores as known. Paths to screenshots, crops and diffs are absolute.
+
+## The iOS driver (experimental)
+
+`--driver ios` runs on macOS with Xcode. It opens each route as an Expo Router deep link with `xcrun simctl openurl`, sets `simctl ui <device> appearance light|dark` and `simctl ui <device> content_size large|extra-extra-extra-large`, freezes the status bar clock at 9:41, takes `ios.captures` screenshots `ios.captureInterval` ms apart with `simctl io <device> screenshot`, and restores the appearance and text size afterwards. Only image-based checks run: `visual-diff` against the baseline and `flicker` (the screen changing and changing back while idle). Flows are not run, because simctl cannot tap.
+
+```json
+{
+  "ios": {
+    "urlPrefix": "myapp://",
+    "devices": { "small": "iPhone SE (3rd generation)", "large": "iPhone 16 Pro Max" },
+    "contentSize": { "default": "large", "large": "extra-extra-extra-large" },
+    "captures": 5,
+    "captureInterval": 300,
+    "settleMs": 2000
+  }
+}
+```
+
+Use `myapp://` (your app.json `scheme`) for a development build, or `exp://127.0.0.1:8081/--/` for Expo Go. `screensweep init` fills `urlPrefix` from app.json when it can.
+
+## How it works
+
+1. Routes come from `--routes`, the config, or the Expo Router file tree (index files, `(group)` folders, `[param]` and `[...rest]` segments with sample values; layouts, `+not-found`, `+html`, `+native-intent`, `+middleware` and `+api` files are not screens).
+2. For each state, a Chrome context is opened through Playwright (`playwright-core`, using your installed Chrome) with the viewport, `prefers-color-scheme`, touch and mobile emulation. Two init scripts go in first: one records the visible text on every DOM change, the other (large-text states only) scales font sizes.
+3. Each route is loaded, then screensweep waits until the DOM and the network have been quiet for 300 ms (ticking numbers and inline-style animation churn do not count). On the first state it also keeps watching for `burst.duration` to catch flicker on load.
+4. A snapshot of positions, styles, clipping and hit-testing is taken in the page and the checks run on it in Node; a full-page screenshot is saved, cropped per issue, and compared with the baseline.
+5. Flows run in their own browser contexts, recording the text timeline around every step.
+6. Issues are deduplicated, fingerprinted, compared with the known list in the baseline, and written to `report.md` and `report.json`.
+
+No telemetry. The only network calls are to your app, and to the Anthropic API when you pass `--judge`.
+
+## Limits
+
+- **The web driver checks the web build of your app.** For Expo that is React Native Web: close to the native layout but not identical (fonts, safe areas, native-only components and platform-specific files differ). It is a fast proxy for "what will the phone show", not a replacement for looking at the phone.
+- **Large text is an approximation** of Dynamic Type (see above). Native-only behaviour such as `allowFontScaling={false}` or `maxFontSizeMultiplier` is not reproduced on the web.
+- **The iOS driver is experimental and not yet verified on a real Simulator by the author.** It is built from documented `simctl` commands (cited in `src/drivers/ios.js`) and unit-tested against a fake exec that asserts the exact command lines, but I have not run it on a Mac. Treat bug reports about it as expected.
+- **False positives are possible**, mainly: `overlap` for designs that deliberately layer text (use an `ignore` rule); `cutoff` for headers that are meant to float over content; `flicker` for carousels or rotating tips faster than the burst window, and for intended text that appears and vanishes within a second without an aria-live role; `dead-loop` when a flow returns to an earlier screen on purpose and the following step then fails for some other reason. `tap-target` uses 44×44 (Apple's guideline), stricter than WCAG's 24×24; anything between the two is only `low`.
+- **False negatives too**: contrast over images and gradients is skipped; overlap and clipping only look at text and controls, not images or icons; `cutoff` does not scroll inner scroll containers; occlusion is hit-tested only for things inside the first screenful; pixel flicker on the web (as opposed to text flicker) is not detected; content zoomed out because the page is too wide is only reported as the overflow that caused it.
+- **Timing checks depend on timing.** Flicker, revert and dead-loop watch a window of `burst.duration` ms (1.5 s by default) after each step; something that changes later is missed unless your flow waits for it. A slow, busy machine can change what is seen.
+- **Visual diff needs a stable environment.** Fonts and Chrome versions differ between machines, so a baseline made on a Mac will differ on Linux CI. Make the baseline where you compare.
+- **`--judge` is optional and off by default.** It sends screenshots to the Anthropic API, costs money, and its findings can be wrong; they are labelled as such. The core checks never need it. It was tested with a mocked API, not against the live one.
+- **Tested against a real Expo Router app.** The default `create-expo-app` template (Expo SDK 58, React Native Web 0.21) was swept both through `npx expo start --web` and as an `expo export --platform web` build; this is an opt-in test (`test/expo.test.js`) because installing Expo takes minutes. On that template screensweep found the top tab bar sticking out past the right edge on a 375px phone (further with large text) and several controls 27–35px tall (`low` tap-target issues), and nothing else.
+- A cold Expo dev server bundles on the first request, which can take a minute; screensweep waits up to `settle.loadTimeout` (60 s) and retries once.
+
+## Contributing
+
+```sh
+npm install
+npm run lint
+npm test              # unit tests, real-Chrome fixture tests and end-to-end CLI tests (a few minutes)
+npm run coverage      # the same with coverage
+```
+
+Tests need Chrome or Chromium (set `SCREENSWEEP_CHROME` if it is not in a standard place). The real-Expo test is opt-in: export an Expo Router project with `npx expo export --platform web` and run `SCREENSWEEP_EXPO_APP=/path/to/project npm test`.
+
+Bugs and false positives are the most useful reports: please include the `report.json` entry and, if you can, a small HTML page that reproduces it. The fixture pages in `test/fixtures/site/` are the model.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

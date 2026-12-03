@@ -125,7 +125,7 @@ test('run against a URL: discovers routes, honours --routes/--states, and exits 
   const r = await runCli(['run', '--serve', SITE, '--port', String(PORTS.cli), '--routes', '/tp-layout.html', '--states', 'light/small/default-text'], { cwd });
   assert.equal(r.code, 1, r.stderr);
   assert.match(r.stdout, /checked 1 screen×state combinations \(1 routes × 1 states\)/);
-  assert.match(r.stdout, /\[high\]\s+\/tp-layout\.html overflow/);
+  assert.match(r.stdout, /\[high\]\s+\/tp-layout\.html {2}overflow: /);
   assert.ok(!/tap-target/.test(r.stdout), 'ignore rule applied');
   assert.match(r.stdout, /Report: \.screensweep\/report\.md/);
   const r2 = await runCli(['run', '--serve', SITE, '--port', String(PORTS.cli + 1), '--routes', '/tp-layout.html', '--states', 'light/small/default-text', '--fail-on', 'none'], { cwd });
