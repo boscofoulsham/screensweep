@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Chats</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css"></head><body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="app"><button class="icon-btn" aria-label="Open menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button><h1>Chats</h1><button class="icon-btn" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9"/></svg><span class="count" style="top:4px;left:26px">9+</span></button></header>
+<style>
+.day{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;margin:8px 0}.day::before,.day::after{content:"";flex:1;height:1px;background:var(--line)}
+.msg{max-width:78%;padding:8px 12px;border-radius:16px;margin:6px 0;width:fit-content}
+.in{background:var(--card)}.out{background:#1d4ed8;color:#fff;margin-left:auto}
+.big{font-size:40px;line-height:1.1;background:none;padding:0}
+.time{display:block;font-size:12px;opacity:.85;margin-top:2px}
+.typing{display:inline-flex;gap:4px;padding:12px;background:var(--card);border-radius:16px}
+.typing i{width:8px;height:8px;border-radius:50%;background:var(--muted);animation:b 1s infinite}
+.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes b{0%,80%,100%{transform:translateY(0)}40%{transform:translateY(-4px)}}
+.composer{position:fixed;left:0;right:0;bottom:64px;display:flex;gap:8px;padding:8px;background:var(--bg);border-top:1px solid var(--line);z-index:15}
+.composer textarea{flex:1;min-width:0;min-height:44px;resize:none;border-radius:22px;border:1px solid var(--line);padding:10px 14px;font:inherit;background:var(--card);color:var(--fg)}
+main{padding-bottom:150px}
+</style>
+<main id="main">
+<div class="day">Yesterday</div>
+<div class="msg in">Did you book the table? 🍝<span class="time">18:02</span></div>
+<div class="msg out">Yes, 8pm at the Italian place.<span class="time">18:05</span></div>
+<div class="msg in" dir="rtl" lang="ar">مرحبا! هل ستأتي إلى العشاء الليلة؟<span class="time">18:07</span></div>
+<div class="msg out" dir="rtl" lang="he">כן, אני אגיע בשמונה.<span class="time">18:08</span></div>
+<div class="day">Today</div>
+<div class="msg in big" aria-label="Party emoji">🎉🥳🎂</div>
+<div class="msg in">Happy birthday!! 🎈 Hope it's a great one 💐<span class="time">09:12</span></div>
+<div class="msg out">Thank you 🙏<span class="time">09:15</span></div>
+<div class="typing" role="status" aria-label="Jo is typing"><i></i><i></i><i></i></div>
+</main>
+<form class="composer" onsubmit="return false"><label class="sr-only" for="m">Message</label><textarea id="m" rows="1" placeholder="Message"></textarea><button class="btn" aria-label="Send" style="width:44px;padding:0;border-radius:22px">➤</button></form>
+<nav class="tabs" aria-label="Main">
+<a href="/" ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 11l9-8 9 8v10H3z"/></svg><span>Home</span></a>
+<a href="/chat" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4h16v12H8l-4 4z"/></svg><span>Chats</span><span class="count">3</span></a>
+<a href="/map" ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="10" r="3"/><path d="M12 21s-7-6-7-11a7 7 0 0114 0c0 5-7 11-7 11z"/></svg><span>Nearby</span></a>
+<a href="/stats" ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Stats</span></a>
+</nav>
+</body></html>

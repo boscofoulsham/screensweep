@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/h.css"><title>Welcome</title>
+<style>
+.pager { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.page { flex: 0 0 100%; scroll-snap-align: center; padding: 32px 24px; min-height: 360px; display: flex; flex-direction: column; justify-content: flex-end; }
+.art { height: 180px; border-radius: 24px; margin-bottom: 24px; background: radial-gradient(circle at 30% 30%, #a7d7b0, #2f6b3a); }
+.page h2 { margin: 0 0 8px; font-size: 1.5rem; }
+.dots { display: flex; justify-content: center; gap: 4px; padding: 8px 0 16px; }
+.dot { width: 24px; height: 24px; border: 0; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0; }
+.dot::before { content: ""; width: 8px; height: 8px; border-radius: 4px; background: var(--line); }
+.dot[aria-selected="true"]::before { width: 20px; background: var(--accent); }
+.actions { display: flex; justify-content: space-between; align-items: center; padding: 0 24px 32px; }
+.skip { min-height: 44px; padding: 0 12px; background: transparent; border: 0; color: var(--muted); font: inherit; }
+</style></head>
+<body>
+  <div class="pager" aria-roledescription="carousel" aria-label="Introduction">
+    <section class="page" aria-roledescription="slide" aria-label="1 of 3"><div class="art" aria-hidden="true"></div><h2>Find trails near you</h2><p class="muted">Routes picked by local runners, with distance, climb and surface for each one.</p></section>
+    <section class="page" aria-roledescription="slide" aria-label="2 of 3"><div class="art" aria-hidden="true"></div><h2>Plan with your crew</h2><p class="muted">Share a route, pick a time and see who is coming.</p></section>
+    <section class="page" aria-roledescription="slide" aria-label="3 of 3"><div class="art" aria-hidden="true"></div><h2>Stay safe out there</h2><p class="muted">Share your live location with one person while you run.</p></section>
+  </div>
+  <div class="dots" role="tablist" aria-label="Slides"><button class="dot" role="tab" aria-selected="true" aria-label="Slide 1"></button><button class="dot" role="tab" aria-selected="false" aria-label="Slide 2"></button><button class="dot" role="tab" aria-selected="false" aria-label="Slide 3"></button></div>
+  <div class="actions"><button class="skip">Skip</button><a class="btn" href="/chat" style="display:inline-flex;align-items:center;text-decoration:none">Next</a></div>
+</body></html>

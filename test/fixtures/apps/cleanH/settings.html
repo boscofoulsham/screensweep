@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/h.css"><title>Settings</title>
+<style>
+.group-title { margin: 24px 16px 6px; font-size: 0.8125rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.group { margin: 0 16px; background: var(--card); border-radius: 12px; overflow: hidden; }
+.cell { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 16px; border-top: 1px solid var(--line); }
+.cell:first-child { border-top: 0; }
+.cell .label { flex: 1; min-width: 0; }
+.cell .value { color: var(--muted); }
+.stepper { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 10px; }
+.stepper button { width: 44px; height: 44px; border: 0; background: transparent; color: var(--fg); font-size: 1.25rem; }
+.stepper output { min-width: 3ch; text-align: center; font-variant-numeric: tabular-nums; }
+.chev { color: var(--muted); }
+.cell-link { color: inherit; text-decoration: none; }
+.footer { margin: 8px 16px 0; font-size: 0.8125rem; color: var(--muted); }
+.danger { color: #b3261e; } @media (prefers-color-scheme: dark) { .danger { color: #ffb4ab; } }
+</style></head>
+<body>
+  <div class="bar"><h1>Settings</h1></div>
+  <h2 class="group-title">Training</h2>
+  <div class="group">
+    <div class="cell"><span class="label" id="lw">Runs per week</span><span class="stepper" role="group" aria-labelledby="lw"><button aria-label="Fewer runs">−</button><output aria-live="polite">4</output><button aria-label="More runs">+</button></span></div>
+    <div class="cell"><span class="label" id="ll">Long run (km)</span><span class="stepper" role="group" aria-labelledby="ll"><button aria-label="Shorter">−</button><output aria-live="polite">14</output><button aria-label="Longer">+</button></span></div>
+    <a class="cell cell-link" href="/settings/units"><span class="label">Units</span><span class="value">Kilometres</span><span class="chev" aria-hidden="true">›</span></a>
+  </div>
+  <p class="footer">Your plan updates when you change these. Rest days stay where they are.</p>
+  <h2 class="group-title">Safety</h2>
+  <div class="group">
+    <label class="cell"><span class="label">Share live location while running</span><input type="checkbox" checked></label>
+    <a class="cell cell-link" href="/settings/contact"><span class="label">Emergency contact</span><span class="value">Ana</span><span class="chev" aria-hidden="true">›</span></a>
+  </div>
+  <h2 class="group-title">Account</h2>
+  <div class="group">
+    <a class="cell cell-link" href="/settings/export"><span class="label">Export my runs</span><span class="chev" aria-hidden="true">›</span></a>
+    <button class="cell danger" style="width:100%;border-left:0;border-right:0;border-bottom:0;background:transparent;font:inherit;text-align:left">Sign out</button>
+  </div>
+  <p class="footer">Version 3.2.0 · Read the <a href="/privacy">privacy notice</a>.</p>
+</body></html>

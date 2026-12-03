@@ -24,3 +24,17 @@ Changes after the first independent review (still 0.1.0, unreleased):
 - After an action, the old value coming back is reported as a `revert`; one flicker event is reported once; a tapped button's own label changing is not reported.
 - Reports name the Expo Router source file of each route; uncaught errors carry their top stack frame; the browser's own missing-favicon request is ignored.
 - `--url` accepts `user:pass@` for HTTP basic auth and never prints the password; `--serve` explains Expo `server` exports; `--judge` problems are printed to stderr and truncated replies are noted.
+
+Changes after the second independent review (still 0.1.0, unreleased):
+
+- Severity discipline: `high` only for near-certain breakage (clipped text, content past the screen edge, two overlapping controls, console errors, failed `expect`, reproduced reverts); heuristics are at most `medium`; `--fail-on` now defaults to `high`.
+- Flicker, revert and dead-loop findings are replayed (the flow up to one step past the finding, or a second load of the screen); findings seen only once are `low`.
+- The flicker timeline is split at URL changes (list → detail is not a flicker); text replaced in place is not "appeared then disappeared"; avatar fallback initials are ignored; strings that come and go together are one issue.
+- Loading detection covers shadcn/ui `data-slot="skeleton"`, `animate-pulse`, `data-loading`, placeholder classes and block-character placeholders, with a 500 ms minimum wait in every state.
+- Overlap: floating layers (menus, listboxes, dialogs, tooltips, popovers, elevated panels) are ignored; explicit thresholds (8 px both ways for two controls, 4 px across and 30% of the font size when text is involved) replace the area rule; overlap involving text is `medium`.
+- Tap targets: WCAG 2.5.8 (24×24) is `medium`, Apple's 44×44 is `low`; inline links in any inline wrapper (footnotes) and browser-drawn controls are exceptions; React Native Web's `<Switch>` is judged at the native 51×31.
+- `expect` handles apostrophes and quotes in the default `word` mode; unexpected errors are no longer swallowed as "not visible".
+- A revert on the same URL is never also a dead loop; revert messages give the time since the action; redirect-loop fixes name every hop, first hop first; a too-tall bottom sheet gets a sheet fix; several children sticking out of one container are one issue.
+- New `content` check: text that differs between light and dark mode.
+- Suppression with `data-screensweep-ignore` (all checks or listed ones) in the page.
+- `--routes ""` is a usage error; a config with a BOM is accepted; a 401 is reported as a credentials problem (exit 2); names are trimmed; "1 combination"; quitting `| head` no longer crashes.

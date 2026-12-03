@@ -1,0 +1,12 @@
+<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon href="data:,"><title>Profile</title><link rel=stylesheet href=/base.css></head><body><header class=top><h1>Profile</h1></header>
+<main><div class="card"><strong id="plan">Plan: Pro</strong><p class="muted">Renews 1 Jan 2027</p></div>
+<label for="n">Display name</label><input type="text" id="n" value="Priya Raman">
+<p><button class="btn" id="save">Save changes</button> <span id="st" role="status"></span></p></main>
+<script>
+document.getElementById('save').onclick=()=>{
+  document.getElementById('st').textContent='Saved';
+  // refetch renders the default user object first
+  setTimeout(()=>{document.getElementById('plan').textContent='Plan: Free'},150);
+  setTimeout(()=>{document.getElementById('plan').textContent='Plan: Pro'},450);
+};
+</script></body></html>

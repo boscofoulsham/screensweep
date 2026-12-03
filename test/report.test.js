@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildReport, renderMarkdown, renderSummary, writeReport, loadKnown, failing } from '../src/report.js';
-import { fingerprint, ignored } from '../src/sweep.js';
+import { fingerprint, ignored, confirmIssues } from '../src/sweep.js';
 import { makeColours } from '../src/util.js';
 import { tmpDir } from './helpers.js';
 
@@ -99,4 +99,15 @@ test('report names the route source file from Expo Router discovery, and plurali
   assert.match(renderMarkdown(r, '/tmp'), /## \/settings · source: `app\/\(tabs\)\/settings\.tsx`/);
   const summary = renderSummary(r, { md: 'r.md', json: 'r.json' }, makeColours({ isTTY: false }, {}));
   assert.match(summary, /\(1 route × 1 state\)/);
+});
+
+test('timing issues seen only once are downgraded to low; confirmed and other issues are untouched', () => {
+  const flick = { check: 'flicker', severity: 'medium', key: 'f1', message: 'Screen flickers.' };
+  const rev = { check: 'revert', severity: 'high', key: 'r1', message: 'Reverted.' };
+  const ovl = { check: 'overlap', severity: 'high', key: 'o1', message: 'Overlap.' };
+  const out = confirmIssues([flick, rev, ovl], new Set(['revert|r1']), 'running the flow a second time');
+  assert.equal(out[0].severity, 'low');
+  assert.match(out[0].message, /Seen once: not reproduced on running the flow a second time/);
+  assert.equal(out[1].severity, 'high');
+  assert.equal(out[2], ovl);
 });

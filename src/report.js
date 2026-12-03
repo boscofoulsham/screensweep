@@ -164,7 +164,7 @@ export function renderSummary(report, paths, c, { demo = false } = {}) {
   const L = [];
   const secs = (report.durationMs / 1000).toFixed(1);
   L.push(
-    `screensweep ${report.version}: checked ${s.screensChecked} screen×state combinations (${plural(report.routes.length, 'route')} × ${plural(report.states.length, 'state')}${report.flows.length ? `, plus ${plural(report.flows.length, 'flow')}` : ''}) in ${secs}s`,
+    `screensweep ${report.version}: checked ${plural(s.screensChecked, 'screen×state combination')} (${plural(report.routes.length, 'route')} × ${plural(report.states.length, 'state')}${report.flows.length ? `, plus ${plural(report.flows.length, 'flow')}` : ''}) in ${secs}s`,
   );
   L.push('');
   const paint = { high: c.red, medium: c.yellow, low: c.dim };

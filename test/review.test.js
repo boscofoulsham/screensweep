@@ -21,6 +21,8 @@ const aboveLow = (report) => report.issues.filter((i) => i.severity !== 'low').m
 for (const [name, dir] of [
   ['reviewer clean app A (static mobile app, 7 routes)', path.join(REVIEW, 'cleanA')],
   ["builder's clean app E (RN-Web-shaped, 4 routes)", path.join(APPS, 'cleanE')],
+  ['round 2 reviewer clean app F (static mobile app, 6 routes)', path.join(REVIEW, 'cleanF')],
+  ["builder's clean app H (chat, onboarding pager, grouped settings, map overlays)", path.join(APPS, 'cleanH')],
 ]) {
   test(`no findings above low: ${name}, all 8 states`, async () => {
     const { code, report } = await sweep(dir, [], 0);
@@ -120,4 +122,68 @@ test('MUI 7 app (opt-in): nothing above low in all 8 states', { skip: !(MUI && f
 test('Expo SDK 58 tabs template, static export (opt-in): nothing above low in all 8 states', { skip: !(EXPO_TABS && fs.existsSync(EXPO_TABS)) && 'set SCREENSWEEP_REVIEW_EXPO_TABS_DIST' }, async () => {
   const { report } = await sweep(EXPO_TABS, ['--routes', '/,/two,/modal'], 9);
   assert.deepEqual(aboveLow(report), []);
+});
+
+test("round 2 reviewer's 12 planted bugs: all found with the fix pointing the right way", async () => {
+  const { code, report } = await sweep(path.join(REVIEW, 'bugsG'), [], 10);
+  assert.equal(code, 1);
+  const by = new Map();
+  for (const i of report.issues) {
+    const k = `${i.screen}|${i.check}|${i.key}`;
+    if (!by.has(k)) by.set(k, { ...i, states: [] });
+    by.get(k).states.push(i.state);
+  }
+  const all = [...by.values()];
+  const list = all.map((i) => `[${i.severity}] ${i.screen} ${i.check}: ${i.message}`).join('\n');
+  const find = (screen, check, re) => all.find((i) => i.screen === screen && i.check === check && re.test(i.message));
+  const need = (x, why) => assert.ok(x, `${why}\n${list}`);
+  need(find('flow:save profile', 'flicker', /"Plan: Pro" was replaced by "Plan: Free"/), '1 flicker after save');
+  const revert = find('flow:weekly digest', 'revert', /"Frequency: Weekly" was showing .*disappeared \(\d\.\d s after .*tap "Save"\)/);
+  need(revert, '2 revert, with timing relative to the action');
+  assert.equal(revert.severity, 'high');
+  assert.ok(!all.some((i) => i.screen === 'flow:weekly digest' && i.check === 'dead-loop'), 'N8: no dead loop for a revert');
+  const pill = find('/tasks', 'overflow', /"In progress" is cut off horizontally/);
+  need(pill && pill.states.every((st) => st.endsWith('/large-text')), '3 pill clipped only with large text');
+  const due = find('/tasks', 'contrast', /"Due Fri 4 Dec"/);
+  need(due && due.states.every((st) => st.startsWith('dark/')), '4 dark-only contrast');
+  need(find('/feed', 'cutoff', /hidden under the header pinned to the top/), '5 card under the fixed header');
+  need(find('flow:quiz', 'flow', /testID "tick" to be hidden, but it is visible/), '6 tick before answering');
+  need(find('flow:onboarding', 'dead-loop', /Tapping "Get started" .*did nothing/), '7 button that does nothing');
+  const loop = find('flow:checkout', 'dead-loop', /went to \/confirm → \/login and was sent straight back to \/checkout: a redirect loop/);
+  need(loop, '8 redirect loop');
+  assert.match(loop.fix, /start with \/confirm/, 'L1: the first hop is named first');
+  need(find('/', 'flicker', /"You have 2 new matches", "Kim and Alex want to run with you" appeared for \d+ ms/), '9 content appears then disappears, one issue');
+  need(find('/friends', 'content', /In dark mode this screen shows "Sam's friends" where light mode shows "Priya's friends"/), '10 wrong name in dark mode only');
+  const sheet = find('/sheet', 'cutoff', /"Edit reminder" starts \d+px above the top/);
+  need(sheet && sheet.states.every((st) => st.includes('/small/')), '11 sheet too tall on a small phone');
+  assert.match(sheet.fix, /maxHeight/, 'L2: sheet fix');
+  const both = find('/reminder', 'overlap', /"Snooze 10 min" and "Mark as done" overlap \(17×44px\)/);
+  need(both && both.states.every((st) => st.includes('/small/')) && both.severity === 'high', '12 buttons overlapping on a small phone (N7)');
+});
+
+test('round 2 repro pages: open dropdown menu and footnote links are clean (N2, N3)', async () => {
+  const { report } = await sweep(path.join(REVIEW, 'repro2'), ['--routes', '/dropdown,/footnote', '--fail-on', 'low'], 11);
+  assert.deepEqual(report.issues.map((i) => `${i.screen} ${i.check}: ${i.message}`), []);
+});
+
+test('N6: a shadcn-style skeleton (data-slot="skeleton", animate-pulse) is waited for in every state', async () => {
+  const cfg = path.join(tmpDir(), 'reminder3.json');
+  fs.writeFileSync(cfg, JSON.stringify({ routes: ['/reminder3'], states: ['default-text', 'small'] }));
+  const { report } = await sweep(path.join(REVIEW, 'bugsG'), ['--config', cfg], 12);
+  const states = report.issues.filter((i) => i.screen === '/reminder3' && i.check === 'overlap').map((i) => i.state);
+  assert.deepEqual(states.sort(), ['dark/small/default-text', 'light/small/default-text']);
+});
+
+const SHAD = process.env.SCREENSWEEP_REVIEW_SHAD_DIST;
+const DRAWER = process.env.SCREENSWEEP_REVIEW_EXPO_DRAWER;
+test('shadcn/Radix app (opt-in): nothing above low in all 8 states', { skip: !(SHAD && fs.existsSync(SHAD)) && 'set SCREENSWEEP_REVIEW_SHAD_DIST' }, async () => {
+  const { report } = await sweep(SHAD, ['--routes', '/,/customers,/alerts,/wallet,/settings'], 13);
+  assert.deepEqual(aboveLow(report), []);
+});
+test('Expo drawer + stack app with flows (opt-in): nothing above low, no list→detail flicker (N4)', { skip: !(DRAWER && fs.existsSync(DRAWER)) && 'set SCREENSWEEP_REVIEW_EXPO_DRAWER (project folder with dist/ and flows.config.json)' }, async () => {
+  const out = tmpDir();
+  const r = await runCli(['run', '--serve', 'dist', '--config', 'flows.config.json', '--port', String(await port(PORTS.review + 14)), '--out', out, '--json'], { cwd: DRAWER });
+  const report = JSON.parse(r.stdout);
+  assert.deepEqual(aboveLow(report), []);
+  assert.ok(report.issues.some((i) => /51×31 system switch/.test(i.message) && i.severity === 'low'), 'N9: RN Web Switch is low');
 });

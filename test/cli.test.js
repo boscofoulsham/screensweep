@@ -38,6 +38,7 @@ test('usage errors exit 2 with a message and no stack trace', async () => {
     [['run', '--concurrency', '99'], /--concurrency must be/],
     [['run', '--serve', 'nowhere'], /no index\.html/],
     [['report'], /No report in .* yet/],
+    [['run', '--routes', ''], /--routes is empty/],
   ];
   for (const [args, re] of cases) {
     const r = await runCli(args, { cwd, env: { ANTHROPIC_API_KEY: '' } });
@@ -125,7 +126,7 @@ test('run against a URL: discovers routes, honours --routes/--states, and exits 
   fs.writeFileSync(path.join(cwd, 'screensweep.config.json'), JSON.stringify({ ignore: [{ check: 'tap-target' }] }));
   const r = await runCli(['run', '--serve', SITE, '--port', String(await port(PORTS.cli)), '--routes', '/tp-layout.html', '--states', 'light/small/default-text'], { cwd });
   assert.equal(r.code, 1, r.stderr);
-  assert.match(r.stdout, /checked 1 screen×state combinations \(1 route × 1 state\)/);
+  assert.match(r.stdout, /checked 1 screen×state combination \(1 route × 1 state\)/);
   assert.match(r.stdout, /\[high\]\s+\/tp-layout\.html {2}overflow: /);
   assert.ok(!/tap-target/.test(r.stdout), 'ignore rule applied');
   assert.match(r.stdout, /Report: \.screensweep\/report\.md/);
@@ -182,6 +183,30 @@ test('basic auth from the URL is sent to the app (and the page loads)', async ()
     assert.deepEqual(report.issues, []);
     assert.ok(report.screens[0].visibleText.includes('Signed in'));
     assert.ok(!r.stdout.includes('hunter2'), 'password not in the report');
+  } finally {
+    await new Promise((r) => srv.close(r));
+  }
+});
+
+test('a config saved with a UTF-8 BOM (Notepad) is read', async () => {
+  const cwd = tmpDir();
+  fs.writeFileSync(path.join(cwd, 'screensweep.config.json'), '\uFEFF{"url": "http://127.0.0.1:47199"}');
+  const r = await runCli(['run'], { cwd });
+  assert.equal(r.code, 2);
+  assert.match(r.stderr, /Could not reach http:\/\/127\.0\.0\.1:47199/, 'got past config parsing');
+});
+
+test('wrong basic-auth credentials are a usage error about the credentials, not a page bug', async () => {
+  const p = await port(PORTS.cli + 5);
+  const srv = http.createServer((req, res) => res.writeHead(401, { 'www-authenticate': 'Basic realm="x"' }).end('no'));
+  await new Promise((r) => srv.listen(p, '127.0.0.1', r));
+  try {
+    const r = await runCli(['run', '--url', `http://admin:wrong@127.0.0.1:${p}`], { cwd: tmpDir() });
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /401 Unauthorized: check the user name and password in --url/);
+    assert.ok(!r.stderr.includes('wrong'));
+    const r2 = await runCli(['run', '--url', `http://127.0.0.1:${p}`], { cwd: tmpDir() });
+    assert.match(r2.stderr, /needs a login/);
   } finally {
     await new Promise((r) => srv.close(r));
   }

@@ -1,0 +1,8 @@
+<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon href="data:,"><title>Home</title><link rel=stylesheet href=/base.css></head><body><header class=top><h1>Home</h1></header>
+<main><div id="list"></div><div class="card"><strong>Today</strong><p class="muted">3 tasks due, 1 overdue.</p></div></main>
+<script>
+const list=document.getElementById('list');
+// effect 1: render cached matches; effect 2: server says "no new matches" and clears them
+setTimeout(()=>{list.innerHTML='<div class="card"><strong>You have 2 new matches</strong><p class="muted">Kim and Alex want to run with you</p></div>'},100);
+setTimeout(()=>{list.innerHTML=''},650);
+</script></body></html>

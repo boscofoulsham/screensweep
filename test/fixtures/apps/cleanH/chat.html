@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content"><meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/h.css"><title>Chat</title>
+<style>
+/* Keyboard-avoiding layout: the composer is the last flex child of a 100dvh column, so it rides above the keyboard. */
+.shell { height: 100dvh; display: flex; flex-direction: column; }
+.thread { flex: 1; overflow-y: auto; display: flex; flex-direction: column-reverse; padding: 12px; gap: 6px; }
+.msg { max-width: 78%; padding: 8px 12px; border-radius: 16px; overflow-wrap: anywhere; }
+.me { align-self: flex-end; background: var(--bubble-me); color: #ffffff; border-bottom-right-radius: 4px; }
+.them { align-self: flex-start; background: var(--bubble-them); color: var(--fg); border-bottom-left-radius: 4px; }
+.meta { font-size: 0.75rem; color: var(--muted); align-self: center; }
+.read { font-size: 0.75rem; color: var(--muted); align-self: flex-end; }
+.reply { border-left: 3px solid var(--accent); padding-left: 8px; margin-bottom: 4px; font-size: 0.875rem; opacity: 0.9; }
+.composer { display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--bg); }
+.composer textarea { flex: 1; min-width: 0; min-height: 44px; max-height: 120px; resize: none; padding: 11px 14px; border-radius: 22px; border: 1px solid var(--line); background: var(--card); color: var(--fg); font: inherit; }
+.send { width: 44px; height: 44px; border-radius: 22px; border: 0; background: var(--accent); color: var(--on-accent); font-weight: 700; flex: none; }
+.chips { display: flex; gap: 6px; padding: 0 12px 6px; flex-wrap: wrap; }
+.chip { min-height: 36px; padding: 0 12px; border-radius: 18px; border: 1px solid var(--line); background: transparent; color: var(--fg); font: inherit; }
+</style></head>
+<body><div class="shell">
+  <div class="bar"><a class="icon-btn" href="/" aria-label="Back" style="display:flex;align-items:center;justify-content:center;text-decoration:none">‹</a><h1>Ridge loop crew</h1><button class="icon-btn" aria-label="Call">☎</button></div>
+  <div class="thread" role="log" aria-label="Messages">
+    <div class="read">Seen by Ana and Tomás</div>
+    <div class="msg me"><div class="reply">Ana: Who's in for Saturday?</div>Count me in. I'll bring the spare head torch.</div>
+    <div class="msg them">Meet at the north car park at 7:30? The gate opens at 7.</div>
+    <div class="meta">Today 08:14</div>
+    <div class="msg them">Who's in for Saturday? The forecast says dry until noon.</div>
+    <div class="msg them">Route is up on the shared map, 14 km with 600 m of climbing.</div>
+    <div class="meta">Yesterday</div>
+  </div>
+  <div class="chips" aria-label="Quick replies"><button class="chip">On my way</button><button class="chip">Running late</button><button class="chip">👍</button></div>
+  <form class="composer" onsubmit="return false"><label for="m" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Message</label>
+    <textarea id="m" rows="1" placeholder="Message the crew"></textarea><button class="send" aria-label="Send">➤</button></form>
+</div></body></html>

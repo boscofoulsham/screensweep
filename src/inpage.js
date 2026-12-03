@@ -11,7 +11,7 @@
 export function timelineInit(opts) {
   if (window.__ss || window.top !== window) return;
   const IGNORE_SEL =
-    '[role="status"],[role="alert"],[role="progressbar"],[aria-live]:not([aria-live="off"]),[aria-busy="true"]';
+    '[role="status"],[role="alert"],[role="progressbar"],[aria-live]:not([aria-live="off"]),[aria-busy="true"],[data-screensweep-ignore=""],[data-screensweep-ignore~="flicker"]';
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'TITLE', 'OPTION']);
   const ss = {
     docId: Math.random().toString(36).slice(2),
@@ -48,10 +48,19 @@ export function timelineInit(opts) {
   }
 
   // One string per run of inline text: the nearest non-inline ancestor of each visible text node.
+  // Avatar fallbacks: 1-3 characters of initials shown until the photo loads, then replaced by it.
+  const avatarish = (block, seg) =>
+    seg.length <= 3 &&
+    (Boolean(block.closest('[class*="avatar" i],[data-slot*="avatar"]')) ||
+      Boolean(block.parentElement && block.parentElement.querySelector('img,picture')));
   function texts() {
+    return collect().texts;
+  }
+  function collect() {
     const out = [];
+    const boxes = [];
     const root = document.body;
-    if (!root) return out;
+    if (!root) return { texts: out, boxes };
     const blockOf = new Map();
     const seen = new Set();
     const okCache = new Map();
@@ -75,23 +84,32 @@ export function timelineInit(opts) {
       }
       if (seen.has(block)) continue;
       seen.add(block);
-      for (const seg of segments(block)) out.push(seg);
+      let box = null;
+      for (const seg of segments(block)) {
+        if (avatarish(block, seg)) continue;
+        if (!box) {
+          const r = block.getBoundingClientRect();
+          box = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
+        }
+        out.push(seg);
+        boxes.push(box);
+      }
     }
-    return out;
+    return { texts: out, boxes };
   }
 
   function snap() {
     ss.pending = false;
-    let t;
+    let c;
     try {
-      t = texts();
+      c = collect();
     } catch {
       return;
     }
-    const sig = t.join('\u0001');
+    const sig = c.texts.join('\u0001');
     if (sig !== ss.lastSig) {
       ss.lastSig = sig;
-      ss.log.push({ t: Date.now(), texts: t });
+      ss.log.push({ t: Date.now(), texts: c.texts, boxes: c.boxes, url: location.pathname + location.search + location.hash });
       if (ss.log.length > 3000) ss.log.splice(0, ss.log.length - 3000);
     }
   }
@@ -246,11 +264,27 @@ export function busyState() {
   const shown = (el) =>
     (!el.checkVisibility || el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) &&
     el.getClientRects().length > 0;
+  // Loading markers: aria-busy, shadcn/ui (data-slot="skeleton"), Tailwind's animate-pulse, Bootstrap's
+  // placeholder-glow/wave, and any class token that names a skeleton, shimmer or placeholder block.
   const SKELETON =
-    '[aria-busy="true"],[class*="skeleton" i],[class*="shimmer" i],.placeholder-glow,.placeholder-wave,[data-skeleton]';
-  const busy = [...document.querySelectorAll(SKELETON)].find(shown);
+    '[aria-busy="true"],[data-slot="skeleton"],[data-skeleton],[data-loading="true"],.animate-pulse,.placeholder-glow,.placeholder-wave,[class*="skeleton" i],[class*="shimmer" i],[class*="placeholder" i]';
+  const TOKEN = /^(skeleton|shimmer|placeholder|loading-placeholder|content-placeholder)([-_][a-z0-9-]*)?$/i;
+  const isLoader = (el) => {
+    if (el.matches('[aria-busy="true"],[data-slot="skeleton"],[data-skeleton],[data-loading="true"],.animate-pulse,.placeholder-glow,.placeholder-wave')) return true;
+    const cls = typeof el.className === 'string' ? el.className : el.getAttribute('class') || '';
+    // Only whole tokens: Tailwind's "placeholder:text-gray-400" styles an input, it is not a placeholder block.
+    return cls.split(/\s+/).some((t) => TOKEN.test(t) || /skeleton|shimmer/i.test(t.split(':').pop()));
+  };
+  const ignoredEl = (el) => Boolean(el.closest('[data-screensweep-ignore]'));
+  let busy = [...document.querySelectorAll(SKELETON)].find((el) => isLoader(el) && shown(el) && !ignoredEl(el));
+  if (!busy) {
+    // Decorative placeholder bars drawn with block characters or non-breaking spaces, hidden from screen readers.
+    busy = [...document.querySelectorAll('[aria-hidden="true"]')].find(
+      (el) => el.childElementCount === 0 && /^[\s\u00a0\u2588\u2591-\u2593\u2580\u2584]+$/.test(el.textContent || '') && (el.textContent || '').length > 2 && shown(el),
+    );
+  }
   const spinner = [...document.querySelectorAll('[role="progressbar"]:not([aria-valuenow])')].find(shown);
-  const describe = (el) => (el ? `${el.tagName.toLowerCase()}${el.getAttribute('aria-busy') === 'true' ? '[aria-busy=true]' : el.className && typeof el.className === 'string' ? `.${el.className.trim().split(/\s+/)[0]}` : ''}` : null);
+  const describe = (el) => (el ? `${el.tagName.toLowerCase()}${el.getAttribute('aria-busy') === 'true' ? '[aria-busy=true]' : el.getAttribute('data-slot') ? `[data-slot=${el.getAttribute('data-slot')}]` : el.className && typeof el.className === 'string' ? `.${el.className.trim().split(/\s+/)[0]}` : ''}` : null);
   return { busy: describe(busy), spinner: describe(spinner) };
 }
 
@@ -370,6 +404,10 @@ export function collectSnapshot() {
 
   // Is the item painted on top at a few sample points? (null = could not test: outside the viewport)
   function occluded(el, r) {
+    const c = coverage(el, r);
+    return c.tested === 0 ? null : c.covered === c.tested;
+  }
+  function coverage(el, r) {
     const pts = [
       [0.5, 0.5],
       [0.25, 0.25],
@@ -394,7 +432,7 @@ export function collectSnapshot() {
         }
       }
     }
-    return tested === 0 ? null : covered === tested;
+    return { tested, covered };
   }
   function paints(e) {
     if (/^(IMG|VIDEO|CANVAS|IFRAME|svg|OBJECT|EMBED)$/.test(e.tagName)) return true;
@@ -403,6 +441,33 @@ export function collectSnapshot() {
   }
 
   const disabledSel = '[disabled],[aria-disabled="true"]';
+  const SEL =
+    'a[href],button,input:not([type="hidden"]),select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="option"],[role="slider"],[role="spinbutton"],[role="combobox"],[contenteditable="true"],[tabindex]:not([tabindex="-1"])';
+  // A floating layer (menu, listbox, dialog, tooltip, popover, or an elevated positioned panel) is meant to cover things.
+  const layerOf = (node) => {
+    for (let a = node; a && a !== body; a = a.parentElement) {
+      if (a.matches('[role="menu"],[role="listbox"],[role="dialog"],[role="alertdialog"],[role="tooltip"],[popover]')) return idOf(a);
+      const st = style(a);
+      if ((st.position === 'absolute' || st.position === 'fixed') && st.zIndex !== 'auto' && Number(st.zIndex) > 0 && st.boxShadow && st.boxShadow !== 'none' && !a.matches(SEL)) return idOf(a);
+    }
+    return -1;
+  };
+  // For content above the top of the screen: is it inside a panel pinned to the bottom (a too-tall sheet)?
+  const sheetOf = (node, r) => {
+    if (r.y >= 0) return false;
+    for (let a = node; a && a !== body; a = a.parentElement) {
+      const st = style(a);
+      if (st.position === 'fixed' || st.position === 'absolute') {
+        const b = a.getBoundingClientRect();
+        return b.top < 0 && Math.abs(b.bottom - vh) <= 2;
+      }
+    }
+    return false;
+  };
+  const ignoreOf = (node) => {
+    const a = node.closest('[data-screensweep-ignore]');
+    return a ? a.getAttribute('data-screensweep-ignore').trim().split(/\s+/).filter(Boolean) : null;
+  };
   // Icon fonts put glyphs in Unicode's Private Use Areas; emoji are pictures. Neither is "text" for overlap or contrast.
   const isIconText = (t) =>
     /^[\uE000-\uF8FF\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}\s]+$/u.test(t) || /^(?:\p{Extended_Pictographic}|\u200D|\uFE0F|\s)+$/u.test(t);
@@ -535,6 +600,12 @@ export function collectSnapshot() {
         alphaMul,
         disabled: Boolean(p.closest(disabledSel)),
         occluded: occluded(p, ctxInfo.vis),
+        // Something not related to the text paints over part of it (a toast, a sheet, a menu): its pixels
+        // are not the text's background, and may be mid-animation.
+        partlyCovered: coverage(p, ctxInfo.vis).covered > 0,
+        layer: layerOf(p),
+        ignore: ignoreOf(p),
+        sheet: sheetOf(p, rect),
         clip,
       });
     }
@@ -542,8 +613,9 @@ export function collectSnapshot() {
 
   // Roughly the accessible name: aria-labelledby, aria-label, associated <label>, text, title, button value, placeholder.
   function accessibleName(el) {
-    const clean = (t) => String(t || '').replace(/\s+/g, ' ').trim();
-    const by = el.getAttribute('aria-labelledby');
+    // Icon-font glyphs inside a label are pictures; drop them and the spaces around them.
+    const clean = (t) => String(t || '').replace(/[\uE000-\uF8FF]/g, ' ').replace(/\s+/g, ' ').trim();
+    const by = el.getAttribute('aria-labelledby') || (el.parentElement && el.matches('input[role="switch"]') && el.parentElement.getAttribute('aria-labelledby'));
     if (by) {
       const t = clean(by.split(/\s+/).map((id) => document.getElementById(id)?.innerText || '').join(' '));
       if (t) return t.slice(0, 80);
@@ -565,8 +637,6 @@ export function collectSnapshot() {
   }
 
   // ---- interactive items ----
-  const SEL =
-    'a[href],button,input:not([type="hidden"]),select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="option"],[role="slider"],[role="spinbutton"],[role="combobox"],[contenteditable="true"],[tabindex]:not([tabindex="-1"])';
   const interactives = [];
   for (const el of body ? body.querySelectorAll(SEL) : []) {
     if (interactives.length >= 1500) break;
@@ -579,10 +649,23 @@ export function collectSnapshot() {
     if (!ctxInfo.vis) continue;
     const s = style(el);
     const ownText = [...el.childNodes].some((c) => c.nodeType === 3 && /\S/.test(c.nodeValue));
+    // WCAG 2.5.8 inline exception: a link inside a sentence. Walk up through inline wrappers
+    // (<sup>, <span>, <em>…) to the block and look for other text there.
     let inline = false;
-    if (el.tagName === 'A' && s.display === 'inline' && el.parentElement) {
-      inline = [...el.parentElement.childNodes].some((c) => c !== el && c.nodeType === 3 && /\S/.test(c.nodeValue));
+    if (s.display === 'inline' && el.parentElement) {
+      let block = el.parentElement;
+      while (block.parentElement && block !== body && style(block).display === 'inline') block = block.parentElement;
+      const own = (el.textContent || '').replace(/\s+/g, '');
+      const all = (block.textContent || '').replace(/\s+/g, '');
+      inline = all.length > own.length + 1;
     }
+    // WCAG 2.5.8 user-agent exception: controls the browser draws itself (unstyled checkbox, radio, range, date…).
+    const uaControl =
+      (el.tagName === 'INPUT' && /^(checkbox|radio|range|date|time|datetime-local|month|week|color|file)$/.test(el.type) && s.appearance !== 'none' && s.webkitAppearance !== 'none') ||
+      (el.tagName === 'SELECT' && s.appearance !== 'none');
+    // React Native Web's <Switch>: a transparent checkbox over a 40×20 track. On a phone it is the native
+    // system switch (51×31 on iOS), so its web size says little about the app.
+    const rnwSwitch = el.tagName === 'INPUT' && el.type === 'checkbox' && el.getAttribute('role') === 'switch' && el.parentElement && el.parentElement.querySelectorAll(':scope > div').length >= 2;
     let labelRect = null;
     if (el.tagName === 'INPUT' && /^(checkbox|radio)$/.test(el.type)) {
       const label = el.closest('label') || (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`));
@@ -608,6 +691,11 @@ export function collectSnapshot() {
       rects: lineRects,
       paintsBox,
       inline,
+      uaControl,
+      rnwSwitch,
+      layer: layerOf(el.parentElement || el),
+      ignore: ignoreOf(el),
+      sheet: sheetOf(el, rect),
       labelRect,
       transparent: bg[3] === 0 && s.backgroundImage === 'none' && borderless && !ownText && !el.innerText.trim(),
       disabled: Boolean(el.closest(disabledSel)),
@@ -649,7 +737,7 @@ export function collectSnapshot() {
       }
       if (contained || parentWide) continue;
       wideSet.add(el);
-      if (wide.length < 10) wide.push({ el: idOf(el), path: pathOf(el), rect: R(r) });
+      if (wide.length < 20) wide.push({ el: idOf(el), path: pathOf(el), rect: R(r), parent: el.parentElement ? idOf(el.parentElement) : -1, ignore: ignoreOf(el) });
     }
   }
 
@@ -682,7 +770,10 @@ export function collectSnapshot() {
   }
   for (const i of interactives) referenced.add(i.el);
   for (const b of bars) referenced.add(b.el);
-  for (const w of wide) referenced.add(w.el);
+  for (const w of wide) {
+    referenced.add(w.el);
+    if (w.parent >= 0) referenced.add(w.parent);
+  }
   const selectorFor = (el) => {
     const parts = [];
     for (let cur = el; cur && cur.nodeType === 1 && cur !== body && cur !== de && parts.length < 5; cur = cur.parentElement) {

@@ -21,7 +21,7 @@ test('demo: finds every planted bug, in the right states, with a readable report
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /^screensweep 0\.1\.0: checked \d+ screen×state combinations \(6 routes × 8 states, plus 3 flows\)/);
   assert.match(r.stdout, /Report: screensweep-demo\/report\.md/);
-  assert.match(r.stdout, /"screensweep run" would exit 1 here \(\d+ new issues at medium or above\); the demo itself exits 0\./);
+  assert.match(r.stdout, /"screensweep run" would exit 1 here \(\d+ new issues at high or above\); the demo itself exits 0\./);
   assert.ok(!r.stdout.includes('\x1b['), 'no colour codes when piped');
   const report = JSON.parse(fs.readFileSync(path.join(cwd, 'screensweep-demo', 'report.json'), 'utf8'));
   const md = fs.readFileSync(path.join(cwd, 'screensweep-demo', 'report.md'), 'utf8');
@@ -54,9 +54,16 @@ test('demo: finds every planted bug, in the right states, with a readable report
     assert.ok(report.issues.some((i) => i.check === c), `check ${c} fired`);
   }
   // And nothing unplanned.
-  // 14 planted bugs, plus a low note that the name's background is not uniform (the PRO badge sits on it).
-  assert.ok(find('/profile', 'contrast', /"Alexandra Montgomery-Smith" sits on a background that is not one colour/).severity === 'low');
-  assert.equal(issues.length, 15, issues.map((i) => `${i.screen} ${i.check}: ${i.message}`).join('\n'));
+  // Severity discipline: high only for near-certain breakage; heuristics at most medium.
+  const sev = (screen, check) => issues.find((i) => i.screen === screen && i.check === check).severity;
+  assert.equal(sev('/profile', 'overflow'), 'high');
+  assert.equal(sev('/profile', 'overlap'), 'medium');
+  assert.equal(sev('/settings', 'cutoff'), 'medium');
+  assert.equal(sev('/friends', 'flicker'), 'medium');
+  assert.equal(sev('flow:save display name', 'revert'), 'high');
+  assert.equal(sev('flow:answer quiz', 'flow'), 'high');
+  assert.equal(sev('/', 'console-error'), 'high');
+  assert.equal(issues.length, 14, issues.map((i) => `${i.screen} ${i.check}: ${i.message}`).join('\n'));
   // report.md: grouped by screen, then states, with fixes and crops.
   assert.match(md, /## \/profile\n\n### All 8 states/);
   assert.match(md, /### dark\/small\/default-text, dark\/small\/large-text, dark\/large\/default-text, dark\/large\/large-text/);

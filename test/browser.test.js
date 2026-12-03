@@ -78,3 +78,19 @@ test('true positives for each check on the buggy fixtures', async () => {
   const unexpected = issues.filter((i) => !must.some(([s, c, re]) => i.screen === s && i.check === c && re.test(i.message)));
   assert.deepEqual(unexpected.map((i) => `${i.screen} ${i.check}: ${i.message}`), []);
 });
+
+test('N1: expect handles apostrophes, quotes, emoji, RTL and symbols in the default match mode', async () => {
+  const out = tmpDir();
+  const r = await runCli(['run', '--config', path.join(SITE, 'expect.config.json'), '--serve', SITE, '--port', String(await port(PORTS.browser + 2)), '--out', out, '--json', '--fail-on', 'low']);
+  const report = JSON.parse(r.stdout);
+  assert.deepEqual(report.issues.map((i) => `${i.screen} ${i.check}: ${i.message}`), []);
+  assert.equal(r.code, 0);
+});
+
+test('data-screensweep-ignore suppresses all checks or the listed ones; nothing else is hidden', async () => {
+  const out = tmpDir();
+  const r = await runCli(['run', '--serve', SITE, '--routes', '/ignore.html', '--states', 'light/small/default-text', '--port', String(await port(PORTS.browser + 3)), '--out', out, '--json', '--fail-on', 'low']);
+  const report = JSON.parse(r.stdout);
+  const got = report.issues.map((i) => `${i.check}: ${i.text}`).sort();
+  assert.deepEqual(got, ['contrast: Faint text that is reported', 'tap-target: Reported tiny']);
+});

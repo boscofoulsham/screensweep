@@ -3,7 +3,6 @@
 import { contrastRatio, effectiveBackground, blend, isLargeText, toHex, luminance } from './color.js';
 import { truncate } from './util.js';
 
-const area = (r) => r.w * r.h;
 export function intersect(a, b) {
   const x = Math.max(a.x, b.x);
   const y = Math.max(a.y, b.y);
@@ -47,20 +46,35 @@ export function checkOverflow(snap) {
         : `Remove the fixed height on \`${sel(snap, t.clip.by)}\` (use minHeight instead) so "${truncate(t.text, 40)}" can grow, especially with large text.`,
     });
   }
+  // Several siblings sticking out of the same container are one problem: report it once, on the container.
+  const groups = new Map();
   for (const w of snap.wide) {
+    const k = w.parent >= 0 ? w.parent : `self${w.el}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(w);
+  }
+  for (const [k, list] of groups) {
+    const w = list.reduce((a, b) => (Math.max(b.rect.x + b.rect.w - snap.viewport.width, -b.rect.x) > Math.max(a.rect.x + a.rect.w - snap.viewport.width, -a.rect.x) ? b : a));
     const right = w.rect.x + w.rect.w - snap.viewport.width;
     const left = -w.rect.x;
     const by = Math.round(Math.max(right, left));
     const edge = right >= left ? 'right' : 'left';
+    const many = list.length > 1 && typeof k === 'number';
+    const target = many ? k : w.el;
+    const what = many
+      ? `${list.length} elements inside \`${sel(snap, k)}\` stick out`
+      : `Element sticks out`;
     issues.push({
       check: 'overflow',
       severity: 'high',
-      message: `Element sticks out ${by}px past the ${edge} edge of the ${snap.viewport.width}px-wide screen${elText(snap, w.el) ? ` ("${truncate(elText(snap, w.el), 40)}")` : ''}, so it is cut off or the page scrolls sideways.`,
-      selector: sel(snap, w.el),
+      message: `${what} ${by}px past the ${edge} edge of the ${snap.viewport.width}px-wide screen${elText(snap, w.el) ? ` ("${truncate(elText(snap, w.el), 40)}")` : ''}, so ${many ? 'they are' : 'it is'} cut off or the page scrolls sideways.`,
+      selector: sel(snap, target),
       text: truncate(elText(snap, w.el), 80),
       rect: w.rect,
-      key: `wide|${sel(snap, w.el)}`,
-      fix: `Make \`${sel(snap, w.el)}\` fit the screen width: drop fixed widths larger than ${snap.viewport.width}px, use maxWidth: '100%' / flexShrink: 1, or let the row wrap.`,
+      key: `wide|${sel(snap, target)}`,
+      fix: many
+        ? `Make the content of \`${sel(snap, k)}\` fit the screen width: give its children width: '100%' / minWidth: 0 (inputs and grid or flex children grow to their content otherwise), or drop fixed widths larger than ${snap.viewport.width}px.`
+        : `Make \`${sel(snap, w.el)}\` fit the screen width: drop fixed widths larger than ${snap.viewport.width}px, use maxWidth: '100%' / flexShrink: 1, or let the row wrap.`,
     });
   }
   return issues;
@@ -83,7 +97,7 @@ function overlapItems(snap) {
     if (t.occluded === true || t.icon) continue; // icon-font glyphs and emoji are pictures, not text
     for (const r of t.rects) {
       const v = intersect(inkRect(r, t.fontSize), t.vis);
-      if (v) items.push({ kind: 'text', el: t.el, path: t.path, rect: v, fixed: t.fixed, label: t.text, transparent: false, fontSize: t.fontSize, labelFor: t.labelFor ?? -1 });
+      if (v) items.push({ kind: 'text', el: t.el, path: t.path, rect: v, fixed: t.fixed, label: t.text, transparent: false, fontSize: t.fontSize, labelFor: t.labelFor ?? -1, layer: t.layer ?? -1 });
     }
   }
   for (const i of snap.interactives) {
@@ -92,7 +106,7 @@ function overlapItems(snap) {
     if (i.paintsBox === false) continue;
     for (const r of i.rects || [i.rect]) {
       const v = intersect(r, i.vis);
-      if (v) items.push({ kind: 'control', el: i.el, path: i.path, rect: v, fixed: i.fixed, label: i.name, transparent: i.transparent, fontSize: null, labelFor: -1, field: /^(input|textarea|select)$/.test(i.tag) });
+      if (v) items.push({ kind: 'control', el: i.el, path: i.path, rect: v, fixed: i.fixed, label: i.name, transparent: i.transparent, fontSize: null, labelFor: -1, field: /^(input|textarea|select)$/.test(i.tag), layer: i.layer ?? -1 });
     }
   }
   return items;
@@ -122,17 +136,25 @@ export function checkOverlap(snap) {
       if ((a.fixed >= 0) !== (b.fixed >= 0) || inBar(a) !== inBar(b)) continue;
       // A transparent, textless control stretched over content (a "stretched link") is intended.
       if ((a.transparent && contains(a.rect, b.rect)) || (b.transparent && contains(b.rect, a.rect))) continue;
+      // A floating layer (menu, listbox, dialog, tooltip, popover, elevated panel) covers what is under it on purpose.
+      if (a.layer !== b.layer && (a.layer >= 0 || b.layer >= 0)) continue;
       // Adornments inside a text field (a show-password button, a unit, a clear icon) sit in its box by design.
       if ((a.field && b.kind === 'text' && contains(a.rect, b.rect)) || (b.field && a.kind === 'text' && contains(b.rect, a.rect))) continue;
       // A floating or notched label sits on its own form field by design.
       if ((a.labelFor >= 0 && a.labelFor === b.el) || (b.labelFor >= 0 && b.labelFor === a.el)) continue;
+      // Thresholds (documented in the README): two controls must overlap by at least 8px in both
+      // directions; when text is involved, the letters must overlap by at least 4px across and 30% of
+      // the smaller font size down.
       const x = intersect(a.rect, b.rect);
-      if (!x || x.w < 3 || x.h < 3) continue;
-      const minH = Math.min(a.rect.h, b.rect.h);
-      const fonts = [a.fontSize, b.fontSize].filter(Boolean);
-      const minFont = fonts.length ? Math.min(...fonts) : minH;
-      if (x.h < 0.25 * minH || x.h < 0.3 * minFont) continue; // ink of neighbouring lines touching
-      if (area(x) < 0.2 * Math.min(area(a.rect), area(b.rect))) continue;
+      if (!x) continue;
+      const bothControls = a.kind === 'control' && b.kind === 'control';
+      if (bothControls) {
+        if (x.w < 8 || x.h < 8) continue;
+      } else {
+        const fonts = [a.fontSize, b.fontSize].filter(Boolean);
+        const minFont = fonts.length ? Math.min(...fonts) : Math.min(a.rect.h, b.rect.h);
+        if (x.w < 4 || x.h < 0.3 * minFont) continue;
+      }
       const pair = [a.el, b.el].sort((p, q) => p - q).join('|');
       if (seen.has(pair)) continue;
       seen.add(pair);
@@ -140,7 +162,9 @@ export function checkOverlap(snap) {
       const sb = sel(snap, b.el);
       issues.push({
         check: 'overlap',
-        severity: 'high',
+        // Two controls on top of each other is near-certain breakage (one cannot be tapped); text running
+        // into something is very likely, but the measurement is an estimate of where the letters are.
+        severity: bothControls ? 'high' : 'medium',
         message: `"${truncate(a.label, 40)}" and "${truncate(b.label, 40)}" overlap (${Math.round(x.w)}×${Math.round(x.h)}px).`,
         selector: sa,
         text: `${truncate(a.label, 40)} / ${truncate(b.label, 40)}`,
@@ -159,8 +183,8 @@ export function checkCutoff(snap) {
   const vh = snap.viewport.height;
   const maxScroll = Math.max(0, snap.scroll.height - vh);
   const items = [
-    ...snap.texts.map((t) => ({ el: t.el, path: t.path, vis: t.vis, fixed: t.fixed, innerScroll: t.innerScroll, occluded: t.occluded, label: t.text })),
-    ...snap.interactives.map((i) => ({ el: i.el, path: i.path, vis: i.vis, fixed: i.fixed, innerScroll: i.innerScroll, occluded: i.occluded, label: i.name })),
+    ...snap.texts.map((t) => ({ el: t.el, path: t.path, vis: t.vis, fixed: t.fixed, innerScroll: t.innerScroll, occluded: t.occluded, label: t.text, sheet: t.sheet })),
+    ...snap.interactives.map((i) => ({ el: i.el, path: i.path, vis: i.vis, fixed: i.fixed, innerScroll: i.innerScroll, occluded: i.occluded, label: i.name, sheet: i.sheet })),
   ];
   for (const bar of snap.bars) {
     const hidden = [];
@@ -182,7 +206,7 @@ export function checkCutoff(snap) {
     const extra = hidden.length > 1 ? ` (and ${hidden.length - 1} more item${hidden.length > 2 ? 's' : ''})` : '';
     issues.push({
       check: 'cutoff',
-      severity: 'high',
+      severity: 'medium',
       message: `"${truncate(first.label, 40)}"${extra} is hidden under the ${where} \`${sel(snap, bar.el)}\`${bar.anchor === 'bottom' && maxScroll > 0 ? ', even when scrolled to the end' : ''}.`,
       selector: sel(snap, first.el),
       text: truncate(first.label, 80),
@@ -201,20 +225,25 @@ export function checkCutoff(snap) {
     seen.add(it.el);
     issues.push({
       check: 'cutoff',
-      severity: 'high',
+      severity: 'medium',
       message: `"${truncate(it.label, 40)}" starts ${Math.round(-it.vis.y)}px above the top of the screen and is cut off.`,
       selector: sel(snap, it.el),
       text: truncate(it.label, 80),
       rect: it.vis,
       key: `above|${sel(snap, it.el)}`,
-      fix: `Move \`${sel(snap, it.el)}\` down into the visible area: remove the negative margin/top offset, and respect the safe-area inset at the top.`,
+      fix: it.sheet
+        ? `\`${sel(snap, it.el)}\` is in a panel pinned to the bottom that is taller than this ${snap.viewport.height}px-high screen: give the panel maxHeight: '100%' (or less) and let its content scroll.`
+        : `Move \`${sel(snap, it.el)}\` down into the visible area: remove the negative margin/top offset, and respect the safe-area inset at the top.`,
     });
   }
   return issues;
 }
 
 /** Controls smaller than the minimum tap size (44×44 by default, Apple HIG). */
-export function checkTapTargets(snap, { min = 44 } = {}) {
+export function checkTapTargets(snap, { min = 44, wcagMin = 24 } = {}) {
+  // medium: below WCAG 2.2 AA 2.5.8 (24×24 CSS px), outside its exceptions (inline links in a sentence,
+  //   controls the browser draws itself): https://www.w3.org/TR/WCAG22/#target-size-minimum
+  // low: below Apple's 44pt guideline (tapTarget.min).
   const issues = [];
   for (const i of snap.interactives) {
     if (i.disabled || i.inline || i.occluded === true) continue;
@@ -224,18 +253,28 @@ export function checkTapTargets(snap, { min = 44 } = {}) {
       w = Math.max(w, i.labelRect.w);
       h = Math.max(h, i.labelRect.h);
     }
+    let note = '';
+    if (i.rnwSwitch) {
+      // React Native Web draws <Switch> at 40×20; on a phone it is the system switch (51×31 on iOS).
+      w = Math.max(w, 51);
+      h = Math.max(h, 31);
+      note = ' (React Native Web draws <Switch> at 40×20; on iOS it is the 51×31 system switch, so this is a web-only size)';
+    }
     if (w >= min - 0.5 && h >= min - 0.5) continue;
     const s = sel(snap, i.el);
-    const tiny = Math.min(w, h) < 24; // below the WCAG 2.2 AA 24×24 minimum
+    const belowWcag = Math.min(w, h) < wcagMin - 0.5 && !i.uaControl;
+    const need = belowWcag ? wcagMin : min;
     issues.push({
       check: 'tap-target',
-      severity: tiny ? 'medium' : 'low',
-      message: `Tap target "${truncate(i.name || i.tag, 40)}" is ${Math.round(w)}×${Math.round(h)}px; aim for at least ${min}×${min}.`,
+      severity: belowWcag ? 'medium' : 'low',
+      message: `Tap target "${truncate(i.name || i.tag, 40)}" is ${Math.round(w)}×${Math.round(h)}px; ${belowWcag ? `WCAG 2.5.8 needs at least ${wcagMin}×${wcagMin}` : `Apple's guideline is ${min}×${min}`}${note}.`,
       selector: s,
       text: truncate(i.name, 80),
       rect: i.rect,
       key: `tap|${s}`,
-      fix: `Give \`${s}\` at least ${min}×${min}px of tappable area (padding, or minWidth/minHeight: ${min}); hitSlop does not apply on web.`,
+      fix: i.rnwSwitch
+        ? 'Probably nothing to do for the app itself; if the web build matters, wrap the Switch in a row with minHeight: 44 that toggles it.'
+        : `Give \`${s}\` at least ${need}×${need}px of tappable area (padding, or minWidth/minHeight); hitSlop does not apply on web.`,
     });
   }
   return issues;
@@ -320,7 +359,7 @@ export function checkContrast(snap, { png = null, scale = 1 } = {}) {
     let varied = null;
     // Emoji are coloured pictures: their pixels would look like a varied background, so use the ancestors instead.
     const hasEmoji = /\p{Extended_Pictographic}/u.test(t.text);
-    if (png && t.occluded !== true && !hasEmoji) {
+    if (png && t.occluded !== true && !t.partlyCovered && !hasEmoji) {
       const lines = t.rects.map((r) => intersect(r, t.vis)).filter(Boolean);
       const sample = lines.length ? sampleBackground(png, lines, t.fg, scale) : null;
       if (sample) {
@@ -389,16 +428,30 @@ export function checkContrast(snap, { png = null, scale = 1 } = {}) {
 }
 
 /** Run every enabled layout check on a snapshot. */
-export function runLayoutChecks(snap, config, { png = null, scale = 1 } = {}) {
+/** Drop items marked with data-screensweep-ignore (all checks, or the listed check ids). */
+export function withoutIgnored(snap, check) {
+  const keep = (x) => !x.ignore || !(x.ignore.length === 0 || x.ignore.includes(check) || x.ignore.includes('all'));
+  return {
+    ...snap,
+    texts: snap.texts.filter(keep),
+    interactives: snap.interactives.filter(keep),
+    wide: snap.wide.filter(keep),
+    bars: (snap.bars || []).filter(keep),
+  };
+}
+
+export function runLayoutChecks(rawSnap, config, { png = null, scale = 1 } = {}) {
   const on = (id) => config.checks[id] !== false;
+  const snapFor = (id) => withoutIgnored(rawSnap, id);
+
   const issues = [];
   const notes = [];
-  if (on('overflow')) issues.push(...checkOverflow(snap));
-  if (on('overlap')) issues.push(...checkOverlap(snap));
-  if (on('cutoff')) issues.push(...checkCutoff(snap));
-  if (on('tap-target')) issues.push(...checkTapTargets(snap, config.tapTarget));
+  if (on('overflow')) issues.push(...checkOverflow(snapFor('overflow')));
+  if (on('overlap')) issues.push(...checkOverlap(snapFor('overlap')));
+  if (on('cutoff')) issues.push(...checkCutoff(snapFor('cutoff')));
+  if (on('tap-target')) issues.push(...checkTapTargets(snapFor('tap-target'), config.tapTarget));
   if (on('contrast')) {
-    const c = checkContrast(snap, { png, scale });
+    const c = checkContrast(snapFor('contrast'), { png, scale });
     issues.push(...c.issues);
     notes.push(...c.notes);
   }
@@ -420,7 +473,7 @@ export function consoleIssues(events) {
     const favicon = /\/favicon\.ico(\?|$)/.test(e.location || '');
     issues.push({
       check: 'console-error',
-      severity: favicon ? 'low' : isCrash || isLoad ? 'high' : 'medium',
+      severity: favicon ? 'low' : 'high',
       message: isLoad ? msg : isCrash ? `Uncaught error: ${truncate(msg, 200)}` : `console.error: ${truncate(msg, 200)}`,
       selector: null,
       text: truncate(msg, 120),

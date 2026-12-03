@@ -1,0 +1,14 @@
+{
+  "routes": ["/expect.html"],
+  "states": ["light/small/default-text"],
+  "flows": [
+    { "name": "apostrophe", "steps": [{ "goto": "/expect.html" }, { "expect": "Don't miss it" }] },
+    { "name": "quotes", "steps": [{ "goto": "/expect.html" }, { "expect": "Say \"hello\"" }] },
+    { "name": "emoji", "steps": [{ "goto": "/expect.html" }, { "expect": "Priya's friends 👋" }] },
+    { "name": "rtl", "steps": [{ "goto": "/expect.html" }, { "expect": "مرحبا بك" }] },
+    { "name": "typographic apostrophe", "steps": [{ "goto": "/expect.html" }, { "expect": "Kim’s plan" }] },
+    { "name": "symbols", "steps": [{ "goto": "/expect.html" }, { "expect": "C:\\Users" }, { "expect": "Price: $5 (approx.)" }] },
+    { "name": "exact", "steps": [{ "goto": "/expect.html" }, { "expect": { "text": "Don't miss it", "match": "exact" } }] },
+    { "name": "absent", "steps": [{ "goto": "/expect.html" }, { "expect": { "text": "Don't", "visible": false, "match": "exact" } }] }
+  ]
+}

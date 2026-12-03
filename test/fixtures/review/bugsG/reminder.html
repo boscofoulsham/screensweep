@@ -1,0 +1,12 @@
+<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon href="data:,"><title>Reminder</title><link rel=stylesheet href=/base.css></head><body><header class=top><h1>Reminder</h1></header>
+<style>@keyframes pulse{50%{opacity:.5}}.animate-pulse{animation:pulse 2s cubic-bezier(.4,0,.6,1) infinite}
+.bar{position:fixed;left:0;right:0;bottom:0;height:76px;background:var(--bg);border-top:1px solid var(--line)}
+.bar .btn{position:absolute;top:16px;width:180px}</style>
+<main id="m"><div data-slot="skeleton" class="animate-pulse" style="height:24px;border-radius:6px;background:var(--line);margin:8px 0;width:60%"></div><div data-slot="skeleton" class="animate-pulse" style="height:80px;border-radius:12px;background:var(--line)"></div></main>
+<script>
+// read from IndexedDB-like local store (no network)
+new Promise(r=>setTimeout(r,900)).then(()=>{
+  document.getElementById('m').innerHTML='<h2>Stretch after run</h2><p class="muted">Every day at 19:30</p>';
+  document.body.insertAdjacentHTML('beforeend','<div class="bar"><button class="btn" style="left:16px">Snooze 10 min</button><button class="btn" style="right:16px">Mark as done</button></div>');
+});
+</script></body></html>

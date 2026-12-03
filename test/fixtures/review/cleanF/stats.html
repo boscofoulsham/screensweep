@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Stats</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css"></head><body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="app"><button class="icon-btn" aria-label="Open menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button><h1>Stats</h1><button class="icon-btn" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9"/></svg><span class="count" style="top:4px;left:26px">9+</span></button></header>
+<style>
+.donut{position:relative;width:160px;height:160px;margin:0 auto}
+.donut .label{position:absolute;inset:0;display:grid;place-items:center;text-align:center;font-weight:700;font-size:24px;line-height:1.1}
+.donut .label small{display:block;font-size:12px;font-weight:400;color:var(--muted)}
+.tablewrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;min-width:640px;font-size:14px}
+th,td{padding:10px 12px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{position:sticky;left:0;background:var(--card);text-align:left}
+.ticker{overflow:hidden;white-space:nowrap;border-block:1px solid var(--line);padding:6px 0}
+.ticker span{display:inline-block;animation:tick 20s linear infinite;padding-left:100%}
+@keyframes tick{to{transform:translateX(-100%)}}
+progress{width:100%;height:12px;accent-color:var(--accent)}
+canvas{width:100%;height:160px;display:block}
+</style>
+<main id="main">
+<div class="ticker" aria-label="Latest prices"><span>COFFEE 3.20 ▲ 0.10 · TEA 2.10 ▼ 0.05 · CROISSANT 2.80 ▲ 0.20 · BAGEL 2.40 — 0.00</span></div>
+<div class="card"><div class="donut"><svg viewBox="0 0 36 36" width="160" height="160" aria-hidden="true"><circle cx="18" cy="18" r="15.9" fill="none" stroke="var(--line)" stroke-width="3.5"/><circle cx="18" cy="18" r="15.9" fill="none" stroke="#2563eb" stroke-width="3.5" stroke-dasharray="72 28" transform="rotate(-90 18 18)"/></svg><div class="label">72%<small>of goal</small></div></div></div>
+<div class="card"><canvas id="c" aria-label="Steps per day, last 7 days" role="img"></canvas></div>
+<label for="p">Weekly goal</label><progress id="p" max="100" value="64">64%</progress>
+<h2 style="font-size:18px">By month</h2>
+<div class="tablewrap" tabindex="0"><table><thead><tr><th>Month</th><th>Runs</th><th>Distance</th><th>Time</th><th>Pace</th><th>Elevation</th></tr></thead>
+<tbody><tr><td>January</td><td>12</td><td>84.2 km</td><td>7:41:03</td><td>5:28 /km</td><td>412 m</td></tr><tr><td>February</td><td>10</td><td>71.0 km</td><td>6:30:12</td><td>5:30 /km</td><td>388 m</td></tr><tr><td>March</td><td>14</td><td>102.5 km</td><td>9:12:44</td><td>5:23 /km</td><td>530 m</td></tr></tbody></table></div>
+</main>
+<script>
+const c=document.getElementById('c');const r=c.getBoundingClientRect();c.width=r.width;c.height=r.height;const x=c.getContext('2d');
+const d=[6,8,5,9,12,7,10];const w=r.width/d.length;x.fillStyle='#2563eb';d.forEach((v,i)=>x.fillRect(i*w+6,r.height-v*12,w-12,v*12));
+</script>
+<nav class="tabs" aria-label="Main">
+<a href="/" ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 11l9-8 9 8v10H3z"/></svg><span>Home</span></a>
+<a href="/chat" ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4h16v12H8l-4 4z"/></svg><span>Chats</span><span class="count">3</span></a>
+<a href="/map" ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="10" r="3"/><path d="M12 21s-7-6-7-11a7 7 0 0114 0c0 5-7 11-7 11z"/></svg><span>Nearby</span></a>
+<a href="/stats" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Stats</span></a>
+</nav>
+</body></html>

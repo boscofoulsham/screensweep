@@ -1,0 +1,121 @@
+{
+ "routes": [
+  "/",
+  "/profile",
+  "/notifications",
+  "/tasks",
+  "/feed",
+  "/quiz",
+  "/onboarding",
+  "/checkout",
+  "/friends",
+  "/sheet",
+  "/reminder"
+ ],
+ "flows": [
+  {
+   "name": "save profile",
+   "steps": [
+    {
+     "goto": "/profile"
+    },
+    {
+     "type": {
+      "target": "Display name",
+      "text": "Priya R"
+     }
+    },
+    {
+     "tap": "Save changes"
+    },
+    {
+     "expect": "Saved"
+    }
+   ]
+  },
+  {
+   "name": "weekly digest",
+   "steps": [
+    {
+     "goto": "/notifications"
+    },
+    {
+     "tap": "Weekly"
+    },
+    {
+     "tap": "Save"
+    },
+    {
+     "expect": "Frequency: Weekly"
+    },
+    {
+     "wait": 3000
+    },
+    {
+     "expect": "Frequency: Weekly"
+    }
+   ]
+  },
+  {
+   "name": "quiz",
+   "steps": [
+    {
+     "goto": "/quiz"
+    },
+    {
+     "expect": {
+      "testID": "tick",
+      "visible": false
+     }
+    },
+    {
+     "tap": "Paris"
+    },
+    {
+     "expect": "Correct!"
+    }
+   ]
+  },
+  {
+   "name": "onboarding",
+   "steps": [
+    {
+     "goto": "/onboarding"
+    },
+    {
+     "tap": "Get started",
+     "navigates": true
+    },
+    {
+     "expect": "Choose your goals"
+    }
+   ]
+  },
+  {
+   "name": "checkout",
+   "steps": [
+    {
+     "goto": "/checkout"
+    },
+    {
+     "tap": "Place order",
+     "navigates": true
+    },
+    {
+     "expect": "Order confirmed"
+    }
+   ]
+  },
+  {
+   "name": "friends",
+   "steps": [
+    {
+     "goto": "/friends"
+    },
+    {
+     "expect": "Priya"
+    }
+   ]
+  }
+ ]
+}

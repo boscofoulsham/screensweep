@@ -50,7 +50,7 @@ Options:
   --states <list>        Limit the matrix, e.g. dark or light,small or large-text
                          (tokens: light, dark, small, large, default-text, large-text)
   --driver <web|ios>     web (default, Chrome via Playwright) or ios (experimental, macOS + Xcode)
-  --fail-on <level>      high, medium (default), low or none: exit 1 when new issues reach this level
+  --fail-on <level>      high (default), medium, low or none: exit 1 when new issues reach this level
   --judge                Also ask Claude to review screenshots (needs ANTHROPIC_API_KEY; off by default)
   --config <file>        Config file (default: ./${CONFIG_FILE})
   --out <dir>            Output folder (default: .screensweep)
@@ -243,9 +243,17 @@ async function reachable(url, creds = null) {
   const t = setTimeout(() => ctrl.abort(), 8000);
   try {
     const headers = creds ? { authorization: `Basic ${Buffer.from(`${creds.username}:${creds.password}`).toString('base64')}` } : {};
-    await fetch(url, { signal: ctrl.signal, redirect: 'manual', headers });
+    const res = await fetch(url, { signal: ctrl.signal, redirect: 'manual', headers });
+    if (res.status === 401) {
+      throw new UsageError(
+        creds
+          ? `${url} answered 401 Unauthorized: check the user name and password in --url.`
+          : `${url} answered 401 Unauthorized: it needs a login. Put the credentials in the URL (http://user:password@host) for HTTP basic auth.`,
+      );
+    }
     return null;
   } catch (e) {
+    if (e instanceof UsageError) throw e;
     return e.name === 'AbortError' ? 'timed out after 8 s' : (e.cause && e.cause.code) || e.message;
   } finally {
     clearTimeout(t);
@@ -278,6 +286,7 @@ async function sweepCommand(flags, io, { cwd, configOverride = null, label = nul
   const routeFiles = {};
   if (flags.routes !== undefined) {
     routes = listFlag(flags.routes);
+    if (!routes.length) throw new UsageError('--routes is empty. Give at least one route, e.g. --routes /,/settings (or leave the flag out).');
     for (const r of routes) if (!r.startsWith('/')) throw new UsageError(`--routes entries must start with "/", got "${r}"`);
   } else {
     routes = [...config.routes];

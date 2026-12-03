@@ -17,6 +17,7 @@ export const CHECK_IDS = [
   'dead-loop',
   'flow',
   'visual-diff',
+  'content',
   'judge',
 ];
 
@@ -39,7 +40,7 @@ export function defaults() {
     flows: [],
     flowStates: 'first',
     burst: { interval: 150, duration: 1500, onLoad: 'first' },
-    settle: { quiet: 400, timeout: 8000, spinnerTimeout: 1500, loadTimeout: 60000 },
+    settle: { quiet: 400, minWait: 500, timeout: 8000, spinnerTimeout: 1500, loadTimeout: 60000 },
     flicker: {
       ignoreText: ['^(Loading|Saving|Sending|Submitting|Please wait|Redirecting|Updating)\\b'],
       maxFlashMs: 1000,
@@ -50,7 +51,7 @@ export function defaults() {
     deadLoop: { attempts: 2 },
     visualDiff: { threshold: 0.1, maxDiffRatio: 0.002 },
     tapTarget: { min: 44 },
-    failOn: 'medium',
+    failOn: 'high',
     concurrency: 2,
     judge: { model: DEFAULT_JUDGE_MODEL, maxScreens: 8, maxTokens: 1024 },
     ios: {
@@ -89,7 +90,7 @@ export function loadConfig({ cwd = process.cwd(), file = null } = {}) {
   if (fs.existsSync(p)) {
     found = true;
     try {
-      user = JSON.parse(fs.readFileSync(p, 'utf8'));
+      user = JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')); // tolerate a BOM (Notepad adds one)
     } catch (e) {
       throw new UsageError(`${path.basename(p)} is not valid JSON: ${e.message}`);
     }

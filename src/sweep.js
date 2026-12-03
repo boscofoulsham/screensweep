@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { runLayoutChecks, consoleIssues } from './checks.js';
-import { analyseFlicker, compileIgnore, windowEntries, screenIdentity } from './timeline.js';
+import { analyseFlicker, compileIgnore, windowEntries, screenIdentity, contentByScheme } from './timeline.js';
 import { readPng, writePng, cropWithBox, diffPngs, diffBounds } from './visual.js';
 import { describeStep, describeTarget } from './config.js';
 import { textMatches } from './drivers/web.js';
@@ -187,7 +187,7 @@ export class Sweep {
     } catch (e) {
       loadError = e.message.split('\n')[0];
     }
-    const st = await d.settle(page);
+    const st = await d.settle(page, { since: start });
     if (st.busy) {
       this.notes.push(`${route} [${state.id}] was checked while still loading: ${st.busy} was still showing after ${this.config.settle.timeout} ms (raise settle.timeout if it needs longer)`);
     }
@@ -201,14 +201,37 @@ export class Sweep {
       events.unshift({ type: 'load', text: loadError ? `Page failed to load: ${loadError}` : `Page returned HTTP ${status}` });
     }
     if (this.on('console-error')) extra.push(...consoleIssues(events));
+    let candidates = [];
     if (withBurst) {
       const tl = await d.timeline(page);
-      extra.push(...this.flicker(tl.log, 'load', Date.now()));
+      candidates = this.flicker(tl.log, 'load', Date.now());
     }
     const snap = await this.checkScreen(page, state, { screen: route, route, extraIssues: extra, visualDiff: true });
     const parts = await d.identityParts(page);
     this.identitySet(state).add(screenIdentity(parts.path, parts.texts));
+    if (candidates.length) {
+      // Timing checks are confirmed by loading the screen a second time; one-off sightings are only "low".
+      const again = await this.loadTimeline(page, route);
+      const seen = new Set(this.flicker(again, 'load', Date.now()).map((i) => `${i.check}|${i.key}`));
+      this.addIssues(confirmIssues(candidates, seen, 'loading the screen a second time'), { screen: route, path: route, state, png: null, scale: 1 });
+    }
     return snap;
+  }
+
+  /** Load a route again and return its text timeline after the on-load burst. */
+  async loadTimeline(page, route) {
+    const d = this.driver;
+    const start = Date.now();
+    try {
+      await d.goto(page, this.url(route));
+    } catch {
+      return [];
+    }
+    await d.settle(page, { since: start });
+    const left = this.config.burst.duration - (Date.now() - start);
+    if (left > 0) await sleep(left);
+    d.takeEvents(page);
+    return (await d.timeline(page)).log;
   }
 
   async sweepState(state, index) {
@@ -233,7 +256,25 @@ export class Sweep {
     return this.states.slice(0, 1);
   }
 
+  /** Run a flow; timing-based findings (flicker, revert, dead-loop) are confirmed by running it again. */
   async runFlow(flow, state) {
+    const first = await this.runFlowOnce(flow, state, { confirm: false });
+    const timing = first.filter(([it]) => CONFIRMED_CHECKS.has(it.check));
+    let seen = new Set();
+    if (timing.length) {
+      // Replay only as far as needed: one step past the last timing finding (a loop is judged on the next step).
+      const until = Math.max(...timing.map(([, , i]) => i)) + 1;
+      const second = await this.runFlowOnce(flow, state, { confirm: true, until });
+      seen = new Set(second.map(([it]) => `${it.check}|${it.key}`));
+    }
+    const screenKey = `flow:${flow.name}`;
+    for (const [it, p] of first) {
+      const [confirmed] = confirmIssues([it], seen, 'running the flow a second time');
+      this.addIssues([confirmed], { screen: screenKey, path: p, state, png: null, scale: 1 });
+    }
+  }
+
+  async runFlowOnce(flow, state, { confirm, until = Infinity }) {
     const d = this.driver;
     const c = this.config;
     const context = await d.newContext(state);
@@ -242,18 +283,21 @@ export class Sweep {
     const history = []; // {i, identity, path}
     const watched = []; // {i, step, path}
     const screenKey = `flow:${flow.name}`;
-    const issueBase = (p) => ({ screen: screenKey, path: p, state, png: null, scale: 1 });
     let aborted = false;
     let prevMark = null;
     let lastLoop = null;
+    let lastAction = null; // the most recent tap/type/goto/reload, for timing messages
     const flowIssues = []; // [issue, path]
     const revertedTexts = new Map(); // lower-cased text -> revert issue already reported in this flow
+    const revertedAt = new Set(); // step indexes where a revert was found
+    let stepIndex = 0;
     const push = (list, p) => {
-      for (const it of list) flowIssues.push([it, p]);
+      for (const it of list) flowIssues.push([it, p, stepIndex]);
     };
     try {
-      for (let i = 0; i < flow.steps.length && !aborted; i++) {
+      for (let i = 0; i < flow.steps.length && i <= until && !aborted; i++) {
         const step = flow.steps[i];
+        stepIndex = i;
         this.log(`  ${state.id}  ${label(i)}: ${describeStep(step)}`);
         // A user action may legitimately change what is on screen, so earlier expectations stop being watched.
         // Only reload, wait and expect steps keep them (that is how "saved, then lost on reload" is caught).
@@ -328,24 +372,25 @@ export class Sweep {
               const watchMs = step.watch ?? c.burst.duration;
               if (!step.transient) {
                 const p = (await d.identityParts(page)).path;
+                const shownAt = Date.now();
                 await sleep(watchMs);
                 const still = (await d.isVisible(page, step.target)) === step.visible;
                 if (!still && this.on('revert')) {
-                  push(
-                    [
-                      {
+                  const when = await this.changeTime(page, step.target, shownAt);
+                  const sinceAction = lastAction ? ` (${Math.round((when - lastAction.mark) / 100) / 10} s after ${label(lastAction.i)}, ${describeStep(flow.steps[lastAction.i])})` : '';
+                  const revertIssue = {
                         check: 'revert',
                         severity: 'high',
-                        message: `${describeTarget(step.target)} was ${step.visible ? 'showing' : 'hidden'} at ${label(i)}, but ${step.visible ? 'disappeared' : 'came back'} within ${watchMs} ms.`,
+                        message: `${describeTarget(step.target)} was ${step.visible ? 'showing' : 'hidden'} at ${label(i)}, but ${step.visible ? 'disappeared' : 'came back'}${sinceAction}.`,
                         selector: null,
                         text: step.target.text ?? step.target.testID ?? null,
                         rect: null,
                         key: `revert|${flow.name}|${i}`,
                         fix: `Something overwrites the new value after it is shown (a stale fetch, a cache or an effect re-running with old data). Make the saved value the source of truth so ${describeTarget(step.target)} stays ${step.visible ? 'visible' : 'hidden'}.`,
-                      },
-                    ],
-                    p,
-                  );
+                  };
+                  push([revertIssue], p);
+                  revertedAt.add(i);
+                  if (step.target.text && step.visible) revertedTexts.set(step.target.text.toLowerCase(), revertIssue);
                 } else if (still) {
                   watched.push({ i, step, path: p });
                 }
@@ -370,18 +415,21 @@ export class Sweep {
         if (step.kind === 'tap' && step.navigates && !failure && afterId === beforeId && via && this.on('dead-loop')) {
           stepIssues.push({
             check: 'dead-loop',
-            severity: 'high',
+            severity: 'medium',
             message: `Tapping ${describeTarget(step.target)} (${label(i)}) went to ${via.join(' → ')} and was sent straight back to ${after.path}: a redirect loop.`,
             selector: null,
             text: step.target.text ?? null,
             rect: null,
             key: `redirectloop|${flow.name}|${i}`,
-            fix: `The tap itself works. Check the navigation or redirect logic on ${via[via.length - 1]} (a guard, effect or location.replace that sends the user back to ${after.path}); show the result there or navigate to the intended screen instead.`,
+            fix:
+              via.length > 1
+                ? `The tap itself works. Check the redirect logic along ${via.join(' → ')}: start with ${via[0]}, the first screen that sent the user on instead of showing the result (a guard reading the wrong state, an effect or a location.replace), then ${via.slice(1).join(', ')}.`
+                : `The tap itself works. Check the navigation or redirect logic on ${via[0]} (a guard, effect or location.replace that sends the user back to ${after.path}); show the result there or navigate to the intended screen instead.`,
           });
         } else if (step.kind === 'tap' && step.navigates && !failure && afterId === beforeId && this.on('dead-loop')) {
           stepIssues.push({
             check: 'dead-loop',
-            severity: 'high',
+            severity: 'medium',
             message: `Tapping ${describeTarget(step.target)} (${label(i)}) did nothing: the screen was unchanged after ${attempts} tap${attempts === 1 ? '' : 's'}.`,
             selector: null,
             text: step.target.text ?? null,
@@ -395,6 +443,7 @@ export class Sweep {
         // A step that fails right after a dead tap or redirect loop fails because of it: say so once, on the loop.
         if (failure && lastLoop && lastLoop.i === i - 1) {
           lastLoop.issue.message += ` As a result, ${label(i)} (${describeStep(step)}) failed: ${failure.message}.`;
+          lastLoop.issue.severity = 'high'; // an explicit expectation failed because of it
           failure = null;
         }
 
@@ -411,10 +460,13 @@ export class Sweep {
             watched.splice(w, 1);
             if (this.on('revert')) {
               const t = item.step.target.text;
+              revertedAt.add(i);
+              const when = step.kind === 'reload' ? null : await this.changeTime(page, item.step.target, mark);
+              const timing = when && lastAction ? `, about ${Math.round((when - lastAction.mark) / 100) / 10} s after ${label(lastAction.i)} (${describeStep(flow.steps[lastAction.i])})` : '';
               const revertIssue = {
                 check: 'revert',
                 severity: 'high',
-                message: `${describeTarget(item.step.target)} was ${item.step.visible ? 'showing' : 'hidden'} at ${label(item.i)}, but ${item.step.visible ? 'is gone' : 'is back'} after ${label(i)} (${describeStep(step)}).`,
+                message: `${describeTarget(item.step.target)} was ${item.step.visible ? 'showing' : 'hidden'} at ${label(item.i)}, but ${item.step.visible ? 'is gone' : 'is back'} after ${label(i)} (${describeStep(step)})${timing}.`,
                 selector: null,
                 text: item.step.target.text ?? item.step.target.testID ?? null,
                 rect: null,
@@ -472,7 +524,9 @@ export class Sweep {
           const lastChange = [...history].reverse().find((h) => h.identity !== afterId);
           const earlier = history.find((h) => h.identity === afterId);
           const loopStep = [...history].reverse().find((h, k, arr) => h.identity === afterId && arr[k + 1] && arr[k + 1].identity !== afterId);
-          if (earlier && lastChange && lastChange.i > earlier.i && this.on('dead-loop')) {
+          // Only a real round trip counts: some screen in between must have been on another URL.
+          const wentElsewhere = earlier && history.some((h) => h.i > earlier.i && h.path !== after.path);
+          if (earlier && lastChange && lastChange.i > earlier.i && wentElsewhere && !revertedAt.has(i) && this.on('dead-loop')) {
             const via = loopStep ?? history[history.length - 1];
             stepIssues.push({
               check: 'dead-loop',
@@ -504,17 +558,31 @@ export class Sweep {
 
         history.push({ i, identity: afterId, path: after.path });
         const seen = this.identitySet(state);
-        if (!seen.has(afterId)) {
+        if (!confirm && !seen.has(afterId)) {
           seen.add(afterId);
           await this.checkScreen(page, state, { screen: `${screenKey} step ${i + 1}`, route: after.path, extraIssues: [] }).catch(() => {});
         }
         push(stepIssues, after.path);
         prevMark = mark;
+        if (step.kind !== 'wait' && step.kind !== 'expect') lastAction = { i, mark };
       }
     } finally {
-      for (const [it, p] of flowIssues) this.addIssues([it], issueBase(p));
       await context.close().catch(() => {});
     }
+    return flowIssues;
+  }
+
+  /** When did the target's text stop (or start) showing, according to the timeline? Falls back to now. */
+  async changeTime(page, target, since) {
+    if (!target.text) return Date.now();
+    const tl = await this.driver.timeline(page).catch(() => ({ log: [] }));
+    let seen = false;
+    for (const e of windowEntries(tl.log, since)) {
+      const has = e.texts.some((t) => textMatches(target, t));
+      if (has) seen = true;
+      else if (seen && e.t >= since) return e.t;
+    }
+    return Date.now();
   }
 
   /** Paths the main frame navigated to since `since` other than `home` (in order, without repeats), or null. */
@@ -547,12 +615,17 @@ export class Sweep {
     this.prepare();
     const started = Date.now();
     const flowStates = this.flowStates();
-    // One queue for everything so flows run alongside the route sweep.
-    const jobs = [
-      ...this.states.map((s, i) => () => this.sweepState(s, i)),
-      ...flowStates.flatMap((state) => this.config.flows.map((f) => () => this.runFlow(f, state))),
-    ];
-    await pool(jobs, this.config.concurrency, (job) => job());
+    // Two queues side by side: route sweeps (CPU-bound) and flows (mostly waiting through bursts).
+    const stateJobs = this.states.map((s, i) => () => this.sweepState(s, i));
+    const flowJobs = flowStates.flatMap((state) => this.config.flows.map((f) => () => this.runFlow(f, state)));
+    await Promise.all([pool(stateJobs, this.config.concurrency, (job) => job()), pool(flowJobs, this.config.concurrency, (job) => job())]);
+    if (this.on('content')) {
+      const ordered = [...this.screens].sort((a, b) => a.screen.localeCompare(b.screen) || a.state.localeCompare(b.state));
+      for (const i of contentByScheme(ordered)) {
+        const { screen, path: p, state: stateId, ...rest } = i;
+        this.addIssues([rest], { screen, path: p, state: this.states.find((x) => x.id === stateId), png: null, scale: 1 });
+      }
+    }
     return {
       screens: this.screens,
       issues: this.issues,
@@ -562,6 +635,18 @@ export class Sweep {
     };
   }
 }
+
+/**
+ * Keep timing-based issues only if a second run saw them too (same check and key); otherwise report them
+ * as low, "seen once". Other issues pass through unchanged.
+ */
+export function confirmIssues(candidates, seenAgain, how) {
+  return candidates.map((i) => {
+    if (!CONFIRMED_CHECKS.has(i.check) || seenAgain.has(`${i.check}|${i.key}`)) return i;
+    return { ...i, severity: 'low', unconfirmed: true, message: `${i.message} (Seen once: not reproduced on ${how}.)` };
+  });
+}
+export const CONFIRMED_CHECKS = new Set(['flicker', 'revert', 'dead-loop']);
 
 class FlowError extends Error {
   constructor(message, abort) {

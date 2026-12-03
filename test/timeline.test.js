@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { analyseFlicker, windowEntries, screenIdentity, compileIgnore, normDigits } from '../src/timeline.js';
+import { analyseFlicker, windowEntries, screenIdentity, compileIgnore, normDigits, contentByScheme } from '../src/timeline.js';
 
 const T = (t, ...texts) => ({ t, texts });
 const ignore = compileIgnore(['^(Loading|Saving)\\b']);
@@ -8,7 +8,7 @@ const ignore = compileIgnore(['^(Loading|Saving)\\b']);
 test('A→B→A on load is a flicker, with both states named', () => {
   const issues = analyseFlicker([T(0), T(10, 'Friends', 'You + Sam'), T(300, 'Friends', 'Invite Sam'), T(650, 'Friends', 'You + Sam')], { kind: 'load' });
   assert.equal(issues.length, 1);
-  assert.equal(issues[0].severity, 'high');
+  assert.equal(issues[0].severity, 'medium', 'a heuristic: at most medium');
   assert.match(issues[0].message, /"You \+ Sam" was replaced by "Invite Sam" for 350 ms, then came back/);
   assert.deepEqual(issues[0].states, { a: ['You + Sam'], b: ['Invite Sam'] });
 });
@@ -75,4 +75,49 @@ test('one event is reported once, not as both A→B→A and B→A→B', () => {
   const issues = analyseFlicker(states, { kind: 'action', maxFlashMs: 1000 });
   assert.equal(issues.length, 1);
   assert.match(issues[0].message, /"You are a member" was replaced by "Join group" for 300 ms, then came back/);
+});
+
+// ---- Round 2 review regressions ----
+const U = (t, url, ...texts) => ({ t, url, texts });
+
+test('N4: the same text on a list and on the detail it opens is not a flicker (timeline split at URL changes)', () => {
+  const entries = [
+    U(0, '/notes', 'Notes', 'Running plan', '5k easy, 8k tempo, 12k long run'),
+    U(10, '/note/1', 'Note'),
+    U(310, '/note/1', 'Running plan', '5k easy, 8k tempo, 12k long run'),
+  ];
+  assert.deepEqual(analyseFlicker(entries, { kind: 'action' }), []);
+  // Without URLs (the old behaviour) the same timeline looked like A→B→A.
+  assert.equal(analyseFlicker(entries.map(({ url: _url, ...e }) => e), { kind: 'action' }).length, 1);
+});
+
+test('a placeholder replaced in place by new text is progressive rendering, not "appeared then disappeared"', () => {
+  const B = (t, texts, boxes) => ({ t, texts, boxes });
+  const entries = [B(0, [], []), B(50, ['Note'], [[16, 10, 200, 24]]), B(530, ['Running plan'], [[16, 10, 200, 24]])];
+  assert.deepEqual(analyseFlicker(entries, { kind: 'load' }), []);
+  // Something that vanishes and is not replaced at its place is still reported.
+  const gone = [B(0, ['Today'], [[0, 0, 100, 20]]), B(300, ['Today', 'Your streak'], [[0, 0, 100, 20], [0, 40, 100, 60]]), B(900, ['Today'], [[0, 0, 100, 20]])];
+  assert.equal(analyseFlicker(gone, { kind: 'load' }).length, 1);
+});
+
+test('L3: strings that appear and disappear together are one issue', () => {
+  const issues = analyseFlicker([T(0, 'Feed'), T(300, 'Feed', 'You have 2 new matches', 'Kim and Alex want to run with you'), T(800, 'Feed')], { kind: 'load' });
+  assert.equal(issues.length, 1);
+  assert.match(issues[0].message, /"You have 2 new matches", "Kim and Alex want to run with you" appeared for 500 ms/);
+});
+
+test('content check: text that differs between light and dark mode in every pair is reported once', () => {
+  const sc = (state, ...visibleText) => ({ screen: '/friends', path: '/friends', state, visibleText });
+  const screens = [];
+  for (const vp of ['small', 'large']) for (const tx of ['default-text', 'large-text']) {
+    screens.push(sc(`light/${vp}/${tx}`, 'Friends', "Priya's friends", 'Kim Lee'), sc(`dark/${vp}/${tx}`, 'Friends', "Sam's friends", 'Kim Lee'));
+  }
+  const issues = contentByScheme(screens);
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].severity, 'medium');
+  assert.match(issues[0].message, /In dark mode this screen shows "Sam's friends" where light mode shows "Priya's friends"/);
+  // A difference in only some pairs (random or timed content) is not reported, nor is text about the theme.
+  screens[1] = sc('dark/small/default-text', 'Friends', "Priya's friends", 'Kim Lee');
+  assert.deepEqual(contentByScheme(screens), []);
+  assert.deepEqual(contentByScheme([sc('light/small/default-text', 'Switch to dark mode'), sc('dark/small/default-text', 'Switch to light mode')]), []);
 });

@@ -6,7 +6,7 @@ After an AI coding agent changes your app, screensweep checks every screen in li
 
 I build an Expo app mostly with Claude Code, and after every change I was re-walking the whole app by hand: text clipped in dark mode, a badge sitting on top of a name, a screen that flashes the wrong state for half a second, a save that quietly reverts, an invite flow that loops back to where it started. The agent never sees any of that, because it never looks. screensweep looks for it on every screen and state, then hands the agent a `report.md` it can work through.
 
-Other people are asking for the same thing: the "ProofShot: give AI coding agents eyes to verify the UI they build" Show HN ([161 points, 106 comments](https://news.ycombinator.com/item?id=47499672)) has commenters asking how it would work for mobile apps and the iOS Simulator, and Maestro's [visual regression testing feature request](https://github.com/mobile-dev-inc/Maestro/issues/1222) has been open since 2023.
+Other people are asking for the same thing: the "ProofShot: give AI coding agents eyes to verify the UI they build" Show HN ([161 points, 106 comments](https://news.ycombinator.com/item?id=47499672)) has commenters asking how it would work for mobile apps and the iOS Simulator, and Maestro's [visual regression testing feature request](https://github.com/mobile-dev-inc/Maestro/issues/1222) collected 90 thumbs-up and 35 comments after it was opened in July 2023 (it has since been closed).
 
 ## Real output
 
@@ -134,7 +134,7 @@ Every command takes `--help` and `--version`.
 | `--routes <list>` | Comma-separated routes, e.g. `/,/settings` |
 | `--states <list>` | Limit the matrix, e.g. `dark`, `light,small`, `large-text` or a full id `dark/small/large-text` |
 | `--driver web\|ios` | `web` (default) or `ios` (experimental, macOS only) |
-| `--fail-on <level>` | `high`, `medium` (default), `low` or `none` |
+| `--fail-on <level>` | `high` (default), `medium`, `low` or `none` |
 | `--judge` | Also ask Claude to review the screenshots (needs `ANTHROPIC_API_KEY`; off by default) |
 | `--config <file>` | Config file (default `./screensweep.config.json`) |
 | `--out <dir>` | Output folder (default `.screensweep`) |
@@ -155,7 +155,14 @@ Every command takes `--help` and `--version`.
 | 1 | New issues at or above `--fail-on` |
 | 2 | Usage, config or environment problem: bad flag or config, URL not reachable, no Chrome, no report yet |
 
-Use `--fail-on high` in CI if you only want to block on the serious ones, or `--fail-on none` to never fail.
+The default, `--fail-on high`, blocks only on near-certain breakage (see "Severity" below). Use `--fail-on medium` to also block on the likely problems, `--fail-on low` for everything, or `--fail-on none` to never fail.
+
+### Severity
+
+- **high** is kept for near-certain, user-visible breakage: text cut off by its container (no ellipsis), content sticking out past the screen edge, two controls on top of each other, an uncaught error or `console.error`, a failed `expect` in a flow, and a `revert` that happened again when the flow was replayed.
+- **medium** is for everything judged by a heuristic: overlap involving text, content under pinned bars, flicker, dead loops, WCAG contrast below 3:1, WCAG 2.5.8 tap targets (below 24×24 CSS px), text that differs between light and dark mode, visual changes.
+- **low** is for the rest: tap targets below Apple's 44×44 guideline, contrast between 3:1 and 4.5:1, short text, letters shaved at an edge, and any timing finding that was seen only once.
+- **Timing findings are confirmed before they count.** Flicker, revert and dead-loop issues are replayed: a flow with one is run a second time (up to one step past the finding), and a screen with flicker on load is loaded a second time. If the second run does not see the same thing, the issue is reported as `low` with "Seen once".
 
 ### Output and colour
 
@@ -200,22 +207,31 @@ The terminal summary goes to stdout, progress lines go to stderr only when stder
 | `viewports` | `small` 375×667, `large` 430×932 | Add your own, e.g. `"tablet": {"width": 768, "height": 1024}` (it becomes a `--states` token) |
 | `largeTextScale` | `1.35` | See "What large text means on the web" |
 | `deviceScaleFactor` | `1` | Screenshot pixel density; layout checks work in CSS px either way |
-| `checks` | all on | e.g. `{"contrast": false}`. Ids: `overflow overlap cutoff tap-target contrast console-error flicker revert dead-loop flow visual-diff judge` |
-| `ignore` | `[]` | Drop issues matching all given fields: `check`, `route` (`*` glob), `state` (glob), `selector`, `text` (substring) |
+| `checks` | all on | e.g. `{"contrast": false}`. Ids: `overflow overlap cutoff tap-target contrast console-error flicker revert dead-loop flow visual-diff content judge` |
+| `ignore` | `[]` | Drop issues matching all given fields: `check`, `route` (`*` glob), `state` (glob), `selector`, `text` (substring). See also "Suppressing an issue" below |
 | `flows` | `[]` | See below |
 | `flowStates` | `"first"` | Flows run in the first state only; `"all"` or a list of state ids to run more |
 | `burst` | `{"interval": 150, "duration": 1500, "onLoad": "first"}` | Timeline capture after each step; `onLoad` also watches route loads for flicker in the `first` state, `all` states or `none` |
-| `settle` | `{"quiet": 400, "timeout": 8000, "spinnerTimeout": 1500, "loadTimeout": 60000}` | A screen is checked once the DOM and network have been quiet for `quiet` ms and no loading marker is showing (`aria-busy="true"`, or a class containing `skeleton` or `shimmer`), up to `timeout` ms; an indeterminate `role="progressbar"` is waited for at most `spinnerTimeout` ms, because some spinners never stop. A screen still loading at the cap gets a note in the report. This is applied in every state, so results do not depend on `--concurrency` |
+| `settle` | `{"quiet": 400, "minWait": 500, "timeout": 8000, "spinnerTimeout": 1500, "loadTimeout": 60000}` | A screen is checked once at least `minWait` ms have passed since navigation, the DOM and network have been quiet for `quiet` ms and no loading marker is showing, up to `timeout` ms. Loading markers: `aria-busy="true"`, `data-slot="skeleton"` (shadcn/ui), `data-skeleton`, `data-loading="true"`, Tailwind's `animate-pulse`, Bootstrap's `placeholder-glow`/`placeholder-wave`, any class containing `skeleton` or `shimmer`, a class token `placeholder` (or `placeholder-…`), and `aria-hidden` blocks drawn with block characters or non-breaking spaces; an indeterminate `role="progressbar"` is waited for at most `spinnerTimeout` ms, because some spinners never stop. A screen still loading at the cap gets a note in the report. This is applied in every state, so results do not depend on `--concurrency` |
 | `flicker` | `{"ignoreText": ["^(Loading\|Saving\|…)\\b"], "maxFlashMs": 1000, "revertAfterMs": 500}` | Regexes for text that is allowed to come and go; see the flicker and revert definitions below |
 | `expectTimeout` / `stepTimeout` | `2000` / `3000` | ms to wait for an `expect` to hold / a tap or type target to appear |
 | `deadLoop` | `{"attempts": 2}` | Taps tried before a `navigates` tap counts as dead |
 | `visualDiff` | `{"threshold": 0.1, "maxDiffRatio": 0.002}` | pixelmatch colour threshold, and the share of pixels that may differ |
 | `tapTarget` | `{"min": 44}` | Minimum tap size in CSS px |
-| `failOn` | `"medium"` | Same as `--fail-on` |
+| `failOn` | `"high"` | Same as `--fail-on` |
 | `concurrency` | `2` | Same as `--concurrency` |
 | `judge` | `{"model": "claude-sonnet-5-5", "maxScreens": 8, "maxTokens": 1024}` | Only used with `--judge` |
 | `ios` | see the iOS section | Only used with `--driver ios` |
 | `outDir` / `chromePath` | `.screensweep` / auto | Same as `--out` / `--chrome` |
+
+### Suppressing an issue
+
+Two ways, both explicit:
+
+- In the config, by check id plus route, state, selector or text: `"ignore": [{"check": "overlap", "route": "/map", "selector": ".attribution"}]`. All given fields must match.
+- In the page, with an attribute: `data-screensweep-ignore` on an element hides it and everything inside it from all layout checks (and from flicker and loading detection); `data-screensweep-ignore="contrast tap-target"` hides it from just the listed checks. In React Native, pass it through `dataSet={{ screensweepIgnore: '' }}` (React Native Web renders `dataSet` as `data-*` attributes).
+
+Prefer fixing the cause; suppress only confirmed false positives.
 
 ### Flows
 
@@ -230,7 +246,7 @@ A flow is a named list of steps. The first step must be a `goto`.
 | `{"type": {"target": "Display name", "text": "Sam"}}` | Fill a field found by label, placeholder or testID |
 | `{"wait": 500}` | Wait in ms |
 | `{"expect": "Saved"}` | Text must become visible within `expectTimeout`. Also `{"expect": {"testID": "tick", "visible": false}}` |
-| `{"expect": {"text": "Saved", "match": "exact"}}` | How expected text matches: `word` (default: case-sensitive whole words anywhere in an element, so "Vegetarian" matches "Diet: Vegetarian" but not "Set vegetarian" or "Vegetarians"), `exact` (the element's whole text) or `substring` (case-insensitive). Text inside the control the flow just tapped never counts |
+| `{"expect": {"text": "Saved", "match": "exact"}}` | How expected text matches: `word` (default: case-sensitive whole words anywhere in an element, so "Vegetarian" matches "Diet: Vegetarian" but not "Set vegetarian" or "Vegetarians"; apostrophes, quotes, emoji and right-to-left text work), `exact` (the element's whole text) or `substring` (case-insensitive). Text inside the control the flow just tapped never counts |
 | `{"expect": "Copied!", "transient": true}` | Fine if it showed up and went again (toasts, "Copied!") |
 | `{"reload": true}` | Reload the page |
 
@@ -251,15 +267,16 @@ Each issue has a check id, a severity, a message, where it is (CSS selector and 
 
 | Check | Severity | What it flags |
 | --- | --- | --- |
-| `overflow` | high; low when only the top or bottom edge of the letters is shaved (less than half the font size) | Text partly cut off by a container with `overflow: hidden`, unless the cut is intended (`text-overflow: ellipsis`, `-webkit-line-clamp`, which is what `numberOfLines` renders to). Also elements sticking out past the left or right edge of the screen. Not flagged: fully hidden text (collapsed sections, scrolled-away rows, screen-reader-only text), and carousels: a scroll-snap or `aria-roledescription="carousel"` container, or a slide whose text fits inside it while the whole slide peeks out of the clipping container |
-| `overlap` | high | The ink of visible text, or the box of a control that draws one, covering another by more than a sliver: text is measured per line, trimmed to the letters (not the line box), and must overlap by at least 30% of the smaller font size. Ignores parent/child, things hidden under something that paints (a modal backdrop), icon-font glyphs (Private Use Area characters) and emoji, a label on its own form field (floating or notched labels), adornments inside a text field (a show-password button), controls that draw no box (a plain link is checked as its text, one rect per line), transparent "stretched link" overlays, and content under pinned bars (that is `cutoff`) |
-| `cutoff` | high | Content under a header pinned to the top at scroll 0, content still under a pinned bottom bar when scrolled to the very end, and content starting above the top of the screen. Things deliberately drawn on top of a bar (an avatar overlapping a header) are found by hit-testing and skipped |
-| `tap-target` | medium below 24×24, low below 44×44 | Interactive elements smaller than `tapTarget.min`. Skips disabled controls, links inside a sentence, and checkboxes whose label is big enough |
+| `overflow` | high; low when only the top or bottom edge of the letters is shaved (less than half the font size) | Text partly cut off by a container with `overflow: hidden`, unless the cut is intended (`text-overflow: ellipsis`, `-webkit-line-clamp`, which is what `numberOfLines` renders to). Also elements sticking out past the left or right edge of the screen; several children of one container sticking out are one issue, on the container. Not flagged: fully hidden text (collapsed sections, scrolled-away rows, screen-reader-only text), and carousels: a scroll-snap or `aria-roledescription="carousel"` container, or a slide whose text fits inside it while the whole slide peeks out of the clipping container |
+| `overlap` | high for two controls, medium when text is involved | The ink of visible text, or the box of a control that draws one, covering another. Thresholds: two controls must overlap by at least 8 px in both directions; when text is involved, text is measured per line, trimmed to the letters (not the line box), and the overlap must be at least 4 px across and 30% of the smaller font size down. There is no area-percentage rule. Ignores floating layers (anything inside `role="menu"`, `listbox`, `dialog`, `alertdialog`, `tooltip`, a `popover`, or a positioned panel with a z-index and a shadow covering content that is not in it), parent/child, things hidden under something that paints (a modal backdrop), icon-font glyphs (Private Use Area characters) and emoji, a label on its own form field (floating or notched labels), adornments inside a text field (a show-password button), controls that draw no box (a plain link is checked as its text, one rect per line), transparent "stretched link" overlays, and content under pinned bars (that is `cutoff`) |
+| `cutoff` | medium | Content under a header pinned to the top at scroll 0, content still under a pinned bottom bar when scrolled to the very end, and content starting above the top of the screen (inside a panel pinned to the bottom, the fix suggests limiting the panel's height). Things deliberately drawn on top of a bar (an avatar overlapping a header) are found by hit-testing and skipped |
+| `tap-target` | medium below WCAG 2.5.8's 24×24 CSS px; low below Apple's 44×44 (`tapTarget.min`) | WCAG 2.5.8 exceptions are applied: links inside a sentence (any inline wrapper such as a footnote `<sup>` counts) are skipped, and controls the browser draws itself (unstyled checkbox, radio, range, date, select) are at most low. The spacing exception is not applied, so this is stricter than WCAG there. React Native Web's `<Switch>` (40×20 on web) is judged at the 51×31 size of the iOS system switch, so it is at most low. Disabled controls and checkboxes whose label is big enough are skipped |
 | `contrast` | medium below 3:1; low between 3:1 and 4.5:1, for 1-2 character text (initials, counts) and over a varied background | Text below WCAG AA (4.5:1, or 3:1 for 24px+ or 18.66px+ bold). The background is read from the screenshot pixels behind the text (glyph and anti-aliasing pixels left out), so a sibling banner, an image or a gradient behind it is measured, not guessed; when those pixels agree with the CSS colour, the exact CSS colour is used. A background that is not uniform (photo, gradient) is reported as low with the worst-case ratio and a "check by eye" note. Emoji, icon glyphs and disabled controls are skipped. Same colour pair on one screen is one issue |
-| `console-error` | high for uncaught errors and failed page loads, medium for `console.error` | Anything logged while the screen or flow step was showing, with the top stack frame for uncaught errors. Chrome's own request for a missing `/favicon.ico` is ignored |
-| `flicker` | high for A→B→A, medium for appear-then-disappear | See the definitions below |
-| `revert` | high | An expected value that showed up after an action but was gone by the end of the burst, or after a later `wait`/`expect`/`reload` while still on the same route. Also, without an `expect`: after a tap or type, the screen showed a new value for at least `flicker.revertAfterMs` and then went back to what it showed before the action |
-| `dead-loop` | high | See below |
+| `console-error` | high | Anything logged while the screen or flow step was showing, with the top stack frame for uncaught errors. Chrome's own request for a missing `/favicon.ico` is ignored |
+| `flicker` | medium (low if seen once) | See the definitions below |
+| `revert` | high (low if seen once) | An expected value that showed up after an action but was gone by the end of the burst, or after a later `wait`/`expect`/`reload` while still on the same route. Also, without an `expect`: after a tap or type, the screen showed a new value for at least `flicker.revertAfterMs` and then went back to what it showed before the action |
+| `dead-loop` | medium; high when an `expect` then failed because of it (low if seen once) | See below |
+| `content` | medium | Text that differs between light and dark mode on the same route, consistently in every light/dark pair (each phone size and text size). Content should not depend on the colour scheme; a dark-only branch with mock data is a classic slip. Text mentioning dark, light, theme, night, day or appearance is ignored |
 | `flow` | high | An `expect` that failed, or a tap/type target that never appeared (the rest of that flow is then skipped) |
 | `visual-diff` | medium | More than `visualDiff.maxDiffRatio` of pixels changed against the baseline screenshot, or the screenshot size changed. A diff image is saved |
 | `judge` | as returned | Only with `--judge`; marked "may be wrong" |
@@ -270,6 +287,7 @@ Each issue has a check id, a severity, a message, where it is (CSS selector and 
 - After a tap or type, if what the screen showed *before* the action comes back for good after the new value had been showing for at least `flicker.revertAfterMs` (500 ms), that is reported as a `revert` ("the change was undone"), not as flicker, because the fix is to stop the old value overwriting the new one.
 - The tapped control's own label changing and changing back ("Copy" → "Copied!" → "Copy") is button feedback and is never reported.
 - *Appears then disappears*: text that was not there at the start shows up and is gone again by the end, having been visible for at most `flicker.maxFlashMs`. Digits are ignored for this rule so clocks and counters do not trigger it.
+- The timeline is split wherever the URL changes, so the same text on a list and on the detail screen it opens is never flicker, and text replaced in place by new text (a placeholder title swapped for the real one) is progressive rendering, not "appeared then disappeared". Avatar fallbacks (1-3 characters inside an avatar or next to an image) are ignored, because initials are meant to give way to the photo. Strings that appear and disappear together are one issue.
 - Text inside `role="status"`, `role="alert"`, `role="progressbar"`, `aria-live` regions and `aria-busy` subtrees is ignored, as is text matching `flicker.ignoreText` (by default anything starting with Loading, Saving, Sending, Submitting, Please wait, Redirecting or Updating). Going blank and coming back (a plain loading state) is not called flicker.
 
 **Dead loop**, kept deliberately simple:
@@ -277,7 +295,7 @@ Each issue has a check id, a severity, a message, where it is (CSS selector and 
 - A `tap` marked `"navigates": true` that navigates somewhere and is sent straight back (every main-frame navigation during the step is recorded): a *redirect loop*. The message names the route it bounced through, and the fix points at that route's redirect or navigation logic, not at the button.
 - A `tap` marked `"navigates": true` that leaves the route and the visible text unchanged, with no navigation at all, after `deadLoop.attempts` taps: a *dead tap*.
 - If the next step then fails because of the loop, that is added to the loop's message rather than reported again.
-- A flow that ends up back on a screen it already visited (same route and same visible text, with a different screen in between) and then fails its next step. If the next step passes, going back is treated as intended (a Back button), so add an `expect` after any step that should move forward.
+- A flow that ends up back on a screen it already visited (same route and same visible text), after a step on a different URL, and then fails its next step. A value that reverts on the same URL is a `revert`, never a loop. If the next step passes, going back is treated as intended (a Back button), so add an `expect` after any step that should move forward.
 
 ## Report format
 
@@ -338,14 +356,14 @@ No telemetry. The only network calls are to your app, and to the Anthropic API w
 - **Large text is an approximation** of Dynamic Type (see above). Native-only behaviour such as `allowFontScaling={false}` or `maxFontSizeMultiplier` is not reproduced on the web.
 - **The iOS driver is experimental and not yet verified on a real Simulator by the author.** It is built from documented `simctl` commands (cited in `src/drivers/ios.js`) and unit-tested against a fake exec that asserts the exact command lines, but I have not run it on a Mac. Treat bug reports about it as expected. Known risks: the first time a custom-scheme link is opened, iOS may ask "Open in …?", and every screenshot would then show that prompt (I could not confirm this from a doc; open each link once by hand if you see it); and spinners or looping animations change between captures, so image flicker is only `medium` and can be a false positive.
 - **False positives are possible**, mainly: `overlap` for designs that deliberately layer text (use an `ignore` rule); `cutoff` for headers that are meant to float over content; `flicker` for carousels or rotating tips faster than the burst window, and for intended text that appears and vanishes within a second without an aria-live role; `revert` when an action is meant to show a value briefly and then restore the old one (other than on the tapped button itself); `dead-loop` when a flow returns to an earlier screen on purpose and the following step then fails for some other reason. `tap-target` uses 44×44 (Apple's guideline), stricter than WCAG's 24×24; anything between the two is only `low`.
-- **Severity is a policy, not WCAG.** Contrast between 3:1 and 4.5:1, contrast of 1-2 character text (avatar initials, badge counts) and contrast over a varied background are all reported, but only as `low`, so they do not fail a run at the default `--fail-on medium`. They are still WCAG AA failures; use `--fail-on low` if you need to catch them. The same goes for text whose letters are only shaved at the top or bottom.
+- **Severity is a policy, not WCAG.** Contrast between 3:1 and 4.5:1, contrast of 1-2 character text (avatar initials, badge counts) and contrast over a varied background are all reported, but only as `low`, and contrast below 3:1 is `medium`, so none of them fail a run at the default `--fail-on high`. They are still WCAG AA failures; use `--fail-on low` if you need to catch them. The same goes for text whose letters are only shaved at the top or bottom.
 - **Pixel-based contrast has blind spots**: text the same colour as part of its background (white text over a white patch of a photo) cannot be told apart from that background, so that patch is not judged; text with emoji falls back to the CSS background colours.
 - **False negatives too**: overlap and clipping only look at text and controls, not images or icons; `cutoff` does not scroll inner scroll containers; occlusion is hit-tested only for things inside the first screenful; pixel flicker on the web (as opposed to text flicker) is not detected; content zoomed out because the page is too wide is only reported as the overflow that caused it.
 - **Timing checks depend on timing.** Flicker, revert and dead-loop watch a window of `burst.duration` ms (1.5 s by default) after each step; something that changes later is missed unless your flow waits for it. A slow, busy machine can change what is seen.
 - **Visual diff needs a stable environment.** Fonts and Chrome versions differ between machines, so a baseline made on a Mac will differ on Linux CI. Make the baseline where you compare.
 - **`--judge` is optional and off by default.** It sends screenshots to the Anthropic API, costs money, and its findings can be wrong; they are labelled as such. The core checks never need it. It was tested with a mocked API, not against the live one.
-- **Tested against a real Expo Router app.** The default `create-expo-app` template (Expo SDK 58, React Native Web 0.21) was swept both through `npx expo start --web` and as an `expo export --platform web` build; this is an opt-in test (`test/expo.test.js`) because installing Expo takes minutes. On that template screensweep found the top tab bar sticking out past the right edge on a 375px phone (further with large text) and several controls 27–35px tall (`low` tap-target issues), and nothing else. The round 1 review also swept the `--template tabs` app, an MUI 7 app and a static mobile-style app; after the fixes those have nothing above `low` in all 8 states (the first two are opt-in tests in `test/review.test.js`).
-- **Loading detection is heuristic.** A screen is checked once nothing is changing and no `aria-busy`/skeleton marker is showing. A loading state with no marker that stays still for longer than `settle.quiet` (400 ms) will be checked as if it were the final screen.
+- **Tested against a real Expo Router app.** The default `create-expo-app` template (Expo SDK 58, React Native Web 0.21) was swept both through `npx expo start --web` and as an `expo export --platform web` build; this is an opt-in test (`test/expo.test.js`) because installing Expo takes minutes. On that template screensweep found the top tab bar sticking out past the right edge on a 375px phone (further with large text) and several controls 27–35px tall (`low` tap-target issues), and nothing else. The two independent reviews also swept the `--template tabs` app, an Expo app rebuilt with a drawer and a stack (with flows), an MUI 7 app, a Tailwind/shadcn/Radix app and two static mobile-style apps; after the fixes those have nothing above `low` in all 8 states (the built ones are opt-in tests in `test/review.test.js`). Where a reviewer's clean app had a real bug that screensweep reported (a chat composer without `min-width: 0`, dialog inputs without `w-full`), the copy used for these checks has it fixed (and the committed fixture says so). Swept with every route, the drawer app still reports a real `medium` overlap on its home screen (the template's hero title spills onto the next line under the drawer header on a small phone with large text).
+- **Loading detection is heuristic.** A screen is checked once nothing is changing and no `aria-busy`/skeleton marker is showing. A loading state with no marker that stays still for longer than `settle.quiet` (400 ms) after the first `settle.minWait` (500 ms) will be checked as if it were the final screen. Conversely, a permanent element that looks like a loading marker (an `animate-pulse` "live" dot, a class named `placeholder`) makes every visit wait `settle.timeout` and adds a note; mark it with `data-screensweep-ignore` and it is no longer treated as loading.
 - A cold Expo dev server bundles on the first request, which can take a minute; screensweep waits up to `settle.loadTimeout` (60 s) and retries once.
 
 ## Contributing
@@ -357,7 +375,7 @@ npm test              # unit tests, real-Chrome fixture tests and end-to-end CLI
 npm run coverage      # the same with coverage
 ```
 
-Tests need Chrome or Chromium (set `SCREENSWEEP_CHROME` if it is not in a standard place). The real-Expo test is opt-in: export an Expo Router project with `npx expo export --platform web` and run `SCREENSWEEP_EXPO_APP=/path/to/project npm test`. `test/review.test.js` sweeps the round 1 reviewer's apps (`test/fixtures/review/`) and a second clean app (`test/fixtures/apps/cleanE/`); its two built third-party apps are opt-in through `SCREENSWEEP_REVIEW_MUI_DIST` and `SCREENSWEEP_REVIEW_EXPO_TABS_DIST` (paths to their `dist/` folders).
+Tests need Chrome or Chromium (set `SCREENSWEEP_CHROME` if it is not in a standard place). The real-Expo test is opt-in: export an Expo Router project with `npx expo export --platform web` and run `SCREENSWEEP_EXPO_APP=/path/to/project npm test`. `test/review.test.js` sweeps the round 1 reviewer's apps (`test/fixtures/review/`) and a second clean app (`test/fixtures/apps/cleanE/`); the built third-party apps are opt-in through `SCREENSWEEP_REVIEW_MUI_DIST`, `SCREENSWEEP_REVIEW_EXPO_TABS_DIST`, `SCREENSWEEP_REVIEW_SHAD_DIST` (paths to their `dist/` folders) and `SCREENSWEEP_REVIEW_EXPO_DRAWER` (a project folder with `dist/` and `flows.config.json`).
 
 Bugs and false positives are the most useful reports: please include the `report.json` entry and, if you can, a small HTML page that reproduces it. The fixture pages in `test/fixtures/site/` are the model.
 

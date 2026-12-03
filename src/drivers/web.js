@@ -55,7 +55,14 @@ export async function launchBrowser({ chromePath = null, launcher = chromium } =
 
 const TRACKED = new Set(['document', 'script', 'stylesheet', 'fetch', 'xhr', 'image', 'font']);
 
-const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Quotes are written as \x27 / \x22: Playwright serialises a getByText(RegExp) into a selector string, and a raw
+// quote in the source breaks it once .filter() is chained ("Invalid flags supplied to RegExp constructor").
+const escapeRe = (t) =>
+  t
+    .replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+    .replace(/'/g, '\\x27')
+    .replace(/"/g, '\\x22')
+    .replace(/`/g, '\\x60');
 /** Case-sensitive whole-word match: "Vegetarian" matches "Diet: Vegetarian" but not "Set vegetarian" or "Vegetarians". */
 export function wordRegExp(text) {
   return new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(String(text).replace(/\s+/g, ' ').trim())}(?![\\p{L}\\p{N}_])`, 'u');
@@ -157,9 +164,10 @@ export class WebDriver {
    * to go away; an indeterminate spinner is waited for at most settle.spinnerTimeout.
    * Returns {settled, busy}: busy names the loading marker still showing when the cap was reached.
    */
-  async settle(page) {
-    const { quiet, timeout, spinnerTimeout } = this.config.settle;
+  async settle(page, { since = null } = {}) {
+    const { quiet, timeout, spinnerTimeout, minWait = 0 } = this.config.settle;
     const start = Date.now();
+    const from = since ?? start;
     await page.evaluate(fontsReady).catch(() => {});
     let busy = null;
     while (Date.now() - start < timeout) {
@@ -169,7 +177,10 @@ export class WebDriver {
       const b = await page.evaluate(busyState).catch(() => ({ busy: null, spinner: null }));
       busy = b.busy;
       const spinnerOk = !b.spinner || Date.now() - start >= spinnerTimeout;
-      if (domQuiet && netQuiet && !b.busy && spinnerOk) return { settled: true, busy: null };
+      // Every state gets the same minimum time after navigation, so a CSS-only placeholder that
+      // causes no DOM churn is not captured in one state and missed in another.
+      const longEnough = Date.now() - from >= minWait;
+      if (domQuiet && netQuiet && !b.busy && spinnerOk && longEnough) return { settled: true, busy: null };
       await sleep(40);
     }
     return { settled: false, busy };
@@ -261,10 +272,12 @@ export class WebDriver {
     let n;
     try {
       n = await count(page.__ss.lastTapped || null);
-    } catch {
-      // The tapped element belonged to a previous document (reload, navigation): nothing to exclude.
+    } catch (e) {
+      // Only a stale handle (the tapped element belonged to a previous document) is expected here;
+      // anything else is a real error and must not turn into "not visible".
+      if (!/disposed|not attached|Execution context was destroyed|Target page, context or browser has been closed|Cannot find context/i.test(e.message)) throw e;
       page.__ss.lastTapped = null;
-      n = await count(null).catch(() => 0);
+      n = await count(null);
     }
     return n > 0;
   }

@@ -168,14 +168,14 @@ test('suggestColour lightens on dark backgrounds', () => {
   assert.ok(parseInt(hex.slice(1, 3), 16) > 58);
 });
 
-test('console issues: page errors high, console.error medium, deduplicated', () => {
+test('console issues: page errors and console.error are high, deduplicated', () => {
   const issues = consoleIssues([
     { type: 'pageerror', text: 'TypeError: x is undefined' },
     { type: 'console', text: 'Failed to load avatar', location: 'app.js:1' },
     { type: 'console', text: 'Failed to load avatar', location: 'app.js:1' },
     { type: 'load', text: 'Page returned HTTP 404' },
   ]);
-  assert.deepEqual(issues.map((i) => i.severity), ['high', 'medium', 'high']);
+  assert.deepEqual(issues.map((i) => i.severity), ['high', 'high', 'high']);
   assert.match(issues[0].message, /Uncaught error/);
 });
 
@@ -190,7 +190,7 @@ test('runLayoutChecks respects disabled checks', () => {
 
 // ---- Round 1 review regressions ----
 import { PNG } from 'pngjs';
-import { sampleBackground, inkRect } from '../src/checks.js';
+import { sampleBackground, inkRect, withoutIgnored } from '../src/checks.js';
 
 test('overlap: lines whose glyph boxes only touch are not an overlap (Expo tab icon + label, MUI notch)', () => {
   // Two 16px lines whose content-area rects overlap by 4px: the ink does not.
@@ -292,4 +292,85 @@ test('console: a missing favicon is low, not an app error', () => {
   const [i] = consoleIssues([{ type: 'console', text: 'Failed to load resource: the server responded with a status of 404 (Not Found)', location: 'http://x/favicon.ico' }]);
   assert.equal(i.severity, 'low');
   assert.match(i.fix, /favicon/);
+});
+
+// ---- Round 2 review regressions ----
+
+test('N7: two controls overlapping by at least 8px both ways are high, whatever their area', () => {
+  const s = snap({
+    elements: [el('body'), el('.snooze'), el('.done')],
+    interactives: [control(1, 'Snooze 10 min', R(16, 607, 180, 44), { paintsBox: true }), control(2, 'Mark as done', R(179, 607, 180, 44), { paintsBox: true })],
+  });
+  const [i] = checkOverlap(s);
+  assert.equal(i.severity, 'high');
+  assert.match(i.message, /"Snooze 10 min" and "Mark as done" overlap \(17×44px\)/);
+  const touching = snap({ elements: s.elements, interactives: [control(1, 'a', R(0, 0, 100, 44), { paintsBox: true }), control(2, 'b', R(94, 0, 100, 44), { paintsBox: true })] });
+  assert.deepEqual(checkOverlap(touching), [], '6px is below the 8px floor');
+});
+
+test('overlap involving text is medium (the letters are estimated)', () => {
+  const s = snap({ elements: [el('body'), el('.name'), el('.badge')], texts: [text(1, 'Alexandra', R(16, 70, 200, 30)), text(2, 'PRO', R(100, 72, 40, 22))] });
+  assert.equal(checkOverlap(s)[0].severity, 'medium');
+});
+
+test('N2: a floating layer (open menu, popover, elevated panel) covering content is not an overlap', () => {
+  const s = snap({
+    elements: [el('body'), el('p.meta'), el('[role=menu] button')],
+    texts: [text(1, 'Last edited by Kim on Tuesday at 14:05.', R(16, 200, 300, 20))],
+    interactives: [control(2, 'Delete', R(200, 190, 150, 44), { paintsBox: true, layer: 9 })],
+  });
+  assert.deepEqual(checkOverlap(s), []);
+});
+
+test('tap targets: WCAG 2.5.8 24×24 is medium, Apple 44 is low; UA controls and React Native Web switches are exceptions', () => {
+  const s = snap({
+    elements: [el('body'), el('a.tiny'), el('button.mid'), el('input[type=checkbox]'), el('input[role=switch]')],
+    interactives: [
+      control(1, 'x', R(0, 0, 18, 18)),
+      control(2, 'Chip', R(0, 0, 80, 36)),
+      control(3, 'Remember me', R(0, 0, 13, 13), { uaControl: true, tag: 'input', type: 'checkbox' }),
+      control(4, 'Pinned only', R(0, 0, 40, 20), { rnwSwitch: true, tag: 'input' }),
+    ],
+  });
+  const by = Object.fromEntries(checkTapTargets(s).map((i) => [i.text, i]));
+  assert.equal(by.x.severity, 'medium');
+  assert.match(by.x.message, /WCAG 2\.5\.8 needs at least 24×24/);
+  assert.equal(by.Chip.severity, 'low');
+  assert.equal(by['Remember me'].severity, 'low');
+  assert.equal(by['Pinned only'].severity, 'low');
+  assert.match(by['Pinned only'].message, /51×31 system switch/);
+});
+
+test('L3: several children sticking out of one container are one issue, on the container', () => {
+  const s = snap({
+    elements: [el('body'), el('[role=dialog]'), el('h2'), el('label'), el('label2')],
+    wide: [2, 3, 4].map((id) => ({ el: id, path: [id, 1, 0], parent: 1, rect: R(16, id * 30, 418, 24) })),
+  });
+  const issues = checkOverflow(s);
+  assert.equal(issues.length, 1);
+  assert.match(issues[0].message, /3 elements inside `\[role=dialog\]` stick out 59px/);
+  assert.match(issues[0].fix, /minWidth: 0/);
+});
+
+test('L2: content above the screen inside a too-tall bottom sheet gets a sheet fix, and cutoff is medium', () => {
+  const s = snap({ elements: [el('body'), el('section > h2')], texts: [text(1, 'Edit reminder', R(16, -14, 200, 24), { sheet: true })] });
+  const [i] = checkCutoff(s);
+  assert.equal(i.severity, 'medium');
+  assert.match(i.fix, /maxHeight: '100%'/);
+});
+
+test('data-screensweep-ignore drops items for all checks, or only the listed ones', () => {
+  const s = snap({
+    elements: [el('body'), el('a'), el('b')],
+    texts: [text(1, 'Ignored everywhere', R(0, 0, 10, 10), { ignore: [] }), text(2, 'Contrast only', R(0, 0, 10, 10), { ignore: ['contrast'] })],
+  });
+  assert.deepEqual(withoutIgnored(s, 'contrast').texts.length, 0);
+  assert.deepEqual(withoutIgnored(s, 'overlap').texts.map((t) => t.text), ['Contrast only']);
+});
+
+test('contrast under something partly covering the text (a toast) uses the CSS colours, not mid-animation pixels', () => {
+  const png = new PNG({ width: 100, height: 40 });
+  for (let i = 0; i < 100 * 40; i++) png.data.set([20, 20, 20, 255], i * 4);
+  const s = snap({ elements: [el('body'), el('p')], texts: [text(1, 'Tab label', R(0, 0, 60, 20), { fg: [17, 17, 17, 1], partlyCovered: true })] });
+  assert.deepEqual(checkContrast(s, { png }).issues, [], 'dark toast pixels are ignored; dark text on the white canvas is fine');
 });

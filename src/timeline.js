@@ -33,12 +33,43 @@ export function windowEntries(log, start) {
  * @param {{t:number, texts:string[]}[]} entries consecutive distinct states
  * @param {{kind: 'load'|'action', ignore?: RegExp[], maxFlashMs?: number, end?: number}} opts
  */
-export function analyseFlicker(entries, { kind = 'load', ignore = [], maxFlashMs = 1000, end = null, feedback = [], revertAfterMs = 500 } = {}) {
+/**
+ * Analyse a window of the text timeline. The window is split wherever the URL changes: the same text
+ * on two different screens (a list row and the detail page it opens) is not a flicker.
+ */
+export function analyseFlicker(entries, opts = {}) {
+  const segments = [];
+  for (const e of entries) {
+    const last = segments[segments.length - 1];
+    if (!last || (e.url !== undefined && last[0].url !== undefined && e.url !== last[last.length - 1].url)) segments.push([e]);
+    else last.push(e);
+  }
+  const out = [];
+  segments.forEach((seg, i) => {
+    // After a navigation the new screen is loading: judge it like a page load, not like an action's result.
+    const kind = i === 0 ? opts.kind : 'load';
+    const end = i === segments.length - 1 ? opts.end : segments[i + 1][0].t;
+    out.push(...analyseSegment(seg, { ...opts, kind, end }));
+  });
+  return out;
+}
+
+function boxesOverlap(a, b) {
+  return a && b && a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+}
+
+function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000, end = null, feedback = [], revertAfterMs = 500 } = {}) {
   // `feedback`: the label of the control just tapped. Its own text changing and changing back
   // ("Copy" → "Copied!" → "Copy") is button feedback, not flicker or a revert.
   const fb = new Set(feedback.map((f) => String(f).replace(/\s+/g, ' ').trim()).filter(Boolean));
   const keep = (s) => !ignore.some((re) => re.test(s));
-  const states = entries.map((e) => ({ t: e.t, raw: new Set(e.texts.filter(keep)) }));
+  const states = entries.map((e) => {
+    const box = new Map();
+    e.texts.forEach((t, i) => {
+      if (e.boxes && e.boxes[i] && !box.has(t)) box.set(t, e.boxes[i]);
+    });
+    return { t: e.t, raw: new Set(e.texts.filter(keep)), box };
+  });
   for (const s of states) s.norm = new Set([...s.raw].map(normDigits));
   const issues = [];
   if (states.length < 3) return issues;
@@ -102,7 +133,7 @@ export function analyseFlicker(entries, { kind = 'load', ignore = [], maxFlashMs
     }
     issues.push({
       check: 'flicker',
-      severity: 'high',
+      severity: 'medium',
       message: `Screen flickers: ${aTxt} was replaced by ${bTxt} for ${Math.round(g.dur)} ms, then came back.`,
       selector: null,
       text: `${a.join(' | ')} → ${b.join(' | ')}`,
@@ -113,10 +144,11 @@ export function analyseFlicker(entries, { kind = 'load', ignore = [], maxFlashMs
     });
   }
 
-  // Appears then disappears (digit-normalised).
+  // Appears then disappears (digit-normalised). Strings that come and go together are one event.
   const first = states[0].norm;
   const last = states[states.length - 1].norm;
   const allNorm = new Set(states.flatMap((s) => [...s.norm]));
+  const flashes = new Map();
   for (const str of allNorm) {
     if (first.has(str) || last.has(str) || reported.has(str)) continue;
     const startIdx = states.findIndex((s) => s.norm.has(str));
@@ -125,16 +157,31 @@ export function analyseFlicker(entries, { kind = 'load', ignore = [], maxFlashMs
     const dur = tAt(endIdx) - tAt(startIdx);
     if (dur > maxFlashMs) continue;
     const raw = [...states[startIdx].raw].find((s) => normDigits(s) === str) ?? str;
+    // Replaced in place by new text (a placeholder title swapped for the real one, a loading line
+    // swapped for content): that is progressive rendering, not something vanishing.
+    if (endIdx < states.length) {
+      const goneBox = states[endIdx - 1].box.get(raw);
+      const prev = states[endIdx - 1].raw;
+      const replaced = [...states[endIdx].raw].some((t) => !prev.has(t) && boxesOverlap(goneBox, states[endIdx].box.get(t)));
+      if (replaced) continue;
+    }
+    const k = `${startIdx}-${endIdx}`;
+    if (!flashes.has(k)) flashes.set(k, { raws: [], norms: [], dur });
+    flashes.get(k).raws.push(raw);
+    flashes.get(k).norms.push(str);
+  }
+  for (const f of flashes.values()) {
+    const shown = f.raws.slice(0, 3).map((r) => `"${truncate(r, 50)}"`).join(', ');
     issues.push({
       check: 'flicker',
       severity: 'medium',
-      message: `"${truncate(raw, 60)}" appeared for ${Math.round(dur)} ms and then disappeared.`,
+      message: `${shown}${f.raws.length > 3 ? ` (and ${f.raws.length - 3} more)` : ''} appeared for ${Math.round(f.dur)} ms and then disappeared.`,
       selector: null,
-      text: truncate(raw, 80),
+      text: truncate(f.raws.join(' | '), 80),
       rect: null,
-      key: `flash|${str}`,
-      states: { a: [], b: [raw] },
-      fix: `Decide whether "${truncate(raw, 40)}" should show here. If not, do not render it before its condition is known; if it should, stop the later update from removing it.`,
+      key: `flash|${[...f.norms].sort().join('|')}`,
+      states: { a: [], b: f.raws },
+      fix: `Decide whether ${shown} should show here. If not, do not render it before its condition is known; if it should, stop the later update from removing it.`,
     });
   }
   return issues;
@@ -143,4 +190,60 @@ export function analyseFlicker(entries, { kind = 'load', ignore = [], maxFlashMs
 /** Identity of a screen: path plus the set of visible text (digits normalised). */
 export function screenIdentity(path, texts) {
   return `${path}|${[...new Set(texts.map(normDigits))].sort().join('\u0001')}`;
+}
+
+/**
+ * Text that differs between light and dark mode on the same route, phone size and text size. Content should
+ * not depend on the colour scheme; a dark-only branch (a copied story, mock data) is a classic agent slip.
+ * Reported only when every light/dark pair of the route shows the same difference, so timing-dependent
+ * content (rotating tips, random picks) does not trigger it. Text about the theme itself is ignored.
+ */
+export function contentByScheme(screens) {
+  const issues = [];
+  const byRoute = new Map();
+  for (const s of screens) {
+    if (s.screen.startsWith('flow:') || !Array.isArray(s.visibleText)) continue;
+    if (!byRoute.has(s.screen)) byRoute.set(s.screen, new Map());
+    byRoute.get(s.screen).set(s.state, s);
+  }
+  const themeWords = /\b(dark|light|theme|night|day|appearance)\b/i;
+  const norm = (list) => new Set(list.map((t) => normDigits(t)).filter((t) => !themeWords.test(t)));
+  for (const [route, states] of byRoute) {
+    let pattern = null;
+    let pairs = 0;
+    let consistent = true;
+    let darkState = null;
+    let example = null;
+    for (const [id, light] of states) {
+      if (!id.startsWith('light/')) continue;
+      const dark = states.get(`dark/${id.slice('light/'.length)}`);
+      if (!dark) continue;
+      pairs++;
+      const L = norm(light.visibleText);
+      const D = norm(dark.visibleText);
+      const onlyL = [...L].filter((t) => !D.has(t)).sort();
+      const onlyD = [...D].filter((t) => !L.has(t)).sort();
+      const sig = `${onlyL.join('\u0001')}|${onlyD.join('\u0001')}`;
+      if (pattern === null) {
+        pattern = sig;
+        darkState = dark.state;
+        example = { onlyL, onlyD };
+      } else if (sig !== pattern) consistent = false;
+    }
+    if (!pairs || !consistent || !example || (!example.onlyL.length && !example.onlyD.length)) continue;
+    const q = (list) => list.slice(0, 3).map((t) => `"${truncate(t, 50)}"`).join(', ') || 'nothing';
+    issues.push({
+      check: 'content',
+      severity: 'medium',
+      screen: route,
+      path: states.values().next().value.path,
+      state: darkState,
+      message: `In dark mode this screen shows ${q(example.onlyD)} where light mode shows ${q(example.onlyL)} (same on every phone size and text size).`,
+      selector: null,
+      text: truncate([...example.onlyD, ...example.onlyL].join(' | '), 80),
+      key: `scheme|${pattern}`,
+      fix: 'Content should not depend on the colour scheme: look for a dark-mode branch (a separate component, a copied story or mock data) that renders different text, and make both schemes render the same data.',
+    });
+  }
+  return issues;
 }
