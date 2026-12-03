@@ -4,7 +4,7 @@
 //   https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-setFontSizes
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, pageNow, readTimeline, readIdentity, fontsReady, rankTargets } from '../inpage.js';
+import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, pageNow, readTimeline, readIdentity, readChanges, fontsReady, rankTargets } from '../inpage.js';
 import { UsageError, sleep } from '../util.js';
 
 const CHROME_CANDIDATES = [
@@ -222,6 +222,17 @@ export class WebDriver {
     return page.evaluate(readIdentity);
   }
 
+  /** {changes, docId, path}: a count of DOM changes other than inline styles (see timelineInit). */
+  async changes(page) {
+    return page.evaluate(readChanges);
+  }
+
+  /** What covers a target now (after Playwright scrolled it into view), from the in-page hit test. */
+  async coverOf(loc) {
+    const r = await loc.evaluateAll(rankTargets).catch(() => []);
+    return r.find((x) => x && x.coveredBy)?.coveredBy ?? null;
+  }
+
   async snapshot(page) {
     return page.evaluate(collectSnapshot);
   }
@@ -357,6 +368,8 @@ export class WebDriver {
       : [];
     page.__ss.lastTappedBefore = texts;
     page.__ss.lastTappedText = texts[0] || '';
+    // A native form control changes its state without changing the DOM (a checkbox's checked property).
+    page.__ss.lastTappedNative = control ? await control.evaluate((c) => /^(INPUT|SELECT|TEXTAREA|LABEL|OPTION|DETAILS|SUMMARY)$/.test(c.tagName) || Boolean(c.querySelector('input,select,textarea'))).catch(() => false) : false;
   }
 
   async close() {

@@ -31,7 +31,7 @@ export function windowEntries(log, start) {
 
 /**
  * @param {{t:number, texts:string[]}[]} entries consecutive distinct states
- * @param {{kind: 'load'|'action', ignore?: RegExp[], maxFlashMs?: number, end?: number}} opts
+ * @param {{kind: 'load'|'action'|'idle', ignore?: RegExp[], maxFlashMs?: number, end?: number, prior?: Set<string>}} opts
  */
 /**
  * Analyse a window of the text timeline. The window is split wherever the URL changes: the same text
@@ -49,7 +49,7 @@ export function analyseFlicker(entries, opts = {}) {
     // After a navigation the new screen is loading: judge it like a page load, not like an action's result.
     const kind = i === 0 ? opts.kind : 'load';
     const end = i === segments.length - 1 ? opts.end : segments[i + 1][0].t;
-    out.push(...analyseSegment(seg, { ...opts, kind, end }));
+    out.push(...analyseSegment(seg, { ...opts, kind, end, prior: i === 0 ? opts.prior : null }));
   });
   return out;
 }
@@ -58,7 +58,7 @@ function boxesOverlap(a, b) {
   return a && b && a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
 }
 
-function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000, end = null, feedback = [], revertAfterMs = 500 } = {}) {
+function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000, end = null, feedback = [], revertAfterMs = 500, prior = null } = {}) {
   // `feedback`: the label of the control just tapped. Its own text changing and changing back
   // ("Copy" → "Copied!" → "Copy") is button feedback, not flicker or a revert.
   const fb = new Set(feedback.map((f) => String(f).replace(/\s+/g, ' ').trim()).filter(Boolean));
@@ -95,12 +95,18 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
       // A swap shorter than revertAfterMs reads as a flash (flicker); a new value that stayed longer and was
       // then replaced by the old one reads as an undone change (revert).
       const revertish = kind === 'action' && states[0].raw.has(str) && states[states.length - 1].raw.has(str) && tAt(c) - tAt(b) >= revertAfterMs;
-      if (kind === 'action' && !revertish && dur > maxFlashMs) continue;
+      // 'idle' (an expect or wait step not following an action on this page): the screen changing by itself
+      // is judged like the time after an action, but nothing is undone there, so it is never a revert.
+      if ((kind === 'action' || kind === 'idle') && !revertish && dur > maxFlashMs) continue;
       const before = states[b - 1].raw;
       const after = states[c].raw;
       const during = new Set();
       for (let k = b; k < c; k++) for (const s of states[k].raw) if (!before.has(s) && !after.has(s)) during.add(s);
       if (!during.size) continue; // went blank and came back: a reload/loading pattern, not a content flicker
+      // `prior`: text this screen already showed before the action. If the "new" value is one of those, the
+      // screen is cycling by itself (a "typing…" status line); its old value coming back is not the action
+      // being undone. Decided from what was shown, not from how long anything took.
+      if (revertish && prior && [...during].every((x) => prior.has(x))) continue;
       const gk = `${b}-${c}`;
       if (!groups.has(gk)) groups.set(gk, { gone: [], during, dur, b, revertish });
       groups.get(gk).gone.push(str);

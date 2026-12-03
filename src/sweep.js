@@ -183,8 +183,8 @@ export class Sweep {
     };
   }
 
-  flicker(entries, kind, end, feedback = []) {
-    const found = analyseFlicker(entries, { kind, ignore: this.ignoreRe, maxFlashMs: this.config.flicker.maxFlashMs, revertAfterMs: this.config.flicker.revertAfterMs, end, feedback });
+  flicker(entries, kind, end, feedback = [], prior = null) {
+    const found = analyseFlicker(entries, { kind, ignore: this.ignoreRe, maxFlashMs: this.config.flicker.maxFlashMs, revertAfterMs: this.config.flicker.revertAfterMs, end, feedback, prior });
     return found.filter((i) => this.on(i.check));
   }
 
@@ -202,6 +202,9 @@ export class Sweep {
     // The on-load burst is timed from the load event, so a slow load (a busy machine) does not eat into it.
     const loaded = Date.now();
     const st = await d.settle(page, { since: start });
+    // ...and it ends there too: what happens after the burst is not looked at, however long settling took or
+    // however late the timeline is read on a busy machine, so the window is the same length every time.
+    const burstEnd = loaded + this.config.burst.duration;
     if (st.busy) {
       this.notes.push(`${route} [${state.id}] was checked while still loading: ${st.busy} was still showing after ${this.config.settle.timeout} ms (raise settle.timeout if it needs longer)`);
     }
@@ -218,7 +221,7 @@ export class Sweep {
     let candidates = [];
     if (withBurst) {
       const tl = await d.timeline(page);
-      candidates = this.flicker(tl.log, 'load', Date.now());
+      candidates = this.flicker(upTo(tl.log, burstEnd), 'load', burstEnd);
     }
     const snap = await this.checkScreen(page, state, { screen: route, route, extraIssues: extra, visualDiff: true });
     const parts = await d.identityParts(page);
@@ -226,7 +229,7 @@ export class Sweep {
     if (candidates.length) {
       // Timing checks are confirmed by loading the screen a second time; one-off sightings are only "low".
       const again = await this.loadTimeline(page, route);
-      const seen = new Set(this.flicker(again, 'load', Date.now()).map((i) => `${i.check}|${i.key}`));
+      const seen = new Set(this.flicker(again, 'load', again.length ? again[again.length - 1].t : Date.now()).map((i) => `${i.check}|${i.key}`));
       this.addIssues(confirmIssues(candidates, seen, 'loading the screen a second time'), { screen: route, path: route, state, png: null, scale: 1 });
     }
     return snap;
@@ -243,10 +246,11 @@ export class Sweep {
     }
     const loaded = Date.now();
     await d.settle(page, { since: start });
+    const burstEnd = loaded + this.config.burst.duration;
     const left = this.config.burst.duration - (Date.now() - loaded);
     if (left > 0) await sleep(left);
     d.takeEvents(page);
-    return (await d.timeline(page)).log;
+    return upTo((await d.timeline(page)).log, burstEnd);
   }
 
   async sweepState(state, index) {
@@ -320,11 +324,13 @@ export class Sweep {
         if (step.kind === 'tap' || step.kind === 'type' || step.kind === 'goto') watched.length = 0;
         const before = await d.identityParts(page).catch(() => ({ path: '', texts: [], docId: null }));
         const beforeId = screenIdentity(before.path, before.texts);
+        const changesBefore = step.kind === 'tap' ? await d.changes(page).catch(() => null) : null;
         const mark = await d.now(page).catch(() => Date.now());
         d.takeEvents(page);
         let failure = null;
         let isLoad = false;
         let attempts = 0;
+        let actedAt = null;
         const act = async () => {
           switch (step.kind) {
             case 'goto':
@@ -343,7 +349,10 @@ export class Sweep {
               try {
                 await loc.tap({ timeout: c.stepTimeout });
               } catch (e) {
-                throw tapError(e, step.target, found);
+                // Playwright scrolls the target into view first: if the hit test before the tap saw nothing on
+                // top of it, look again now, so the message can say whether what covers it is visible.
+                const cover = found && found.coveredBy ? found : { ...(found || {}), coveredBy: await d.coverOf(loc).catch(() => null) };
+                throw tapError(e, step.target, cover);
               }
               break;
             }
@@ -362,7 +371,7 @@ export class Sweep {
         };
         try {
           await act();
-          const actedAt = Date.now();
+          actedAt = Date.now();
           attempts = 1;
           if (step.kind !== 'wait' && step.kind !== 'expect') {
             await d.settle(page);
@@ -428,13 +437,43 @@ export class Sweep {
           failure = e instanceof FlowError ? e : new FlowError(e.message.split('\n')[0], true);
         }
 
+        // The timing window of this step: an action's burst is exactly burst.duration long (from the load event
+        // after a goto/reload, else from the action), however long settling took; an expect or wait step's
+        // window is the step itself. Nothing later is looked at, so a busy machine does not widen it.
+        const stepDone = Date.now();
+        const acting = step.kind !== 'expect' && step.kind !== 'wait';
+        const windowEnd = acting && actedAt !== null ? Math.min(stepDone, (isLoad ? actedAt : mark) + c.burst.duration) : stepDone;
         const after = await d.identityParts(page).catch(() => ({ path: before.path, texts: [], docId: null }));
         const afterId = screenIdentity(after.path, after.texts);
         const events = d.takeEvents(page);
         const tl = await d.timeline(page).catch(() => ({ log: [] }));
-        const entries = windowEntries(tl.log, after.docId === before.docId ? mark : 0);
+        const sameDoc = after.docId === before.docId;
+        const entries = upTo(windowEntries(tl.log, sameDoc ? mark : 0), windowEnd);
         const feedback = step.kind === 'tap' && page.__ss.lastTappedText ? [page.__ss.lastTappedText] : [];
-        const stepIssues = [...this.flicker(entries, isLoad ? 'load' : 'action', Date.now(), feedback)];
+        // How the window is judged:
+        // - a goto/reload, or a tap that opened a new document: a page load;
+        // - a tap or type on the same page: an action, whose result may be undone (revert);
+        // - an expect or wait: still the last action's window if it acted on this same page, otherwise idle
+        //   (the screen changing by itself is not an action being undone).
+        // `prior` is the text this screen already showed before the action: a value it keeps cycling through
+        // by itself (a "typing…" status) coming back afterwards is not the action being undone.
+        let kind;
+        let prior = null;
+        if (isLoad || !sameDoc) kind = 'load';
+        else if (acting) {
+          kind = 'action';
+          prior = priorTexts(tl.log, mark);
+        } else if (lastAction && lastAction.docId === after.docId && !lastAction.load) {
+          kind = 'action';
+          prior = priorTexts(tl.log, lastAction.mark);
+        } else kind = 'idle';
+        const stepIssues = [...this.flicker(entries, kind, windowEnd, feedback, prior)];
+        // A tap after which nothing in the page changed at all (no text, element or attribute), and that went nowhere.
+        let tapNoChange = false;
+        if (step.kind === 'tap' && !failure && changesBefore && !page.__ss.lastTappedNative) {
+          const ch = await d.changes(page).catch(() => null);
+          tapNoChange = Boolean(ch && ch.docId === changesBefore.docId && ch.path === changesBefore.path && ch.changes === changesBefore.changes && !this.navigatedAway(page, mark, before.path));
+        }
         if (this.on('console-error')) stepIssues.push(...consoleIssues(events));
 
         const via = this.navigatedAway(page, mark, before.path);
@@ -585,17 +624,22 @@ export class Sweep {
               fix: `${describeStep(flow.steps[via.i])} should move the user forward; check where its handler navigates (it returns to ${after.path}) and that the success state is saved before navigating.`,
             });
           } else if (this.on('flow')) {
+            // The last action was a tap that changed nothing, with only expects and waits since: say so.
+            const dead = step.kind === 'expect' && lastAction && lastAction.noChange && flow.steps.slice(lastAction.i + 1, i).every((x) => x.kind === 'expect' || x.kind === 'wait') ? lastAction : null;
+            const tapped = dead ? describeTarget(flow.steps[dead.i].target) : null;
             stepIssues.push({
               check: 'flow',
               severity: 'high',
-              message: `${label(i)} (${describeStep(step)}) failed: ${failure.message.replace(/[.\s]+$/, '')}.${failure.abort ? ' The rest of the flow was skipped.' : ''}`,
+              message: `${label(i)} (${describeStep(step)}) failed: ${failure.message.replace(/[.\s]+$/, '')}.${dead ? ` Tapping ${tapped} at ${label(dead.i)} changed nothing on the screen: no text, element or attribute changed after the tap.` : ''}${failure.abort ? ' The rest of the flow was skipped.' : ''}`,
               selector: null,
               text: null,
               rect: null,
               key: `step|${flow.name}|${i}`,
               fix:
                 failure.fix?.(after.path) ??
-                (step.kind === 'expect'
+                (dead
+                  ? `Tapping ${tapped} changed nothing, so its handler probably never ran: check that the onPress/onClick handler is attached to that element (not to an id, ref or selector that does not match it, nor bound before the element was rendered) and that it does not return early. Then ${describeTarget(step.target)} should ${step.visible ? 'show' : 'go away'} on ${after.path}.`
+                  : step.kind === 'expect'
                   ? `Make the screen at ${after.path} ${step.visible ? 'show' : 'hide'} ${describeTarget(step.target)} at this point in the flow, or update the flow if the expectation is out of date.`
                   : `Make ${describeTarget(step.target ?? {})} reachable on ${after.path}, or update the flow if the UI changed on purpose.`),
             });
@@ -613,7 +657,7 @@ export class Sweep {
         }
         push(stepIssues, after.path);
         prevMark = mark;
-        if (step.kind !== 'wait' && step.kind !== 'expect') lastAction = { i, mark };
+        if (acting) lastAction = { i, mark, noChange: tapNoChange, docId: after.docId, load: isLoad || !sameDoc };
       }
     } finally {
       await context.close().catch(() => {});
@@ -728,10 +772,36 @@ export function tapError(err, target, found) {
   if (cover && cover.invisible) notes.push('it is fully transparent, so the user cannot see it');
   if (cover && cover.fixed && cover.fullScreen) notes.push('it is fixed over the whole screen');
   const what = describeTarget(target);
+  // Visible (a cookie banner, a bar) or not (a leftover transparent overlay): the fixes are opposite.
+  const visible = cover ? !cover.invisible : null;
+  if (visible) notes.push('it is visible');
   const e = new FlowError(`${what} is covered: ${by} lies on top of it and takes the tap${notes.length ? `; ${notes.join(' and ')}` : ''}`, true);
   e.fix = (where) =>
-    `Something covers ${what} on ${where}: ${by} catches the tap. Remove that element when it is not showing anything, or give it pointerEvents: 'none' / display: 'none' while it is hidden; ${what} itself is fine.`;
+    visible === false
+      ? `Something covers ${what} on ${where}: ${by} catches the tap. Remove that element when it is not showing anything, or give it pointerEvents: 'none' / display: 'none' while it is hidden; ${what} itself is fine.`
+      : visible
+      ? `${by} is showing on top of ${what} on ${where} and catches the tap. Keep it from covering ${what}: move it, or reserve space for it (bottom padding equal to its height on the content under a bar pinned to the bottom), or let the user dismiss it first (and add a step that taps its close or accept button to the flow if a user would do that). ${what} itself is fine.`
+      : `Something covers ${what} on ${where}: ${by} catches the tap. If it is meant to be visible (a banner, a bar), move it or reserve space so it does not cover ${what}, or let the user dismiss it first; if it is a leftover invisible overlay, remove it or give it pointerEvents: 'none' / display: 'none' while hidden. ${what} itself is fine.`;
   return e;
+}
+
+/** Log entries up to `end` (the end of an on-load burst). */
+export function upTo(log, end) {
+  return log.filter((e) => e.t <= end);
+}
+
+/** Every text the screen showed before `start`, on the same document and URL as just before it. */
+export function priorTexts(log, start) {
+  const prior = new Set();
+  let url;
+  for (let k = log.length - 1; k >= 0; k--) {
+    const e = log[k];
+    if (e.t >= start) continue;
+    if (url === undefined) url = e.url;
+    if (e.url !== url) break;
+    for (const t of e.texts) prior.add(t);
+  }
+  return prior;
 }
 
 class FlowError extends Error {

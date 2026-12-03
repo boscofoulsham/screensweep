@@ -18,6 +18,26 @@ export function unionRect(a, b) {
 const sel = (snap, id) => snap.elements[id]?.selector ?? '?';
 const elText = (snap, id) => snap.elements[id]?.text ?? '';
 
+/**
+ * How a fix names an element: its selector in backticks when that is anchored on a testID, id or aria-label
+ * (searchable in the source); otherwise, as on React Native Web where every View is an anonymous <div>, the
+ * element's role and label or text first, then the selector: the link "New post" (`div > div > a`).
+ */
+export function ref(snap, id, { words: useWords = true } = {}) {
+  const e = snap.elements[id];
+  if (!e) return '`?`';
+  const s = e.selector ?? '?';
+  // Anchored on the element itself (its own testID, id or aria-label), not just on an ancestor.
+  const own = s.split(' > ').pop();
+  if (!useWords || /\[data-testid=|\[aria-label=|^#/.test(own)) return `\`${s}\``;
+  // A label, or the text of a control, heading or short run of text (not the whole text of a container).
+  const text = e.text || '';
+  const words = e.label || (text && (e.role ? text.length <= 60 : text.length <= 40) ? text : e.role && text ? truncate(text, 40) : '');
+  if (!words) return `\`${s}\``;
+  return `the ${e.role || e.tag || 'element'} "${words}" (\`${s}\`)`;
+}
+const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+
 /** Text clipped by an overflow:hidden container, and elements sticking out past the screen edge. */
 export function checkOverflow(snap) {
   const issues = [];
@@ -96,8 +116,9 @@ function overlapItems(snap) {
   for (const t of snap.texts) {
     if (t.occluded === true || t.icon) continue; // icon-font glyphs and emoji are pictures, not text
     for (const r of t.rects) {
-      const v = intersect(inkRect(r, t.fontSize), t.vis);
-      if (v) items.push({ kind: 'text', el: t.el, path: t.path, rect: v, fixed: t.fixed, label: t.text, transparent: false, fontSize: t.fontSize, labelFor: t.labelFor ?? -1, layer: t.layer ?? -1 });
+      const ink = inkRect(r, t.fontSize);
+      const v = intersect(ink, t.vis);
+      if (v) items.push({ kind: 'text', el: t.el, path: t.path, rect: v, full: ink, fixed: t.fixed, label: t.text, transparent: false, fontSize: t.fontSize, labelFor: t.labelFor ?? -1, layer: t.layer ?? -1, scroller: t.scroller ?? -1, positioned: t.positioned || [] });
     }
   }
   for (const i of snap.interactives) {
@@ -106,13 +127,51 @@ function overlapItems(snap) {
     if (i.paintsBox === false) continue;
     for (const r of i.rects || [i.rect]) {
       const v = intersect(r, i.vis);
-      if (v) items.push({ kind: 'control', el: i.el, path: i.path, rect: v, fixed: i.fixed, label: i.name, transparent: i.transparent, fontSize: null, labelFor: -1, field: /^(input|textarea|select)$/.test(i.tag), layer: i.layer ?? -1 });
+      if (v) items.push({ kind: 'control', el: i.el, path: i.path, rect: v, full: r, fixed: i.fixed, label: i.name, transparent: i.transparent, fontSize: null, labelFor: -1, field: /^(input|textarea|select)$/.test(i.tag), layer: i.layer ?? -1, scroller: i.scroller ?? -1, positioned: i.positioned || [] });
     }
   }
   return items;
 }
 
 const related = (a, b) => a.el === b.el || a.path.includes(b.el) || b.path.includes(a.el);
+
+/**
+ * Does `f` float over the scroll container `b` sits in? True when b is inside a vertical scroll container
+ * that f is not inside, and f has an absolutely positioned (or relatively offset) ancestor-or-self that is
+ * not an ancestor of b: the React Native FAB, `position: 'absolute'` next to a FlatList.
+ */
+export function floatsOver(f, b) {
+  if (b.scroller === undefined || b.scroller < 0 || f.path.includes(b.scroller)) return false;
+  return (f.positioned || []).some((p) => !b.path.includes(p));
+}
+
+/**
+ * Can an item at `r` be scrolled (within its container `sc`: visible box, current scrollTop, maximum) to a
+ * position where it is fully inside the container's visible box and does not touch `cover`? The item moves
+ * up by d when the container scrolls d further, for d between -top and max - top.
+ */
+export function scrollsClear(r, cover, sc) {
+  if (!sc) return false;
+  const lo = -sc.top;
+  const hi = sc.max - sc.top;
+  const box = sc.box;
+  // Fully inside the box (an item taller than the box only has to be reachable at all).
+  const vLo = r.h > box.h ? lo : r.y + r.h - (box.y + box.h);
+  const vHi = r.h > box.h ? hi : r.y - box.y;
+  const a = Math.max(lo, vLo);
+  const b = Math.min(hi, vHi);
+  if (a > b + 0.5) return false;
+  // Clear of the cover: the item is above it (d >= …) or below it (d <= …).
+  return b >= r.y + r.h - cover.y - 0.5 || a <= r.y - (cover.y + cover.h) + 0.5;
+}
+
+/** Fix for content that a floating control covers even at the end (or start) of its scroll container. */
+function floatFix(snap, floatEl, scrollerEl, cover, sc) {
+  const box = sc.box;
+  const atBottom = cover.y + cover.h / 2 >= box.y + box.h / 2;
+  const need = Math.ceil(atBottom ? box.y + box.h - cover.y : cover.y + cover.h - box.y);
+  return `${cap(ref(snap, floatEl))} floats over the scrolling container ${ref(snap, scrollerEl, { words: false })} (that is fine), but the content cannot scroll clear of it: add ${atBottom ? 'bottom' : 'top'} padding of at least ${need}px (the control's height plus its distance from the ${atBottom ? 'bottom' : 'top'}) to the container's content (contentContainerStyle ${atBottom ? 'paddingBottom' : 'paddingTop'} on a React Native ScrollView or FlatList), so every row can be scrolled out from under it.`;
+}
 const contains = (outer, inner) =>
   inner.x >= outer.x - 0.5 &&
   inner.y >= outer.y - 0.5 &&
@@ -138,6 +197,10 @@ export function checkOverlap(snap) {
       if ((a.transparent && contains(a.rect, b.rect)) || (b.transparent && contains(b.rect, a.rect))) continue;
       // A floating layer (menu, listbox, dialog, tooltip, popover, elevated panel) covers what is under it on purpose.
       if (a.layer !== b.layer && (a.layer >= 0 || b.layer >= 0)) continue;
+      // Something positioned over a scroll container it is not inside (a FAB over a list) floats there on
+      // purpose, like a pinned bar. A floating control is judged below from the page's own measurements at the
+      // start and the end of the scroll (snap.floating); anything else floating over a list is left alone.
+      if (floatsOver(a, b) || floatsOver(b, a)) continue;
       // Adornments inside a text field (a show-password button, a unit, a clear icon) sit in its box by design.
       if ((a.field && b.kind === 'text' && contains(a.rect, b.rect)) || (b.field && a.kind === 'text' && contains(b.rect, a.rect))) continue;
       // A floating or notched label sits on its own form field by design.
@@ -170,9 +233,37 @@ export function checkOverlap(snap) {
         text: `${truncate(a.label, 40)} / ${truncate(b.label, 40)}`,
         rect: unionRect(a.rect, b.rect),
         key: `overlap|${[sa, sb].sort().join('|')}`,
-        fix: `Stop \`${sa}\` and \`${sb}\` covering each other: keep them in normal flex layout (avoid absolute positioning or negative margins) or reserve space for both at this screen size.`,
+        fix: `Stop ${ref(snap, a.el)} and ${ref(snap, b.el)} covering each other: keep them in normal flex layout (avoid absolute positioning or negative margins) or reserve space for both at this screen size.`,
       });
     }
+  }
+  // Content under a floating control (measured in the page with its scroll container where it is and scrolled
+  // to the end), including content the control hides completely: only what no scroll position brings clear.
+  for (const f of snap.floating || []) {
+    const sc = (snap.floatScrollers || {})[f.geom];
+    if (!sc || (f.kind === 'control' && f.paintsBox === false)) continue;
+    const r = f.kind === 'text' ? inkRect(f.rect, f.fontSize) : f.rect;
+    const v = intersect(intersect(r, f.vis) || { x: 0, y: 0, w: 0, h: 0 }, f.floatRect);
+    if (!v) continue;
+    if (f.kind === 'control' ? v.w < 8 || v.h < 8 : v.w < 4 || v.h < 0.3 * f.fontSize) continue;
+    if (scrollsClear(r, f.floatRect, sc)) continue;
+    const pair = [f.el, f.float].sort((p, q) => p - q).join('|');
+    if (seen.has(pair)) continue;
+    seen.add(pair);
+    const sa = sel(snap, f.el);
+    const sb = sel(snap, f.float);
+    const flabel = snap.elements[f.float]?.label || elText(snap, f.float) || sb;
+    const atEnd = sc.max > 0 && sc.top >= sc.max - 1;
+    issues.push({
+      check: 'overlap',
+      severity: f.kind === 'control' ? 'high' : 'medium',
+      message: `"${truncate(f.label, 40)}" is under the floating "${truncate(flabel, 30)}" (${Math.round(v.w)}×${Math.round(v.h)}px)${atEnd ? ' even with its list scrolled to the end' : sc.max > 0 ? ' and no scroll position of its list brings it clear' : ' and its container does not scroll'}.`,
+      selector: sa,
+      text: `${truncate(f.label, 40)} / ${truncate(flabel, 40)}`,
+      rect: atEnd ? null : unionRect(f.vis, f.floatRect),
+      key: `overlap|${[sa, sb].sort().join('|')}`,
+      fix: floatFix(snap, f.float, f.scroller, f.floatRect, sc),
+    });
   }
   // An opaque box that is not a control (a price pill, a badge, a label chip) painted over the letters of
   // other text. Found in the page by hit-testing (the box is on top); the same thresholds as for text apply.
@@ -190,7 +281,7 @@ export function checkOverlap(snap) {
     seen.add(pair);
     const sb = sel(snap, c.el);
     const st = sel(snap, t.el);
-    const boxName = c.label ? `"${truncate(c.label, 40)}"` : `\`${sb}\``;
+    const boxName = c.label ? `"${truncate(c.label, 40)}"` : ref(snap, c.el);
     issues.push({
       check: 'overlap',
       severity: 'medium',
@@ -199,7 +290,7 @@ export function checkOverlap(snap) {
       text: `${truncate(t.text, 40)} / ${truncate(c.label || sb, 40)}`,
       rect: unionRect(c.box, x),
       key: `overlap|${[st, sb].sort().join('|')}`,
-      fix: `Keep "${truncate(t.text, 30)}" clear of \`${sb}\`: put them side by side in a flex row so the text wraps before it, or reserve space for it on \`${st}\` (padding or margin at least as wide as \`${sb}\`, which is ${Math.round(c.box.w)}px here and grows with large text).`,
+      fix: `Keep "${truncate(t.text, 30)}" clear of ${ref(snap, c.el)}: put them side by side in a flex row so the text wraps before it, or reserve space for it on \`${st}\` (padding or margin at least as wide as \`${sb}\`, which is ${Math.round(c.box.w)}px here and grows with large text).`,
     });
   }
   return issues;
@@ -211,8 +302,8 @@ export function checkCutoff(snap) {
   const vh = snap.viewport.height;
   const maxScroll = Math.max(0, snap.scroll.height - vh);
   const items = [
-    ...snap.texts.map((t) => ({ el: t.el, path: t.path, vis: t.vis, fixed: t.fixed, innerScroll: t.innerScroll, occluded: t.occluded, label: t.text, sheet: t.sheet, panel: t.panel })),
-    ...snap.interactives.map((i) => ({ el: i.el, path: i.path, vis: i.vis, fixed: i.fixed, innerScroll: i.innerScroll, occluded: i.occluded, label: i.name, sheet: i.sheet, panel: i.panel })),
+    ...snap.texts.map((t) => ({ el: t.el, path: t.path, vis: t.vis, fixed: t.fixed, innerScroll: t.innerScroll, occluded: t.occluded, label: t.text, sheet: t.sheet, panel: t.panel, negMargin: t.negMargin })),
+    ...snap.interactives.map((i) => ({ el: i.el, path: i.path, vis: i.vis, fixed: i.fixed, innerScroll: i.innerScroll, occluded: i.occluded, label: i.name, sheet: i.sheet, panel: i.panel, negMargin: i.negMargin })),
   ];
   for (const bar of snap.bars) {
     const hidden = [];
@@ -232,6 +323,11 @@ export function checkCutoff(snap) {
     const first = hidden[0];
     const where = bar.anchor === 'top' ? 'header pinned to the top' : 'bar pinned to the bottom';
     const extra = hidden.length > 1 ? ` (and ${hidden.length - 1} more item${hidden.length > 2 ? 's' : ''})` : '';
+    // Pulled up under the header by a negative top margin: name it, that is the cause.
+    // Only when removing it would bring the item out from under the header.
+    const bottom = bar.rect.y + bar.rect.h;
+    const negOf = (h) => (h.negMargin && h.vis.y - h.negMargin.px >= bottom - 2 ? h.negMargin : null);
+    const neg = bar.anchor === 'top' ? hidden.map(negOf).find(Boolean) : null;
     issues.push({
       check: 'cutoff',
       severity: 'medium',
@@ -242,8 +338,10 @@ export function checkCutoff(snap) {
       key: `under|${bar.anchor}|${sel(snap, bar.el)}`,
       fix:
         bar.anchor === 'top'
-          ? `Add top padding equal to the header's height (${Math.round(bar.rect.h)}px) to the content below \`${sel(snap, bar.el)}\`, or take the header out of absolute/fixed positioning.`
-          : `Add bottom padding equal to the bar's height (${Math.round(bar.rect.h)}px) to the scrolling content so the last items can scroll clear of \`${sel(snap, bar.el)}\`.`,
+          ? neg
+            ? `Remove the negative top margin (marginTop: ${neg.px}px) on ${ref(snap, neg.el)}: it pulls "${truncate(first.label, 30)}" up under ${ref(snap, bar.el)}, which is ${Math.round(bar.rect.h)}px tall. The content below the header has to start at least ${Math.round(bar.rect.h)}px from the top.`
+            : `Add top padding equal to the header's height (${Math.round(bar.rect.h)}px) to the content below ${ref(snap, bar.el)}, or take the header out of absolute/fixed positioning.`
+          : `Add bottom padding equal to the bar's height (${Math.round(bar.rect.h)}px) to the scrolling content so the last items can scroll clear of ${ref(snap, bar.el)}.`,
     });
   }
   const above = items.filter((it) => it.vis.y < -1 && it.vis.y + it.vis.h > 1);
@@ -263,7 +361,9 @@ export function checkCutoff(snap) {
         ? `\`${sel(snap, it.el)}\` is in a panel pinned to the bottom that is taller than this ${snap.viewport.height}px-high screen: give the panel maxHeight: '100%' (or less) and let its content scroll.`
         : it.panel
         ? panelFix(snap, it.panel)
-        : `Move \`${sel(snap, it.el)}\` down into the visible area: remove the negative margin/top offset, and respect the safe-area inset at the top.`,
+        : it.negMargin
+        ? `Move ${ref(snap, it.el)} down into the visible area: remove the negative top margin (marginTop: ${it.negMargin.px}px) on ${ref(snap, it.negMargin.el)}, and respect the safe-area inset at the top.`
+        : `Move ${ref(snap, it.el)} down into the visible area: remove the negative margin/top offset, and respect the safe-area inset at the top.`,
     });
   }
   return issues;
@@ -334,10 +434,50 @@ export function checkTapTargets(snap, { min = 44, wcagMin = 24 } = {}) {
       key: `tap|${s}`,
       fix: i.rnwSwitch
         ? 'Probably nothing to do for the app itself; if the web build matters, wrap the Switch in a row with minHeight: 44 that toggles it.'
-        : `Give \`${s}\` at least ${need}×${need}px of tappable area (padding, or minWidth/minHeight); hitSlop does not apply on web.`,
+        : `Give ${ref(snap, i.el)} at least ${need}×${need}px of tappable area (padding, or minWidth/minHeight); hitSlop does not apply on web.`,
+      group: i.styleKey && !i.rnwSwitch && !i.thumb ? `${i.styleKey}|${Math.round(w)}x${Math.round(h)}` : null,
+      size: [Math.round(w), Math.round(h)],
+      styleKey: i.styleKey,
     });
   }
-  return issues;
+  return groupTapTargets(issues, min);
+}
+
+/**
+ * One repeated style is one problem: `low` tap targets that are the same element, classes and size in the
+ * same kind of parent (every seat in a seat map, every chip in a row) become one issue with a count.
+ */
+export function groupTapTargets(issues, min = 44) {
+  const groups = new Map();
+  for (const it of issues) {
+    if (it.severity !== 'low' || !it.group) continue;
+    if (!groups.has(it.group)) groups.set(it.group, []);
+    groups.get(it.group).push(it);
+  }
+  const out = [];
+  const done = new Set();
+  for (const it of issues) {
+    const list = it.severity === 'low' && it.group ? groups.get(it.group) : null;
+    const { group, size, styleKey, ...plain } = it;
+    if (!list || list.length < 2) {
+      out.push(plain);
+      continue;
+    }
+    if (done.has(it.group)) continue;
+    done.add(it.group);
+    const names = list.map((x) => x.text).filter(Boolean);
+    const eg = names.slice(0, 3).map((n) => `"${truncate(n, 20)}"`).join(', ');
+    out.push({
+      ...plain,
+      message: `${list.length} tap targets with the same style${eg ? ` (${eg}${list.length > 3 ? ', …' : ''})` : ''} are ${size[0]}×${size[1]}px; Apple's guideline is ${min}×${min}.`,
+      selector: styleKey,
+      text: truncate(names.join(', '), 80),
+      rect: list.reduce((acc, x) => (acc ? unionRect(acc, x.rect) : x.rect), null),
+      key: `tapgroup|${group}`,
+      fix: `Give the shared style \`${styleKey}\` at least ${min}×${min}px of tappable area (padding, or minWidth/minHeight): one change fixes all ${list.length}. hitSlop does not apply on web.`,
+    });
+  }
+  return out;
 }
 
 /** Suggest a text colour that meets `target` contrast on `bg`, keeping the hue direction. */
@@ -483,7 +623,7 @@ export function checkContrast(snap, { png = null, scale = 1 } = {}) {
       key: `contrast|${k}`,
       fix: g.varied
         ? `If another element overlaps "${truncate(g.t.text, 30)}", fix that overlap first; otherwise make it readable over the whole background with a scrim or text shadow behind \`${s}\`, or move it onto a solid area.`
-        : `Change the text colour of \`${s}\` to about ${suggestion} (or change its background) so it reaches ${g.need}:1 against ${toHex(g.bg)}.`,
+        : `Change the text colour of ${ref(snap, g.t.el)} to about ${suggestion} (or change its background) so it reaches ${g.need}:1 against ${toHex(g.bg)}.`,
     });
   }
   const notes = skippedImages ? [`contrast: skipped ${skippedImages} text run(s) drawn over a background image or gradient`] : [];
@@ -494,8 +634,10 @@ export function checkContrast(snap, { png = null, scale = 1 } = {}) {
 /** Drop items marked with data-screensweep-ignore (all checks, or the listed check ids). */
 export function withoutIgnored(snap, check) {
   const keep = (x) => !x.ignore || !(x.ignore.length === 0 || x.ignore.includes(check) || x.ignore.includes('all'));
+  const dropped = new Set(snap.interactives.filter((i) => !keep(i)).map((i) => i.el));
   return {
     ...snap,
+    floating: (snap.floating || []).filter((f) => keep(f) && !dropped.has(f.float)),
     texts: snap.texts.filter(keep),
     interactives: snap.interactives.filter(keep),
     wide: snap.wide.filter(keep),

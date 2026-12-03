@@ -101,7 +101,7 @@ test('tapError: Playwright\'s "intercepts pointer events" log line is used, and 
   assert.equal(plain.message, 'locator.tap: Timeout 3000ms exceeded');
   assert.equal(plain.fix, undefined);
   const ours = tapError(new Error('locator.tap: Timeout'), { text: 'Go' }, { coveredBy: { html: '<div id="x">', invisible: false, fixed: false, fullScreen: false } });
-  assert.match(ours.message, /covered: <div id="x"> lies on top of it and takes the tap$/);
+  assert.match(ours.message, /covered: <div id="x"> lies on top of it and takes the tap; it is visible$/);
 });
 
 // L7: which flow screens get the layout checks must not depend on which job finishes first.

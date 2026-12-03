@@ -134,10 +134,16 @@ export function timelineInit(opts) {
     if (onlyText(m.addedNodes) && onlyText(m.removedNodes)) return nd(textOf(m.removedNodes)) !== nd(textOf(m.addedNodes));
     return true;
   }
+  // Every DOM change except inline-style churn, on any attribute (aria-checked, value, data-*): lets a flow
+  // tell that a tap changed nothing at all (a handler that never ran).
+  ss.changes = 0;
   const mo = new MutationObserver((muts) => {
     if (muts.some(significant)) ss.lastMutation = Date.now();
     schedule();
   });
+  new MutationObserver((muts) => {
+    if (muts.some((m) => !(m.type === 'attributes' && m.attributeName === 'style'))) ss.changes++;
+  }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
   mo.observe(document, {
     subtree: true,
     childList: true,
@@ -292,7 +298,7 @@ export function busyState() {
  * Collect everything the layout checks need, at scroll position 0, as plain data.
  * The checks themselves run in Node (src/checks.js) so they can be unit-tested.
  */
-export function collectSnapshot() {
+export async function collectSnapshot() {
   window.scrollTo(0, 0);
   const de = document.documentElement;
   // Layout viewport, not window.innerWidth: mobile Chrome zooms out when content is too wide,
@@ -373,17 +379,30 @@ export function collectSnapshot() {
     return x2 > x && y2 > y ? { x, y, w: x2 - x, h: y2 - y } : null;
   };
 
+  // Vertical scroll containers (overflow-y auto/scroll), measured at the scroll positions the page is in now:
+  // their visible box, how far they are scrolled and how far they can scroll. Used to decide whether an item
+  // covered by something floating over the container can be scrolled clear of it (src/checks.js scrollsClear).
+  const scrollers = {};
+  let measuring = false; // true while an item is temporarily scrolled into view (see occluded)
+  const isPositioned = (s) =>
+    s.position === 'absolute' ||
+    (s.position === 'relative' && ['top', 'bottom', 'left', 'right'].some((k) => s[k] !== 'auto' && Math.abs(parseFloat(s[k]) || 0) >= 0.5));
+
   // Context shared by text and interactive items: visible region after ancestor clipping,
-  // fixed/sticky ancestor, whether it sits inside a scrolling container.
+  // fixed/sticky ancestor, whether it sits inside a scrolling container, the nearest vertical scroll
+  // container, and its absolutely positioned (or relatively offset) ancestors, itself included.
   // `selfClips`: for text, the element's own overflow clips its text; for a control it does not clip its own box.
   function context(el, rect, selfClips) {
     let vis = rect;
     let fixed = -1;
     let innerScroll = false;
     let hidden = false;
+    let scroller = -1;
+    const positioned = [];
     for (let a = el; a && a !== body && a !== de; a = a.parentElement) {
       const s = style(a);
       if (fixed < 0 && (s.position === 'fixed' || s.position === 'sticky')) fixed = idOf(a);
+      if (isPositioned(s)) positioned.push(idOf(a));
       if (s.clip && s.clip !== 'auto') hidden = true;
       if (s.clipPath && /inset\(\s*50%/.test(s.clipPath)) hidden = true;
       if ((selfClips || a !== el) && (isClipper(s, 'x') || isClipper(s, 'y'))) {
@@ -398,16 +417,70 @@ export function collectSnapshot() {
         vis = vis && intersect(vis, clipBox);
         if (/(auto|scroll)/.test(s.overflowY) && a.scrollHeight > a.clientHeight + 1) innerScroll = true;
       }
+      if (scroller < 0 && a !== el && /(auto|scroll)/.test(s.overflowY)) {
+        scroller = idOf(a);
+        if (!measuring && !scrollers[scroller]) {
+          const box = paddingBox(a);
+          const y0 = Math.max(0, box.y);
+          const y1 = Math.min(vh, box.y + box.h);
+          scrollers[scroller] = { box: { x: box.x, y: y0, w: box.w, h: Math.max(0, y1 - y0) }, top: a.scrollTop, max: Math.max(0, a.scrollHeight - a.clientHeight) };
+        }
+      }
     }
-    return { vis: hidden ? null : vis, fixed, innerScroll };
+    return { vis: hidden ? null : vis, fixed, innerScroll, scroller, positioned };
   }
 
-  // Is the item painted on top at a few sample points? (null = could not test: outside the viewport)
-  function occluded(el, r) {
+  // Is the item painted on top at a few sample points? (null = could not test)
+  // An item below the fold (or above it) is scrolled into view for the test and everything is scrolled back
+  // straight afterwards: an action button hidden behind the opaque front of a swipe-to-reveal row is covered
+  // wherever the row is. In that test, bars pinned with fixed/sticky positioning do not count as covering
+  // (where they sit depends on the scroll position; the cutoff check judges them), unless they fill the screen.
+  function occluded(el, r, fixedId = -1) {
     const c = coverage(el, r);
-    return c.tested === 0 ? null : c.covered === c.tested;
+    const partial = c.tested > 0 ? c.covered === c.tested : null;
+    if (c.tested === 5) return partial;
+    // Partly or wholly above or below the screen (and not pinned): judge it scrolled into view.
+    if (fixedId >= 0 || !r || r.x + r.w <= 0 || r.x >= vw || (r.y >= 0 && r.y + r.h <= vh)) return partial;
+    const s = occludedScrolledIntoView(el);
+    return s === null ? partial : s;
   }
-  function coverage(el, r) {
+  function occludedScrolledIntoView(el) {
+    const saved = [];
+    for (let a = el.parentElement; a && a !== body && a !== de; a = a.parentElement) {
+      if (a.scrollHeight > a.clientHeight || a.scrollWidth > a.clientWidth) saved.push([a, a.scrollTop, a.scrollLeft]);
+    }
+    const wx = window.scrollX;
+    const wy = window.scrollY;
+    measuring = true;
+    try {
+      el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      const ctxInfo = context(el, R(el.getBoundingClientRect()), false);
+      if (!ctxInfo.vis) return null;
+      const c = coverage(el, ctxInfo.vis, true);
+      return c.tested === 0 ? null : c.covered === c.tested;
+    } finally {
+      for (const [a, top, left] of saved) a.scrollTo({ top, left, behavior: 'instant' });
+      window.scrollTo({ left: wx, top: wy, behavior: 'instant' });
+      measuring = false;
+    }
+  }
+  const pinnedCache = new Map();
+  // Is this hit part of a fixed/sticky bar that does not cover (nearly) the whole screen?
+  const pinnedBar = (hit) => {
+    if (pinnedCache.has(hit)) return pinnedCache.get(hit);
+    let res = false;
+    for (let a = hit; a && a !== body && a !== de; a = a.parentElement) {
+      const s = style(a);
+      if (s.position === 'fixed' || s.position === 'sticky') {
+        const b = a.getBoundingClientRect();
+        res = !(b.width >= vw * 0.9 && b.height >= vh * 0.9);
+        break;
+      }
+    }
+    pinnedCache.set(hit, res);
+    return res;
+  };
+  function coverage(el, r, skipPinned = false) {
     const pts = [
       [0.5, 0.5],
       [0.25, 0.25],
@@ -417,6 +490,7 @@ export function collectSnapshot() {
     ];
     let tested = 0;
     let covered = 0;
+    if (!r) return { tested, covered };
     for (const [fx, fy] of pts) {
       const x = r.x + r.w * fx;
       const y = r.y + r.h * fy;
@@ -426,6 +500,7 @@ export function collectSnapshot() {
       // (an opaque-ish background, an image, a video) can hide the item.
       for (const hit of document.elementsFromPoint(x, y)) {
         if (hit === el || el.contains(hit) || hit.contains(el)) break;
+        if (skipPinned && pinnedBar(hit)) continue;
         if (paints(hit)) {
           covered++;
           break;
@@ -434,6 +509,16 @@ export function collectSnapshot() {
     }
     return { tested, covered };
   }
+  // The nearest element from `node` up whose top margin is negative (it pulls the content up), for fixes.
+  const negMarginOf = (node) => {
+    for (let a = node; a && a !== body && a !== de; a = a.parentElement) {
+      const s = style(a);
+      if (s.position === 'fixed' || s.position === 'sticky') return null;
+      const m = parseFloat(s.marginTop);
+      if (m <= -1) return { el: idOf(a), px: Math.round(m) };
+    }
+    return null;
+  };
   function paints(e) {
     if (/^(IMG|VIDEO|CANVAS|IFRAME|svg|OBJECT|EMBED)$/.test(e.tagName)) return true;
     const s = style(e);
@@ -620,6 +705,8 @@ export function collectSnapshot() {
         vis: ctxInfo.vis,
         fixed: ctxInfo.fixed,
         innerScroll: ctxInfo.innerScroll,
+        scroller: ctxInfo.scroller,
+        positioned: ctxInfo.positioned,
         fontSize,
         fontWeight: Number(s.fontWeight) || 400,
         fg: rgba(s.webkitTextFillColor || s.color),
@@ -627,7 +714,7 @@ export function collectSnapshot() {
         bgImage,
         alphaMul,
         disabled: Boolean(p.closest(disabledSel)),
-        occluded: occluded(p, ctxInfo.vis),
+        occluded: occluded(p, ctxInfo.vis, ctxInfo.fixed),
         // Something not related to the text paints over part of it (a toast, a sheet, a menu): its pixels
         // are not the text's background, and may be mid-animation.
         partlyCovered: coverage(p, ctxInfo.vis).covered > 0,
@@ -635,6 +722,7 @@ export function collectSnapshot() {
         ignore: ignoreOf(p),
         sheet: sheetOf(p, rect),
         panel: panelOf(p, rect),
+        negMargin: rect.y < vh * 0.5 ? negMarginOf(p) : null,
         clip,
       });
     }
@@ -698,6 +786,24 @@ export function collectSnapshot() {
     [y0, y1] = down((x0 + x1) / 2, (y0 + y1) / 2);
     return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
   };
+  // Does the control draw a box of its own? If not, only its text (checked as text) can overlap anything.
+  const drawsBox = (el) => {
+    const s = style(el);
+    const borderless = ['Top', 'Right', 'Bottom', 'Left'].every((k) => parseFloat(s[`border${k}Width`]) === 0);
+    return rgba(s.backgroundColor)[3] > 0.05 || s.backgroundImage !== 'none' || !borderless || (s.boxShadow && s.boxShadow !== 'none');
+  };
+  // Controls that look the same: same element, role, classes and size, in the same kind of parent. Used to
+  // report one repeated style (a seat map, a row of chips) as one tap-target issue with a count.
+  const classPart = (e) => {
+    const c = typeof e.className === 'string' ? e.className.trim().split(/\s+/).filter(Boolean).slice(0, 3) : [];
+    return c.map((x) => `.${CSS.escape(x)}`).join('');
+  };
+  const styleKeyOf = (el) => {
+    const p = el.parentElement;
+    const own = `${el.tagName.toLowerCase()}${classPart(el)}`;
+    const role = el.getAttribute('role');
+    return `${p && p !== body ? `${p.tagName.toLowerCase()}${classPart(p)} > ` : ''}${own}${role ? `[role="${role}"]` : ''}`;
+  };
   for (const el of body ? body.querySelectorAll(SEL) : []) {
     if (interactives.length >= 1500) break;
     if (!visible(el)) continue;
@@ -741,8 +847,7 @@ export function collectSnapshot() {
     }
     const bg = rgba(s.backgroundColor);
     const borderless = ['Top', 'Right', 'Bottom', 'Left'].every((k) => parseFloat(s[`border${k}Width`]) === 0);
-    // Does the control draw a box of its own? If not, only its text (checked as text) can overlap anything.
-    const paintsBox = bg[3] > 0.05 || s.backgroundImage !== 'none' || !borderless || (s.boxShadow && s.boxShadow !== 'none');
+    const paintsBox = drawsBox(el);
     // An inline control that wraps has one rect per line; its bounding box would cover text in between.
     const lineRects = s.display === 'inline' ? [...el.getClientRects()].filter((q) => q.width > 0.5 && q.height > 0.5).map(R) : [rect];
     interactives.push({
@@ -752,6 +857,8 @@ export function collectSnapshot() {
       vis: ctxInfo.vis,
       fixed: ctxInfo.fixed,
       innerScroll: ctxInfo.innerScroll,
+      scroller: ctxInfo.scroller,
+      positioned: ctxInfo.positioned,
       tag: el.tagName.toLowerCase(),
       role: el.getAttribute('role') || '',
       type: el.getAttribute('type') || '',
@@ -765,11 +872,13 @@ export function collectSnapshot() {
       ignore: ignoreOf(el),
       sheet: sheetOf(el, rect),
       panel: panelOf(el, rect),
+      negMargin: rect.y < vh * 0.5 ? negMarginOf(el) : null,
+      styleKey: styleKeyOf(el),
       thumb,
       labelRect,
       transparent: bg[3] === 0 && s.backgroundImage === 'none' && borderless && !ownText && !el.innerText.trim(),
       disabled: Boolean(el.closest(disabledSel)),
-      occluded: occluded(el, ctxInfo.vis),
+      occluded: occluded(el, ctxInfo.vis, ctxInfo.fixed),
     });
   }
 
@@ -881,6 +990,115 @@ export function collectSnapshot() {
     bar.above = [...above];
   }
 
+  // ---- controls floating over a scroll container (a React Native FAB: position absolute over a FlatList) ----
+  // A positioned control outside a vertical scroll container but drawn over it is meant to float there, like
+  // a pinned bar. Record what is under the control with the container where it is now and scrolled to its
+  // end; the checks then keep only items that no scroll position brings clear of it (src/checks.js
+  // scrollsClear). Items the control hides completely count too (they are skipped elsewhere as "covered").
+  // Measured synchronously: rows a virtualised list has not rendered yet are not seen (README Limits).
+  const floating = [];
+  const floatScrollers = {};
+  const floatersBy = new Map(); // scroller id -> [interactive index]
+  interactives.forEach((it, k) => {
+    if (it.fixed >= 0 || !it.positioned.length || it.occluded === true) return;
+    const f = elements[it.el];
+    for (const [sid, sc] of Object.entries(scrollers)) {
+      const S = elements[sid];
+      if (!S || S.contains(f) || f.contains(S) || !intersect(it.vis, sc.box)) continue;
+      if (!it.positioned.some((p) => !elements[p].contains(S))) continue;
+      if (!floatersBy.has(sid)) floatersBy.set(sid, []);
+      floatersBy.get(sid).push(k);
+    }
+  });
+  // After scrolling, give the app two frames and a moment to react (a "Jump to latest" button that hides at the
+  // end of a chat, a list that renders more rows), and the same after scrolling back.
+  const settleFrames = () =>
+    new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(res, 60))));
+  for (const [sid, ks] of floatersBy) {
+    const S = elements[sid];
+    const sc = scrollers[sid];
+    const top0 = S.scrollTop;
+    const left0 = S.scrollLeft;
+    let n = 0;
+    let moved = false;
+    const found = []; // [position index, entry]
+    const shownAtEnd = new Set();
+    const targets = sc.max > 0 && Math.abs(sc.max - top0) > 1 ? [top0, sc.max] : [top0];
+    try {
+      for (const [pos, target] of targets.entries()) {
+        if (target !== S.scrollTop) {
+          S.scrollTo({ top: target, left: left0, behavior: 'instant' });
+          moved = true;
+          await settleFrames();
+          if (!S.isConnected) break;
+        }
+        const sb = paddingBox(S);
+        const box = { x: sb.x, y: Math.max(0, sb.y), w: sb.w, h: Math.max(0, Math.min(vh, sb.y + sb.h) - Math.max(0, sb.y)) };
+        const geom = `${sid}@${Math.round(S.scrollTop)}`;
+        floatScrollers[geom] = { box, top: S.scrollTop, max: sc.max };
+        // Floating controls still showing here (some only show while the list is away from its end).
+        const fRects = ks.filter((k) => elements[interactives[k].el].isConnected && visible(elements[interactives[k].el])).map((k) => ({ k, r: R(elements[interactives[k].el].getBoundingClientRect()) })).filter((f) => f.r.w >= 1 && f.r.h >= 1);
+        if (pos === targets.length - 1) for (const f of fRects) shownAtEnd.add(f.k);
+        if (!fRects.length) continue;
+        // The control must be what hides the item there: on top of it at the middle of their overlap, with
+        // nothing else painted in between (an inactive tab screen kept mounted behind the active one is hidden
+        // by the active screen, not by the control).
+        const onTopOf = (F, c, r) => {
+          const x = intersect(r, R(F.getBoundingClientRect()));
+          if (!x) return false;
+          const cx = x.x + x.w / 2;
+          const cy = x.y + x.h / 2;
+          if (cx < 0 || cy < 0 || cx >= vw || cy >= vh) return false;
+          const stack = document.elementsFromPoint(cx, cy);
+          const iF = stack.findIndex((e) => e === F || F.contains(e));
+          const iC = stack.findIndex((e) => e === c || c.contains(e));
+          if (iF < 0 || iC < 0 || iF > iC) return false;
+          for (let k = iF + 1; k < iC; k++) if (!F.contains(stack[k]) && !stack[k].contains(c) && paints(stack[k])) return false;
+          return true;
+        };
+        const under = (r, c) => fRects.filter((f) => intersect(r, f.r) && onTopOf(elements[interactives[f.k].el], c, r));
+        const add = (f, c, kind, label, r, v, fontSize, extra) => {
+          n++;
+          found.push([pos, f.k, { float: interactives[f.k].el, floatRect: f.r, el: idOf(c), path: pathOf(c), kind, label, rect: r, vis: v, scroller: Number(sid), geom, fontSize, ignore: ignoreOf(c), ...extra }]);
+        };
+        for (const c of S.querySelectorAll(SEL)) {
+          if (n > 400) break;
+          if (!visible(c)) continue;
+          const r = R(c.getBoundingClientRect());
+          const v = intersect(r, box);
+          if (!v) continue;
+          for (const f of under(v, c)) add(f, c, 'control', accessibleName(c), r, v, null, { paintsBox: drawsBox(c) });
+        }
+        const walker = document.createTreeWalker(S, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        let t;
+        while ((t = walker.nextNode()) && n <= 400) {
+          const p = t.parentElement;
+          if (!p || SKIP.has(p.tagName) || p.closest('svg') || !visible(p)) continue;
+          const text = t.nodeValue.replace(/\s+/g, ' ').trim();
+          if (!text || isIconText(text)) continue;
+          range.selectNodeContents(t);
+          const fs = parseFloat(style(p).fontSize);
+          for (const lr of range.getClientRects()) {
+            if (lr.width <= 0.5 || lr.height <= 0.5) continue;
+            const r = R(lr);
+            const v = intersect(r, box);
+            if (!v) continue;
+            for (const f of under(v, p)) add(f, p, 'text', text.slice(0, 120), r, v, fs);
+          }
+        }
+      }
+    } finally {
+      if (moved) {
+        S.scrollTo({ top: top0, left: left0, behavior: 'instant' });
+        await settleFrames();
+      }
+    }
+    // A control that hides at the end of the list (a "Jump to latest" button) covers nothing for good: what it
+    // covers now is revealed by scrolling there.
+    for (const [pos, k, entry] of found) if (pos === targets.length - 1 || shownAtEnd.has(k)) floating.push(entry);
+  }
+
   // ---- describe the elements we refer to ----
   const referenced = new Set();
   for (const t of texts) {
@@ -890,23 +1108,42 @@ export function collectSnapshot() {
   }
   for (const i of interactives) referenced.add(i.el);
   for (const c of covers) referenced.add(c.el);
+  for (const f of floating) {
+    referenced.add(f.el);
+    referenced.add(f.float);
+    referenced.add(f.scroller);
+  }
+  for (const sid of Object.keys(scrollers)) referenced.add(Number(sid));
+  for (const it of [...texts, ...interactives]) if (it.negMargin) referenced.add(it.negMargin.el);
   for (const it of [...texts, ...interactives]) if (it.panel) referenced.add(it.panel.el);
   for (const b of bars) referenced.add(b.el);
   for (const w of wide) {
     referenced.add(w.el);
     if (w.parent >= 0) referenced.add(w.parent);
   }
+  // A CSS selector an agent can search for: anchored on the nearest data-testid (React Native testID), unique id
+  // or unique aria-label (accessibilityLabel) within five levels, else a tag chain.
+  const quoteAttr = (v) => `"${String(v).replace(/["\\]/g, '\\$&').replace(/\n/g, ' ')}"`;
   const selectorFor = (el) => {
     const parts = [];
     for (let cur = el; cur && cur.nodeType === 1 && cur !== body && cur !== de && parts.length < 5; cur = cur.parentElement) {
       const tid = cur.getAttribute('data-testid');
       if (tid) {
-        parts.unshift(`[data-testid="${tid}"]`);
+        parts.unshift(`[data-testid=${quoteAttr(tid)}]`);
         break;
       }
       if (cur.id && document.querySelectorAll(`#${CSS.escape(cur.id)}`).length === 1) {
         parts.unshift(`#${CSS.escape(cur.id)}`);
         break;
+      }
+      const label = cur.getAttribute('aria-label');
+      if (label && label.length <= 80) {
+        const tag = cur.tagName.toLowerCase();
+        const same = [...document.getElementsByTagName(tag)].filter((e) => e.getAttribute('aria-label') === label);
+        if (same.length === 1) {
+          parts.unshift(`${tag}[aria-label=${quoteAttr(label)}]`);
+          break;
+        }
       }
       let part = cur.tagName.toLowerCase();
       const parent = cur.parentElement;
@@ -918,6 +1155,18 @@ export function collectSnapshot() {
     }
     return parts.join(' > ') || el.tagName.toLowerCase();
   };
+  // What the element is, in words (React Native Web renders every View as an anonymous <div>).
+  const roleOf = (el) => {
+    const r = el.getAttribute('role');
+    if (r) return r;
+    const t = el.tagName.toLowerCase();
+    if (t === 'a' && el.hasAttribute('href')) return 'link';
+    if (t === 'button' || t === 'summary') return 'button';
+    if (/^h[1-6]$/.test(t)) return 'heading';
+    if (t === 'input' || t === 'textarea' || t === 'select') return 'field';
+    if (t === 'img') return 'image';
+    return null;
+  };
   const info = elements.map((el, i) =>
     referenced.has(i)
       ? {
@@ -925,6 +1174,8 @@ export function collectSnapshot() {
           tag: el.tagName.toLowerCase(),
           testID: el.getAttribute('data-testid') || null,
           text: (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+          role: roleOf(el),
+          label: el.getAttribute('aria-label') || null,
         }
       : null,
   );
@@ -942,12 +1193,19 @@ export function collectSnapshot() {
     covers,
     bars,
     wide,
+    scrollers,
+    floating,
+    floatScrollers,
   };
 }
 
 /** Small readers used by the driver. */
 export function pageNow() {
   return window.__ss ? window.__ss.now() : Date.now();
+}
+/** How many DOM changes (other than inline styles) the page has seen, and where it is. */
+export function readChanges() {
+  return { changes: window.__ss ? window.__ss.changes : 0, docId: window.__ss ? window.__ss.docId : null, path: location.pathname + location.search + location.hash };
 }
 export function readTimeline() {
   return window.__ss ? { docId: window.__ss.docId, log: window.__ss.log } : { docId: null, log: [] };

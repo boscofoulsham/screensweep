@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkOverflow, checkOverlap, checkCutoff, checkTapTargets, checkContrast, consoleIssues, runLayoutChecks, suggestColour, panelFix } from '../src/checks.js';
+import { checkOverflow, checkOverlap, checkCutoff, checkTapTargets, checkContrast, consoleIssues, runLayoutChecks, suggestColour, panelFix, scrollsClear, floatsOver, ref } from '../src/checks.js';
 import { defaults } from '../src/config.js';
 import { contrastRatio } from '../src/color.js';
 import { snap, el, text, control } from './helpers.js';
@@ -458,4 +458,101 @@ test('L5: content above the screen in a dialog centred too high names the offset
   assert.match(i.fix, /instead of 50%/);
   assert.equal(panelFix(s, { el: 2, role: '', position: 'absolute', top: 10, ty: 0, marginTop: -60, height: 900, above: 50 }).startsWith('The absolute panel `#dlg` is 900px tall'), true);
   assert.match(panelFix(s, { el: 2, role: '', position: 'absolute', top: 10, ty: 0, marginTop: -60, height: 300, above: 50 }), /marginTop: -60px.*safe-area/);
+});
+
+// ---- round 4 ----
+const SC = { box: { x: 0, y: 52, w: 375, h: 559 }, top: 0, max: 900 };
+test('H1: scrollsClear: a row under a bottom FAB scrolls clear unless it is the last one without padding', () => {
+  const fab = { x: 230, y: 539, w: 129, h: 56 }; // 16px from the bottom of the list box (52 + 559 = 611)
+  // A row covered at scroll 0 can scroll up and out from under the button.
+  assert.equal(scrollsClear({ x: 16, y: 530, w: 343, h: 64 }, fab, SC), true);
+  // The last row at the end of the scroll, with no padding below it: covered wherever the list is.
+  assert.equal(scrollsClear({ x: 16, y: 540, w: 343, h: 64 }, fab, { ...SC, top: 900 }), false);
+  // ...with 96px of padding it sits above the button at the end.
+  assert.equal(scrollsClear({ x: 16, y: 450, w: 343, h: 64 }, fab, { ...SC, top: 900 }), true);
+  // A list that cannot scroll: what is covered stays covered.
+  assert.equal(scrollsClear({ x: 16, y: 530, w: 343, h: 64 }, fab, { ...SC, max: 0 }), false);
+  // A control floating at the top of a list with no top padding: the first row starts under it.
+  assert.equal(scrollsClear({ x: 16, y: 52, w: 343, h: 64 }, { x: 16, y: 60, w: 343, h: 48 }, SC), false);
+  assert.equal(scrollsClear({ x: 16, y: 52, w: 343, h: 64 }, { x: 16, y: 60, w: 343, h: 48 }, null), false);
+});
+
+test('H1: floatsOver: a positioned control outside the list the other item scrolls in', () => {
+  const row = { el: 10, path: [10, 4, 3, 2, 1], scroller: 4, positioned: [] };
+  const fab = { el: 20, path: [20, 3, 2, 1], scroller: -1, positioned: [20] };
+  assert.equal(floatsOver(fab, row), true);
+  assert.equal(floatsOver(row, fab), false);
+  // A screen container positioned absolutely around both is not what floats.
+  assert.equal(floatsOver({ ...fab, positioned: [2] }, row), false);
+  // Inside the same list: not floating over it.
+  assert.equal(floatsOver({ ...fab, path: [20, 4, 3, 2, 1] }, row), false);
+});
+
+test('H1: checkOverlap: a FAB over list rows is left to the in-page measurements, which report only content that cannot scroll clear', () => {
+  const elements = [el('div'), el('div'), el('div'), el('div'), el('div.list'), ...Array.from({ length: 5 }, () => el('div')), { ...el('div > a', 'Book swap'), role: 'link', tag: 'a' }, ...Array.from({ length: 9 }, () => el('div')), { ...el('button[aria-label="New notice"]', 'New notice'), label: 'New notice', role: 'button' }];
+  const row = control(10, 'Book swap', { x: 16, y: 530, w: 343, h: 64 }, { path: [10, 4, 3, 2, 1], scroller: 4, positioned: [], paintsBox: true });
+  const fab = control(20, 'New notice', { x: 230, y: 539, w: 129, h: 56 }, { path: [20, 3, 2, 1], positioned: [20], paintsBox: true });
+  const base = { ...snap({ elements, interactives: [row, fab] }), scrollers: { 4: SC } };
+  // Without the float pass the pair is not compared as an ordinary overlap.
+  assert.deepEqual(checkOverlap(base), []);
+  const entry = (rect, geom) => ({ float: 20, floatRect: fab.rect, el: 10, path: row.path, kind: 'control', label: 'Book swap', rect, vis: rect, scroller: 4, geom, fontSize: null, paintsBox: true });
+  // Covered where the list is now, but it scrolls clear: nothing.
+  assert.deepEqual(checkOverlap({ ...base, floating: [entry(row.rect, '4@0')], floatScrollers: { '4@0': SC } }), []);
+  // A list that does not scroll: reported, with the padding fix.
+  const [i] = checkOverlap({ ...base, floating: [entry(row.rect, '4@0')], floatScrollers: { '4@0': { ...SC, max: 0 } } });
+  assert.equal(i.severity, 'high');
+  assert.match(i.message, /^"Book swap" is under the floating "New notice" \(129×55px\) and its container does not scroll\.$/);
+  assert.match(i.fix, /^`button\[aria-label="New notice"\]` floats over the scrolling container `div\.list` \(that is fine\), but the content cannot scroll clear of it: add bottom padding of at least 72px/);
+  // At the end of the scroll the last row is still under the button.
+  const [e] = checkOverlap({ ...base, floating: [entry({ x: 16, y: 540, w: 343, h: 64 }, '4@900')], floatScrollers: { '4@900': { ...SC, top: 900 } } });
+  assert.match(e.message, /"Book swap" is under the floating "New notice" \(129×55px\) even with its list scrolled to the end/);
+  // data-screensweep-ignore on the floating control drops it.
+  const ign = withoutIgnored({ ...base, interactives: [row, { ...fab, ignore: ['overlap'] }], floating: [entry({ x: 16, y: 540, w: 343, h: 64 }, '4@900')], floatScrollers: { '4@900': { ...SC, top: 900 } } }, 'overlap');
+  assert.deepEqual(checkOverlap(ign), []);
+});
+
+test('L4: a negative top margin that pulls content under the fixed header is named in the fix', () => {
+  const elements = [{ ...el('header', 'Your trip'), tag: 'header' }, { ...el('main'), tag: 'main' }, el('main > h2', 'Trip summary')];
+  const t = text(2, 'Trip summary', { x: 16, y: 28, w: 200, h: 28 }, { path: [2, 1], negMargin: { el: 1, px: -44 } });
+  const s = snap({ elements, texts: [t], bars: [{ el: 0, path: [0], rect: { x: 0, y: 0, w: 375, h: 56 }, anchor: 'top', position: 'fixed', above: [] }] });
+  const [i] = checkCutoff(s);
+  assert.match(i.fix, /^Remove the negative top margin \(marginTop: -44px\) on `main`: it pulls "Trip summary" up under the header "Your trip" \(`header`\), which is 56px tall/);
+  // A margin too small to explain it is not blamed.
+  const small = { ...s, texts: [{ ...t, negMargin: { el: 1, px: -2 } }] };
+  assert.match(checkCutoff(small)[0].fix, /^Add top padding equal to the header's height \(56px\)/);
+});
+
+test('L5: low tap targets with one style are grouped with a count; medium ones and unique ones stay single', () => {
+  const elements = Array.from({ length: 8 }, (_, k) => el(`div > button:nth-of-type(${k + 1})`, `Seat ${k + 1}`));
+  const seats = Array.from({ length: 6 }, (_, k) => control(k, `Seat ${k + 1}`, { x: k * 46, y: 100, w: 40, h: 40 }, { styleKey: 'div.seatrow > button.seat' }));
+  const other = control(6, 'Help', { x: 0, y: 200, w: 40, h: 40 }, { styleKey: 'div.bar > button.help' });
+  const tiny = control(7, 'Close', { x: 0, y: 300, w: 20, h: 20 }, { styleKey: 'div.seatrow > button.seat' });
+  const issues = checkTapTargets(snap({ elements, interactives: [...seats, other, tiny] }));
+  assert.equal(issues.length, 3);
+  const g = issues.find((i) => /^6 tap targets/.test(i.message));
+  assert.match(g.message, /^6 tap targets with the same style \("Seat 1", "Seat 2", "Seat 3", …\) are 40×40px; Apple's guideline is 44×44\.$/);
+  assert.equal(g.selector, 'div.seatrow > button.seat');
+  assert.equal(g.key, 'tapgroup|div.seatrow > button.seat|40x40');
+  assert.ok(!('group' in g) && !('styleKey' in g));
+  assert.ok(issues.some((i) => i.message.startsWith('Tap target "Help" is 40×40px')));
+  assert.equal(issues.find((i) => /Close/.test(i.message)).severity, 'medium');
+});
+
+test('L7: ref names an element by its own testID, id or aria-label, else by role and text before the selector', () => {
+  const s = snap({
+    elements: [
+      el('[data-testid="feed"] > div > a', 'Ravi Menon 2d'),
+      { ...el('#root > div > div:nth-of-type(5) > a', 'Ravi Menon 2d Anyone up for the park run tourism trip on Saturday'), role: 'link', tag: 'a' },
+      { ...el('a[aria-label="New post"]'), label: 'New post' },
+      el('#save'),
+      { ...el('div > div', ''), role: null },
+    ],
+  });
+  assert.equal(ref(s, 0), 'the div "Ravi Menon 2d" (`[data-testid="feed"] > div > a`)');
+  assert.equal(ref(s, 1), 'the link "Ravi Menon 2d Anyone up for the park run…" (`#root > div > div:nth-of-type(5) > a`)');
+  assert.equal(ref(s, 2), '`a[aria-label="New post"]`');
+  assert.equal(ref(s, 3), '`#save`');
+  assert.equal(ref(s, 4), '`div > div`');
+  assert.equal(ref(s, 1, { words: false }), '`#root > div > div:nth-of-type(5) > a`');
+  assert.equal(ref(s, 9), '`?`');
 });

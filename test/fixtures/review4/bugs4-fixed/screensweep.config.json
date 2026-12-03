@@ -1,0 +1,8 @@
+{"routes":["/","/offers","/profile/edit","/poll","/stats","/statement","/checkout","/wallet","/trip","/plans","/promo"],
+ "flows":[
+  {"name":"save phone","steps":[{"goto":"/profile/edit"},{"type":{"target":"Mobile number","text":"07700 900123"}},{"tap":"Save changes"},{"expect":"07700 900123"}]},
+  {"name":"vote","steps":[{"goto":"/poll"},{"expect":{"testID":"vote-tick","visible":false}},{"tap":"Thursday"},{"expect":"You voted for Thursday"}]},
+  {"name":"checkout","steps":[{"goto":"/checkout"},{"tap":"Confirm booking"},{"expect":"Booking confirmed"}]},
+  {"name":"add card","steps":[{"goto":"/wallet"},{"tap":"Add a payment card","navigates":true},{"type":{"target":"Card number","text":"4242 4242 4242 4242"}},{"tap":"Save card","navigates":true},{"expect":"Card ending 4242"}]},
+  {"name":"promo","steps":[{"goto":"/promo"},{"type":{"target":"Promo code","text":"winter10"}},{"tap":"Apply code"},{"expect":"WINTER10 applied: 10% off"}]}
+ ]}

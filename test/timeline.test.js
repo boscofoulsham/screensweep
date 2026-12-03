@@ -121,3 +121,24 @@ test('content check: text that differs between light and dark mode in every pair
   assert.deepEqual(contentByScheme(screens), []);
   assert.deepEqual(contentByScheme([sc('light/small/default-text', 'Switch to dark mode'), sc('dark/small/default-text', 'Switch to light mode')]), []);
 });
+
+// ---- round 4 ----
+test('L6: a status line the screen keeps cycling through by itself is not a revert after an action', () => {
+  // Before the action the screen already showed both values; after it, the cycle goes on.
+  const entries = [T(0, 'Running club', 'Sam is typing…'), T(100, 'Running club', 'Sam, Priya, Jonas, you'), T(1300, 'Running club', 'Sam is typing…')];
+  const prior = new Set(['Running club', 'Sam is typing…', 'Sam, Priya, Jonas, you']);
+  assert.deepEqual(analyseFlicker(entries, { kind: 'action', end: 1500, prior }), []);
+  // Without that history the same window is a revert (a new value that was undone).
+  const issues = analyseFlicker(entries, { kind: 'action', end: 1500, prior: new Set(['Running club', 'Sam is typing…']) });
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].check, 'revert');
+});
+
+test('L6: an idle window (an expect or wait not following an action on this page) never reports a revert', () => {
+  const entries = [T(0, 'Saved: 07700 900456'), T(100, 'Saved: 07700 900123'), T(1300, 'Saved: 07700 900456')];
+  assert.equal(analyseFlicker(entries, { kind: 'action', end: 1500 })[0].check, 'revert');
+  assert.deepEqual(analyseFlicker(entries, { kind: 'idle', end: 1500 }), []);
+  // A brief swap is still a flicker when idle.
+  const brief = [T(0, 'Balance £1,204.50'), T(100, 'Balance £1,240.50'), T(400, 'Balance £1,204.50')];
+  assert.equal(analyseFlicker(brief, { kind: 'idle', end: 1500 })[0].check, 'flicker');
+});

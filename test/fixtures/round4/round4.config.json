@@ -1,0 +1,8 @@
+{
+  "routes": ["/fab", "/fab-z", "/fab-nopad", "/fab-static", "/fab-top", "/swipe", "/below", "/trip", "/seats", "/rnw"],
+  "flows": [
+    { "name": "confirm under banner", "steps": [{ "goto": "/banner" }, { "tap": "Confirm booking" }, { "expect": "Booking confirmed" }] },
+    { "name": "promo", "steps": [{ "goto": "/promo" }, { "type": { "target": "Promo code", "text": "spring5" } }, { "tap": "Apply code" }, { "expect": "SPRING5 applied" }] },
+    { "name": "open notice", "steps": [{ "goto": "/fab" }, { "tap": "Book swap", "navigates": true }, { "expect": "Round 4 fixtures" }] }
+  ]
+}

@@ -50,3 +50,14 @@ Changes after the third independent review (still 0.1.0, unreleased):
 - `cutoff` inside a positioned dialog or panel names the offset (top, transform, margin) that puts its top above the screen.
 - Which screens reached by flows get the layout checks no longer depends on job timing: they are reported after all jobs finish, in config order, skipping screens already checked as routes.
 - `httpCredentials` is validated; the README documents `driver` and `httpCredentials`.
+
+Changes after the fourth independent review (still 0.1.0, unreleased):
+
+- `overlap`: a control positioned over a scroll container it is not inside (the React Native floating action button over a `FlatList`) is judged like a pinned bar. The container is measured where it is and scrolled to its end, and only content that no scroll position brings clear of the control is reported, with the padding the list needs. A positioned control over content that cannot scroll clear of it is still reported.
+- Occlusion is hit-tested for items above and below the first screenful too (scrolled into view and back), so swipe-to-reveal actions behind an opaque row are not overlaps anywhere on the page.
+- A button under a visible banner gets a "move it, reserve space or let the user dismiss it" fix; the "pointerEvents: 'none'" wording is kept for invisible overlays.
+- A failed `expect` after a tap that changed nothing in the page says so and points at the tap's handler.
+- A negative top margin that pulls content under the header (or above the screen) is named in the fix.
+- `low` tap targets that share one style are one issue with a count.
+- Fixes name elements by their own testID, id or aria-label, or by role and text before an anonymous React Native Web selector; selectors are also anchored on a unique `aria-label`.
+- Timing windows are exactly `burst.duration` long however slow the machine is; a value the screen already showed before an action coming back is not a revert; an `expect` or `wait` that does not follow an action on the same page cannot report a revert; a tap that opens a new document is judged as a page load.
