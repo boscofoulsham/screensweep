@@ -14,7 +14,7 @@ This is `screensweep demo` run against the bundled demo app, which has planted b
 
 ```text
 $ screensweep demo
-screensweep 0.1.0: checked 49 screen×state combinations (6 routes × 8 states, plus 3 flows) in 23.9s
+screensweep 0.1.0: checked 49 screen×state combinations (6 routes × 8 states, plus 3 flows) in 30.9s
 
   HIGH    27   console-error 8, overflow 16, flow 1, dead-loop 1, revert 1
   MEDIUM  34   contrast 8, flicker 2, tap-target 8, overlap 8, cutoff 8
@@ -29,9 +29,9 @@ screensweep 0.1.0: checked 49 screen×state combinations (6 routes × 8 states, 
   [high]   flow:invite a friend  dead-loop: Flow loops: after flow "invite a friend" step 4 (tap "Send invite") the app is back …
   [high]   flow:save display name  revert: "Sam Taylor" appeared after flow "save display name" step 3 (tap "Save") but was gone…
   [medium] /  contrast: Text "Last synced 2 min ago" has contrast 1.74:1 (#c4c4c4 on #ffffff); WCAG AA needs 4.5:1.
-  [medium] /  flicker: "Your streak: 5 days" appeared for 599 ms and then disappeared.
+  [medium] /  flicker: "Your streak: 5 days" appeared for 601 ms and then disappeared.
   [medium] /  tap-target: Tap target "Dismiss tip" is 20×20px; WCAG 2.5.8 needs at least 24×24.
-  [medium] /friends  flicker: Screen flickers: "You + Sam" was replaced by "Invite Sam" for 350 ms, then came back.
+  [medium] /friends  flicker: Screen flickers: "You + Sam" was replaced by "Invite Sam" for 337 ms, then came back.
   [medium] /profile  overlap: "Alexandra Montgomery-Smith" and "PRO" overlap (41×15px).
   [medium] /settings  contrast: Text "Your name is shown to friends you invit…" has contrast 1.65:1 (#3a3a3a on #121212); WCAG A…
   [medium] /settings  cutoff: "Sam" is hidden under the header pinned to the top `#app > div:nth-of-type(1)`.
