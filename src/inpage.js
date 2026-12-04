@@ -136,6 +136,16 @@ export function timelineInit(opts) {
   }
   ss.snap = snap;
   ss.texts = texts;
+  // Only the text on the screen: which rows a virtualised list has mounted below the fold depends on timing.
+  ss.onScreenTexts = () => {
+    const c = collect();
+    const vw = document.documentElement.clientWidth;
+    const vh = document.documentElement.clientHeight;
+    return c.texts.filter((t, i) => {
+      const b = c.boxes[i];
+      return !b || (b[0] < vw && b[0] + b[2] > 0 && b[1] < vh && b[1] + b[3] > 0);
+    });
+  };
   ss.now = () => Date.now();
 
   // A change "counts" for settling unless it is inline-style churn (JS animations) or a number ticking
@@ -170,6 +180,16 @@ export function timelineInit(opts) {
   document.addEventListener('DOMContentLoaded', schedule);
   window.addEventListener('load', schedule);
   setInterval(snap, Math.max(16, (opts && opts.interval) || 150));
+  // Frames, to tell "nothing changed" from "the page could not run": a gap of more than 200 ms between frames
+  // (a busy machine, a big bundle still executing) does not count as quiet time.
+  ss.lastBlocked = Date.now();
+  let lastFrame = performance.now();
+  const frame = (t) => {
+    if (t - lastFrame > 200) ss.lastBlocked = Date.now();
+    lastFrame = t;
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
 }
 
 /**
@@ -273,7 +293,8 @@ export function textScaleInit(scale) {
 export function domQuietFor(quiet) {
   const ss = window.__ss;
   if (!ss) return true;
-  return Date.now() - ss.lastMutation >= quiet;
+  const now = Date.now();
+  return now - ss.lastMutation >= quiet && now - (ss.lastBlocked || 0) >= quiet;
 }
 
 /**
@@ -305,6 +326,8 @@ export function busyState() {
     );
   }
   const spinner = [...document.querySelectorAll('[role="progressbar"]:not([aria-valuenow])')].find(shown);
+  // A page with no visible text, image or canvas yet (a JavaScript app that has not rendered) is still loading.
+  if (!busy && document.body && !(document.body.innerText || '').trim() && !document.querySelector('img,canvas,svg,video')) busy = document.body;
   const describe = (el) => (el ? `${el.tagName.toLowerCase()}${el.getAttribute('aria-busy') === 'true' ? '[aria-busy=true]' : el.getAttribute('data-slot') ? `[data-slot=${el.getAttribute('data-slot')}]` : el.className && typeof el.className === 'string' ? `.${el.className.trim().split(/\s+/)[0]}` : ''}` : null);
   return { busy: describe(busy), spinner: describe(spinner) };
 }
@@ -1495,6 +1518,7 @@ export function readIdentity() {
   return {
     path: location.pathname + location.search + location.hash,
     texts: window.__ss ? window.__ss.texts() : [],
+    onScreen: window.__ss && window.__ss.onScreenTexts ? window.__ss.onScreenTexts() : null,
     docId: window.__ss ? window.__ss.docId : null,
   };
 }

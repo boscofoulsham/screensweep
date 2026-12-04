@@ -143,3 +143,11 @@ test("round 5 reviewer's 15 planted bugs: all found, B5, B12 and B15 included; t
   assert.equal(lines(fixed.report.issues.filter((i) => i.severity !== 'low')), '');
   assert.equal(fixed.code, 0);
 });
+
+test('L5: a flow screen counts as already checked by its on-screen text, not by rows mounted off screen', async () => {
+  const { seenIdentity } = await import('../src/sweep.js');
+  const a = seenIdentity({ path: '/', texts: ['Browse', 'Row 1', 'Row 40'], onScreen: ['Browse', 'Row 1'] });
+  const b = seenIdentity({ path: '/', texts: ['Browse', 'Row 1'], onScreen: ['Browse', 'Row 1'] });
+  assert.equal(a, b);
+  assert.notEqual(seenIdentity({ path: '/', texts: ['Browse'] }), seenIdentity({ path: '/', texts: ['Browse', 'Sheet open'] }));
+});

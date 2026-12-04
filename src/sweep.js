@@ -225,7 +225,8 @@ export class Sweep {
     }
     const snap = await this.checkScreen(page, state, { screen: route, route, extraIssues: extra, visualDiff: true });
     const parts = await d.identityParts(page);
-    this.identitySet(state).add(screenIdentity(parts.path, parts.texts));
+    // Which screens count as "already checked" goes by the text on the screen (see seenIdentity).
+    this.identitySet(state).add(seenIdentity(parts));
     if (candidates.length) {
       // Timing checks are confirmed by loading the screen a second time; one-off sightings are only "low".
       const again = await this.loadTimeline(page, route);
@@ -656,7 +657,7 @@ export class Sweep {
         if (!confirm && !looked.has(afterId)) {
           looked.add(afterId);
           const r = await this.inspectScreen(page, state, { screen: `${screenKey} step ${i + 1}`, route: after.path, extraIssues: [] }).catch(() => null);
-          if (r) this.flowScreens.push({ order: [this.config.flows.indexOf(flow), this.states.indexOf(state), i], identity: afterId, result: r });
+          if (r) this.flowScreens.push({ order: [this.config.flows.indexOf(flow), this.states.indexOf(state), i], identity: seenIdentity(after), result: r });
         }
         push(stepIssues, after.path);
         prevMark = mark;
@@ -786,6 +787,14 @@ export function tapError(err, target, found) {
       ? `${by} is showing on top of ${what} on ${where} and catches the tap. Keep it from covering ${what}: move it, or reserve space for it (bottom padding equal to its height on the content under a bar pinned to the bottom), or let the user dismiss it first (and add a step that taps its close or accept button to the flow if a user would do that). ${what} itself is fine.`
       : `Something covers ${what} on ${where}: ${by} catches the tap. If it is meant to be visible (a banner, a bar), move it or reserve space so it does not cover ${what}, or let the user dismiss it first; if it is a leftover invisible overlay, remove it or give it pointerEvents: 'none' / display: 'none' while hidden. ${what} itself is fine.`;
   return e;
+}
+
+/**
+ * Identity used to decide whether a screen a flow reached was already checked: path plus the text on the
+ * screen, not text mounted off screen (rows a virtualised list renders below the fold vary with timing).
+ */
+export function seenIdentity(parts) {
+  return screenIdentity(parts.path, parts.onScreen ?? parts.texts);
 }
 
 /** Log entries up to `end` (the end of an on-load burst). */
