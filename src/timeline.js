@@ -63,12 +63,19 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
   // ("Copy" → "Copied!" → "Copy") is button feedback, not flicker or a revert.
   const fb = new Set(feedback.map((f) => String(f).replace(/\s+/g, ' ').trim()).filter(Boolean));
   const keep = (s) => !ignore.some((re) => re.test(s));
+  // Text whose block lies entirely outside the screen is not seen by anyone: a virtualised list mounting and
+  // unmounting rows below the fold is not flicker.
+  const onScreen = (e, i) => {
+    const b = e.boxes && e.boxes[i];
+    if (!b || !e.vw || !e.vh) return true;
+    return b[0] < e.vw && b[0] + b[2] > 0 && b[1] < e.vh && b[1] + b[3] > 0;
+  };
   const states = entries.map((e) => {
     const box = new Map();
     e.texts.forEach((t, i) => {
       if (e.boxes && e.boxes[i] && !box.has(t)) box.set(t, e.boxes[i]);
     });
-    return { t: e.t, raw: new Set(e.texts.filter(keep)), box };
+    return { t: e.t, raw: new Set(e.texts.filter((t, i) => keep(t) && onScreen(e, i))), box };
   });
   for (const s of states) s.norm = new Set([...s.raw].map(normDigits));
   const issues = [];
@@ -144,7 +151,9 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
       selector: null,
       text: `${a.join(' | ')} → ${b.join(' | ')}`,
       rect: null,
-      key: `flicker|${[...a].sort().join('|')}→${[...b].sort().join('|')}`,
+      // The same swap seen the other way round (A→B→A or B→A→B, depending on where the window starts) is the
+      // same event, so the key does not depend on the order: a replay confirms it either way.
+      key: `flicker|${[[...a].sort().join('|'), [...b].sort().join('|')].sort().join('↔')}`,
       states: { a, b },
       fix: `Find what briefly switches ${aTxt} to ${bTxt} (usually a default or stale value rendered before the real one, or two effects racing) and render one stable value or a placeholder until the final state is known.`,
     });

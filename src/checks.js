@@ -42,7 +42,8 @@ const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 export function checkOverflow(snap) {
   const issues = [];
   const byClipper = new Map();
-  for (const t of snap.texts) {
+  // Text partly cut off first; text pushed out of sight entirely (chips past the end of a row) after.
+  for (const t of [...snap.texts, ...(snap.clippedAway || [])]) {
     if (!t.clip) continue;
     const k = `${t.clip.by}|${t.clip.axis}`;
     if (!byClipper.has(k)) byClipper.set(k, t);
@@ -56,6 +57,8 @@ export function checkOverflow(snap) {
       severity: shaved ? 'low' : 'high',
       message: shaved
         ? `The edge of "${truncate(t.text, 50)}" is clipped by ${t.clip.over}px (part of the letters is hidden by its container).`
+        : t.clip.whole
+        ? `Text "${truncate(t.text, 50)}" is hidden entirely: it is ${t.clip.over}px past the edge of a container that hides its overflow.`
         : `Text "${truncate(t.text, 50)}" is cut off ${horiz ? 'horizontally' : 'vertically'} by ${t.clip.over}px (its container hides the overflow).`,
       selector: sel(snap, t.clip.by),
       text: truncate(t.text, 80),
@@ -184,6 +187,7 @@ export function checkOverlap(snap) {
   const inBar = (it) => barIds.some((id) => it.path.includes(id));
   const items = overlapItems(snap).sort((a, b) => a.rect.y - b.rect.y);
   const seen = new Set();
+  const reported = []; // pairs of overlap items already reported
   const issues = [];
   for (let i = 0; i < items.length; i++) {
     const a = items[i];
@@ -221,6 +225,7 @@ export function checkOverlap(snap) {
       const pair = [a.el, b.el].sort((p, q) => p - q).join('|');
       if (seen.has(pair)) continue;
       seen.add(pair);
+      reported.push([a, b]);
       const sa = sel(snap, a.el);
       const sb = sel(snap, b.el);
       issues.push({
@@ -265,6 +270,25 @@ export function checkOverlap(snap) {
       fix: floatFix(snap, f.float, f.scroller, f.floatRect, sc),
     });
   }
+  // A control completely covered by something that does not move away from it (measured in the page).
+  for (const c of snap.covered || []) {
+    const pair = [c.el, c.cover].sort((p, q) => p - q).join('|');
+    if (seen.has(pair)) continue;
+    seen.add(pair);
+    const sa = sel(snap, c.el);
+    const sb = sel(snap, c.cover);
+    const cl = snap.elements[c.cover]?.label || elText(snap, c.cover) || sb;
+    issues.push({
+      check: 'overlap',
+      severity: 'high',
+      message: `"${truncate(c.label || sa, 40)}" is completely covered by "${truncate(cl, 40)}" (${Math.round(c.coverRect.w)}×${Math.round(c.coverRect.h)}px): it cannot be seen or tapped, and nothing scrolls it out from under it.`,
+      selector: sa,
+      text: `${truncate(c.label || '', 40)} / ${truncate(cl, 40)}`,
+      rect: unionRect(c.coverRect, snap.interactives.find((i) => i.el === c.el)?.vis ?? c.coverRect),
+      key: `covered|${sa}|${sb}`,
+      fix: `Keep ${ref(snap, c.el)} out from under ${ref(snap, c.cover)} (${Math.round(c.coverRect.h)}px tall): put the bar in the layout below the content instead of over it, or end the content above it (bottom padding or a bottom inset of at least ${Math.round(c.coverRect.h)}px) and let the content scroll.`,
+    });
+  }
   // An opaque box that is not a control (a price pill, a badge, a label chip) painted over the letters of
   // other text. Found in the page by hit-testing (the box is on top); the same thresholds as for text apply.
   for (const c of snap.covers || []) {
@@ -278,6 +302,9 @@ export function checkOverlap(snap) {
     if (!x) continue;
     const pair = [c.el, t.el].sort((p, q) => p - q).join('|');
     if (seen.has(pair)) continue;
+    // The same badge over the same text, already reported as a pair (the badge's own text or control): once.
+    const inBox = (it) => it.el === c.el || it.path.includes(c.el);
+    if (reported.some(([a, b]) => (a.el === t.el && inBox(b)) || (b.el === t.el && inBox(a)))) continue;
     seen.add(pair);
     const sb = sel(snap, c.el);
     const st = sel(snap, t.el);
@@ -342,6 +369,54 @@ export function checkCutoff(snap) {
             ? `Remove the negative top margin (marginTop: ${neg.px}px) on ${ref(snap, neg.el)}: it pulls "${truncate(first.label, 30)}" up under ${ref(snap, bar.el)}, which is ${Math.round(bar.rect.h)}px tall. The content below the header has to start at least ${Math.round(bar.rect.h)}px from the top.`
             : `Add top padding equal to the header's height (${Math.round(bar.rect.h)}px) to the content below ${ref(snap, bar.el)}, or take the header out of absolute/fixed positioning.`
           : `Add bottom padding equal to the bar's height (${Math.round(bar.rect.h)}px) to the scrolling content so the last items can scroll clear of ${ref(snap, bar.el)}.`,
+    });
+  }
+  // Below the bottom of the screen in a panel that runs off it and does not scroll: cannot be reached at all.
+  const byPanel = new Map();
+  for (const b of snap.belowEdge || []) {
+    if (!byPanel.has(b.panel)) byPanel.set(b.panel, []);
+    byPanel.get(b.panel).push(b);
+  }
+  for (const [panel, list] of byPanel) {
+    const first = list.reduce((a, b) => (b.below > a.below ? b : a));
+    const ps = sel(snap, panel);
+    const extra = list.length > 1 ? ` (and ${list.length - 1} more item${list.length > 2 ? 's' : ''})` : '';
+    const pct = /%$/.test(String(first.top)) ? ` (top: ${first.top})` : '';
+    issues.push({
+      check: 'cutoff',
+      severity: 'high',
+      message: `"${truncate(first.label, 40)}"${extra} is below the bottom of the ${snap.viewport.height}px-high screen, inside ${ref(snap, panel)}, which starts ${first.panelTop}px down and runs ${first.panelOver}px past the bottom without scrolling, so it cannot be reached.`,
+      selector: sel(snap, first.el),
+      text: truncate(first.label, 80),
+      rect: null,
+      key: `below|${ps}`,
+      fix: `Make ${ref(snap, panel)} fit the screen: anchor it to the bottom (bottom: 0) instead of placing it ${first.panelTop}px down${pct}, give it maxHeight: '100%' (less any top gap), and put its content in a ScrollView (overflow-y: auto) so everything can be scrolled to.`,
+    });
+  }
+  // Above the top of an inner scroll view, beyond where it can scroll: like content above the screen.
+  const byScroller = new Map();
+  for (const a of snap.aboveInner || []) {
+    if (!byScroller.has(a.scroller)) byScroller.set(a.scroller, []);
+    byScroller.get(a.scroller).push(a);
+  }
+  for (const [scroller, list] of byScroller) {
+    const first = list.reduce((a, b) => (b.above > a.above ? b : a));
+    const extra = list.length > 1 ? ` (and ${list.length - 1} more item${list.length > 2 ? 's' : ''})` : '';
+    const shift = list.map((x) => x.shift).find(Boolean);
+    const neg = list.map((x) => x.negMargin).find(Boolean);
+    issues.push({
+      check: 'cutoff',
+      severity: 'medium',
+      message: `"${truncate(first.label, 40)}"${extra} starts ${first.above}px above the top of the scroll view ${ref(snap, scroller, { words: false })}, further than it can scroll, so it can never be seen.`,
+      selector: sel(snap, first.el),
+      text: truncate(first.label, 80),
+      rect: null,
+      key: `above-scroll|${sel(snap, scroller)}`,
+      fix: shift
+        ? `Remove the vertical transform (translateY(${shift.px}px)) on ${ref(snap, shift.el)}: it lifts the content above the top of its scroll view. If it is a keyboard offset, apply it only while the keyboard is open (or use KeyboardAvoidingView).`
+        : neg
+        ? `Remove the negative top margin (marginTop: ${neg.px}px) on ${ref(snap, neg.el)}: it pulls the content above the top of its scroll view, where it cannot be scrolled to.`
+        : `Move the content of ${ref(snap, scroller, { words: false })} down so it starts at the top of the scroll view (remove the negative offset that lifts it), and respect the safe-area inset at the top.`,
     });
   }
   const above = items.filter((it) => it.vis.y < -1 && it.vis.y + it.vis.h > 1);
@@ -638,9 +713,13 @@ export function withoutIgnored(snap, check) {
   return {
     ...snap,
     floating: (snap.floating || []).filter((f) => keep(f) && !dropped.has(f.float)),
+    covered: (snap.covered || []).filter(keep),
+    belowEdge: (snap.belowEdge || []).filter(keep),
+    aboveInner: (snap.aboveInner || []).filter(keep),
     texts: snap.texts.filter(keep),
     interactives: snap.interactives.filter(keep),
     wide: snap.wide.filter(keep),
+    clippedAway: (snap.clippedAway || []).filter(keep),
     bars: (snap.bars || []).filter(keep),
     // covers refer to texts by index: resolve them before the texts are filtered.
     covers: (snap.covers || []).map((c) => ({ ...c, t: c.t ?? snap.texts[c.text] })).filter((c) => c.t && keep(c) && keep(c.t)),

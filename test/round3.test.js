@@ -205,7 +205,9 @@ test("round 3 reviewer's 12 planted bugs: all found, each with the fix pointing 
   const revert = find('flow:save address', 'revert', /"48 Sample Close" appeared after .*tap "Save address"/);
   need(revert && revert.severity === 'high', '1 stale cache puts the old address back');
   assert.match(revert.fix, /stale fetch, cache/);
-  need(find('/inbox', 'flicker', /"5 unread" was replaced by "4 unread"/), '2 unread count flicks');
+  // A periodic swap is seen as A→B→A or B→A→B depending on where the window starts; both are the same event.
+  const unread = find('/inbox', 'flicker', /"(5|4) unread" was replaced by "(4|5) unread"/);
+  need(unread && unread.severity === 'medium', '2 unread count flicks');
   need(find('flow:greeting', 'flow', /expected "Priya" to be visible/), '3 mock name instead of the user');
   need(find('flow:answer quiz', 'flow', /step 2 .*expected "Correct" to be hidden, but it is visible/), '4 tick before answering');
   assert.ok(!all.some((i) => i.screen === 'flow:answer quiz' && i.severity !== 'low' && /step 4/.test(i.message)), 'H2: no second failure after the tap');

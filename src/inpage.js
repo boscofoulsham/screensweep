@@ -12,6 +12,9 @@ export function timelineInit(opts) {
   if (window.__ss || window.top !== window) return;
   const IGNORE_SEL =
     '[role="status"],[role="alert"],[role="progressbar"],[aria-live]:not([aria-live="off"]),[aria-busy="true"],[data-screensweep-ignore=""],[data-screensweep-ignore~="flicker"]';
+  // Live regions (toasts, "Copied!", status lines) are recorded separately: flicker and revert never look at
+  // them, but a `transient` expect does.
+  const LIVE_SEL = '[role="status"],[role="alert"],[aria-live]:not([aria-live="off"])';
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'TITLE', 'OPTION']);
   const ss = {
     docId: Math.random().toString(36).slice(2),
@@ -59,8 +62,9 @@ export function timelineInit(opts) {
   function collect() {
     const out = [];
     const boxes = [];
+    const live = [];
     const root = document.body;
-    if (!root) return { texts: out, boxes };
+    if (!root) return { texts: out, boxes, live };
     const blockOf = new Map();
     const seen = new Set();
     const okCache = new Map();
@@ -72,10 +76,21 @@ export function timelineInit(opts) {
       if (!/\S/.test(n.nodeValue)) continue;
       let ok = okCache.get(p);
       if (ok === undefined) {
-        ok = visible(p) && !p.closest(IGNORE_SEL) && !p.closest('svg') && p.getClientRects().length > 0;
+        const shown = visible(p) && !p.closest('svg') && p.getClientRects().length > 0;
+        ok = shown && !p.closest(IGNORE_SEL) ? true : shown && p.closest(LIVE_SEL) && !p.closest('[data-screensweep-ignore=""],[data-screensweep-ignore~="flicker"]') ? 'live' : false;
         okCache.set(p, ok);
       }
       if (!ok) continue;
+      if (ok === 'live') {
+        // The whole live region's text, once (a toast's message may be split over several spans).
+        const region = p.closest(LIVE_SEL);
+        if (!seen.has(region)) {
+          seen.add(region);
+          const t = (region.innerText || '').replace(/\s+/g, ' ').trim();
+          if (t && live.length < 50) live.push(t.slice(0, 300));
+        }
+        continue;
+      }
       let block = blockOf.get(p);
       if (block === undefined) {
         block = p;
@@ -95,7 +110,7 @@ export function timelineInit(opts) {
         boxes.push(box);
       }
     }
-    return { texts: out, boxes };
+    return { texts: out, boxes, live: [...new Set(live)] };
   }
 
   function snap() {
@@ -106,10 +121,10 @@ export function timelineInit(opts) {
     } catch {
       return;
     }
-    const sig = c.texts.join('\u0001');
+    const sig = `${c.texts.join('\u0001')}\u0002${c.live.join('\u0001')}`;
     if (sig !== ss.lastSig) {
       ss.lastSig = sig;
-      ss.log.push({ t: Date.now(), texts: c.texts, boxes: c.boxes, url: location.pathname + location.search + location.hash });
+      ss.log.push({ t: Date.now(), texts: c.texts, boxes: c.boxes, live: c.live, vw: document.documentElement.clientWidth, vh: document.documentElement.clientHeight, url: location.pathname + location.search + location.hash });
       if (ss.log.length > 3000) ss.log.splice(0, ss.log.length - 3000);
     }
   }
@@ -596,6 +611,104 @@ export async function collectSnapshot() {
     return -1;
   };
 
+  // ---- content above the top of an inner scroll view, where no scrolling can reach it ----
+  // (a keyboard offset left on, a negative margin): the page-level "above the screen" test, applied to the
+  // nearest vertical scroll container's top edge. A flipped (inverted) list is skipped.
+  const aboveInner = [];
+  const aboveSeen = new Set();
+  const flippedY = (a) => {
+    for (let x = a; x && x !== de; x = x.parentElement) {
+      const m = /matrix\(([^)]+)\)/.exec(style(x).transform || '');
+      if (m && parseFloat(m[1].split(',')[3]) < 0) return true;
+    }
+    return false;
+  };
+  const shiftWithin = (node, stop) => {
+    for (let a = node; a && a !== stop; a = a.parentElement) {
+      const m = /matrix\(([^)]+)\)/.exec(style(a).transform || '');
+      const ty = m ? parseFloat(m[1].split(',')[5]) || 0 : 0;
+      if (ty <= -1) return { el: idOf(a), px: Math.round(ty) };
+    }
+    return null;
+  };
+  const negMarginWithin = (node, stop) => {
+    for (let a = node; a && a !== stop; a = a.parentElement) {
+      const m = parseFloat(style(a).marginTop);
+      if (m <= -1) return { el: idOf(a), px: Math.round(m) };
+    }
+    return null;
+  };
+  function aboveScroll(el, rect, label) {
+    if (rect.y >= vh || rect.x >= vw || rect.x + rect.w <= 0 || aboveSeen.has(el) || aboveInner.length >= 100) return;
+    for (let a = el.parentElement; a && a !== body && a !== de; a = a.parentElement) {
+      const st = style(a);
+      if (!/(auto|scroll)/.test(st.overflowY)) continue;
+      const sb = paddingBox(a);
+      if (sb.y + sb.h <= 0 || sb.y >= vh || sb.h < 20 || flippedY(a)) return;
+      // How far it can still scroll up (a column-reverse container scrolls with negative scrollTop).
+      const minScroll = st.flexDirection === 'column-reverse' ? -(a.scrollHeight - a.clientHeight) : 0;
+      const gap = sb.y - (rect.y + (a.scrollTop - minScroll));
+      if (gap > 1 && !el.closest('[inert],[aria-hidden="true"],[hidden]')) {
+        aboveSeen.add(el);
+        aboveInner.push({ el: idOf(el), scroller: idOf(a), label: String(label()).slice(0, 120), above: Math.round(gap), shift: shiftWithin(el, a), negMargin: negMarginWithin(el, a), ignore: ignoreOf(el) });
+      }
+      return;
+    }
+  }
+
+  // Text pushed entirely out of the side of an overflow: hidden row (chips that do not wrap), with the row on
+  // screen at the text's height. Not: carousels (scroll-snap, aria-roledescription), intended truncation,
+  // a slide (text inside a block wider than itself), hidden subtrees.
+  const clippedAway = [];
+  function clippedAwayX(p, rect) {
+    if (clippedAway.length >= 100 || p.closest('[inert],[aria-hidden="true"],[hidden]')) return null;
+    let block = null;
+    for (let a = p; a && a !== body && a !== de; a = a.parentElement) {
+      const as = style(a);
+      if (!block && as.display !== 'inline' && as.display !== 'contents') block = a;
+      // Parked there on purpose (a swipe action at translateX(100%), an absolutely placed panel): not a chip.
+      if (as.overflowX === 'visible' && (as.position === 'absolute' || as.position === 'fixed' || (as.transform && as.transform !== 'none'))) return null;
+      if (as.overflowX === 'visible') continue;
+      if (as.overflowX !== 'hidden' && as.overflowX !== 'clip') return null;
+      if (as.textOverflow === 'ellipsis' || (as.scrollSnapType && as.scrollSnapType !== 'none') || /carousel|slide/i.test(a.getAttribute('aria-roledescription') || '')) return null;
+      const box = paddingBox(a);
+      // A one-line row (not a screen-sized shell that parks a drawer off to the side), on screen at the text's height.
+      if (box.w < 20 || box.h > Math.max(3 * rect.h, 80) || box.x >= vw || box.x + box.w <= 0 || box.y >= vh || box.y + box.h <= 0 || rect.y >= box.y + box.h || rect.y + rect.h <= box.y) return null;
+      const right = rect.x >= box.x + box.w - 0.5;
+      const left = rect.x + rect.w <= box.x + 0.5;
+      if (!right && !left) return null;
+      if (block && block !== a) {
+        const bb = block.getBoundingClientRect();
+        if (bb.width > rect.w + 4 && bb.width >= box.w * 0.5) return null; // a slide or panel, not a chip
+      }
+      const own = context(a, R(a.getBoundingClientRect()), false);
+      if (!own.vis) return null;
+      return { axis: 'x', by: idOf(a), over: Math.round(right ? rect.x + rect.w - (box.x + box.w) : box.x - rect.x), box, whole: true };
+    }
+    return null;
+  }
+
+  // Horizontal extent of the visible characters of a text node (whitespace-only runs left out).
+  const glyphRange = document.createRange();
+  const glyphExtent = (node) => {
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    const v = node.nodeValue;
+    const re = /\S+/g;
+    let m;
+    let k = 0;
+    while ((m = re.exec(v)) && k++ < 400) {
+      glyphRange.setStart(node, m.index);
+      glyphRange.setEnd(node, m.index + m[0].length);
+      for (const r of glyphRange.getClientRects()) {
+        if (r.width <= 0.5 || r.height <= 0.5) continue;
+        x0 = Math.min(x0, r.left);
+        x1 = Math.max(x1, r.right);
+      }
+    }
+    return x1 > x0 ? { x0, x1 } : null;
+  };
+
   // ---- text items ----
   const texts = [];
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'OPTION', 'TITLE']);
@@ -626,9 +739,21 @@ export async function collectSnapshot() {
         y2 = Math.max(y2, r.y + r.h);
       }
       const rect = { x, y, w: x2 - x, h: y2 - y };
-      if (rect.x >= vw || rect.x + rect.w <= 0) continue; // parked off-canvas (e.g. a closed drawer)
+      if (rect.x >= vw || rect.x + rect.w <= 0) {
+        // Parked off-canvas (e.g. a closed drawer), unless it is a chip pushed out of the end of a row.
+        const away = clippedAwayX(p, rect);
+        if (away) clippedAway.push({ el: idOf(p), path: pathOf(p), text: text.slice(0, 120), rect, fontSize, clip: away, ignore: ignoreOf(p) });
+        continue;
+      }
       const ctxInfo = context(p, rect, true);
-      if (!ctxInfo.vis) continue; // fully clipped away (collapsed, scrolled out) or visually hidden on purpose
+      aboveScroll(p, rect, () => text);
+      if (!ctxInfo.vis) {
+        // Fully clipped away: on purpose (collapsed, scrolled out, sr-only), unless it is a chip pushed out of
+        // the side of a row that hides its overflow and cannot scroll.
+        const away = clippedAwayX(p, rect);
+        if (away) clippedAway.push({ el: idOf(p), path: pathOf(p), text: text.slice(0, 120), rect, fontSize, clip: away, ignore: ignoreOf(p) });
+        continue;
+      }
 
       // Clipping by the nearest clipping ancestor on each axis.
       let clip = null;
@@ -667,6 +792,12 @@ export async function collectSnapshot() {
             }
             over = Math.max(box.x - rect.x, rect.x + rect.w - (box.x + box.w));
             tol = 1;
+            // Only visible characters count: with white-space: pre-wrap (React Native Web's Text) the space at
+            // a soft line break hangs past the line box. Measure the glyph boxes of the non-space runs instead.
+            if (over > tol) {
+              const g = glyphExtent(n);
+              if (g) over = Math.max(box.x - g.x0, g.x1 - (box.x + box.w));
+            }
           } else {
             const clamp = (st) => st.webkitLineClamp && st.webkitLineClamp !== 'none';
             if (clamp(as) || clamp(s)) continue; // intended line clamp (numberOfLines)
@@ -815,6 +946,7 @@ export async function collectSnapshot() {
     const rect = R(r);
     if (rect.x >= vw || rect.x + rect.w <= 0) continue;
     const ctxInfo = context(el, rect, false);
+    aboveScroll(el, rect, () => accessibleName(el));
     if (!ctxInfo.vis) continue;
     const s = style(el);
     const ownText = [...el.childNodes].some((c) => c.nodeType === 3 && /\S/.test(c.nodeValue));
@@ -880,6 +1012,133 @@ export async function collectSnapshot() {
       disabled: Boolean(el.closest(disabledSel)),
       occluded: occluded(el, ctxInfo.vis, ctxInfo.fixed),
     });
+  }
+
+  // The shadow of a positioned control with a box-shadow (a FAB) darkens the text near it; that text's
+  // background is judged from the CSS colours, not the shadowed pixels (like text partly under a toast).
+  for (const it of interactives) {
+    if (!it.positioned.length || it.fixed >= 0) continue;
+    const f = elements[it.el];
+    const sh = style(f).boxShadow;
+    if (!sh || sh === 'none') continue;
+    const ext = Math.min(40, Math.max(0, ...(sh.match(/-?\d+(\.\d+)?px/g) || []).map((v) => Math.abs(parseFloat(v)))));
+    const zone = { x: it.rect.x - ext, y: it.rect.y - ext, w: it.rect.w + 2 * ext, h: it.rect.h + 2 * ext };
+    for (const t of texts) if (!t.partlyCovered && !t.path.includes(it.el) && intersect(t.rect, zone)) t.partlyCovered = true;
+  }
+
+  // ---- controls completely covered by something that never moves away (a bar over the end of a form) ----
+  // A control hidden at its centre and corners by a painted element is reported when that element is not a
+  // whole layer over their common parent (another screen kept mounted, a modal), not a floating layer, not a
+  // pinned bar (the cutoff check's), the two do not just share a small component (a swipe row), and no
+  // scroll container can bring the control out from under it.
+  const covered = [];
+  const pinnedOf = (e) => {
+    for (let a = e; a && a !== body && a !== de; a = a.parentElement) {
+      const st = style(a);
+      if (st.position === 'fixed' || st.position === 'sticky') return a;
+    }
+    return null;
+  };
+  const clearIn = (r, cover, sc) => {
+    const lo = -sc.top;
+    const hi = sc.max - sc.top;
+    const vLo = r.h > sc.box.h ? lo : r.y + r.h - (sc.box.y + sc.box.h);
+    const vHi = r.h > sc.box.h ? hi : r.y - sc.box.y;
+    const a = Math.max(lo, vLo);
+    const b = Math.min(hi, vHi);
+    if (a > b + 0.5) return false;
+    return b >= r.y + r.h - cover.y - 0.5 || a <= r.y - (cover.y + cover.h) + 0.5;
+  };
+  for (const it of interactives) {
+    if (it.occluded !== true || it.disabled || covered.length >= 50) continue;
+    const el = elements[it.el];
+    if (el.closest('[inert],[aria-hidden="true"],[hidden]')) continue;
+    const r = it.vis;
+    const pts = [
+      [r.x + r.w / 2, r.y + r.h / 2],
+      [r.x + 2, r.y + 2],
+      [r.x + r.w - 2, r.y + 2],
+      [r.x + 2, r.y + r.h - 2],
+      [r.x + r.w - 2, r.y + r.h - 2],
+    ];
+    let C = null;
+    let hittable = false;
+    for (const [x, y] of pts) {
+      if (x < 0 || y < 0 || x >= vw || y >= vh) continue;
+      let top = null;
+      for (const h of document.elementsFromPoint(x, y)) {
+        if (h === el || el.contains(h) || h.contains(el)) break;
+        if (paints(h) && visible(h)) {
+          top = h;
+          break;
+        }
+      }
+      if (!top) {
+        hittable = true;
+        break;
+      }
+      if (!C) C = top;
+    }
+    // A bar pinned to the screen over content that scrolls under it is the cutoff check's; one pinned
+    // together with the control (both inside the same fixed screen) is not.
+    const pc = pinnedOf(C);
+    if (hittable || !C || (pc && pc !== pinnedOf(el))) continue;
+    let branch = C;
+    while (branch.parentElement && !branch.parentElement.contains(el)) branch = branch.parentElement;
+    const lca = branch.parentElement;
+    if (!lca) continue;
+    const lb = lca.getBoundingClientRect();
+    const bb = branch.getBoundingClientRect();
+    if (lb.height < vh * 0.5) continue;
+    if ((bb.width >= lb.width * 0.9 && bb.height >= lb.height * 0.9) || (bb.width >= vw * 0.9 && bb.height >= vh * 0.9)) continue;
+    const lc = layerOf(C);
+    if (lc >= 0 && lc !== layerOf(el)) continue;
+    let clear = false;
+    for (let a = el.parentElement; a && a !== body && a !== de && !clear; a = a.parentElement) {
+      if (a.contains(branch)) break;
+      const st = style(a);
+      if (/(auto|scroll)/.test(st.overflowY) && a.scrollHeight > a.clientHeight + 1) {
+        const pb = paddingBox(a);
+        const y0 = Math.max(0, pb.y);
+        const box = { x: pb.x, y: y0, w: pb.w, h: Math.max(0, Math.min(vh, pb.y + pb.h) - y0) };
+        clear = clearIn(R(el.getBoundingClientRect()), R(bb), { box, top: a.scrollTop, max: a.scrollHeight - a.clientHeight });
+      }
+    }
+    if (clear) continue;
+    covered.push({ el: it.el, cover: idOf(branch), coverRect: R(bb), label: it.name, ignore: it.ignore });
+  }
+
+  // ---- content below the bottom of the screen in a panel that runs off it and cannot scroll ----
+  // (a sheet placed at top: 30% that is taller than what is left of a small phone).
+  const belowEdge = [];
+  const docScrolls = de.scrollHeight > vh + 1 && !/hidden|clip/.test(style(de).overflowY) && !(body && /hidden|clip/.test(style(body).overflowY));
+  for (const it of [...texts.map((t) => ({ el: t.el, rect: t.rect, label: t.text, ignore: t.ignore })), ...interactives.map((i) => ({ el: i.el, rect: i.rect, label: i.name, ignore: i.ignore }))]) {
+    const r = it.rect;
+    if (r.y + r.h <= vh + 1 || r.x >= vw || r.x + r.w <= 0 || belowEdge.length >= 100) continue;
+    const e = elements[it.el];
+    if (e.closest('[inert],[aria-hidden="true"],[hidden]')) continue;
+    let panel = null;
+    let reveal = false;
+    let pinned = false;
+    for (let a = e.parentElement; a && a !== body && a !== de; a = a.parentElement) {
+      const st = style(a);
+      const b = a.getBoundingClientRect();
+      if (/(auto|scroll)/.test(st.overflowY) && a.scrollHeight > a.clientHeight + 1) {
+        const remaining = a.scrollHeight - a.clientHeight - a.scrollTop;
+        if (r.y + r.h - remaining <= Math.min(vh, b.bottom) + 1) {
+          reveal = true;
+          break;
+        }
+      }
+      if (!panel && (st.position === 'fixed' || st.position === 'absolute') && b.top < vh - 1 && b.bottom > vh + 1) panel = a;
+      if (st.position === 'fixed') {
+        pinned = true;
+        break;
+      }
+    }
+    if (reveal || !panel || (!pinned && docScrolls)) continue;
+    const pst = style(panel);
+    belowEdge.push({ el: it.el, panel: idOf(panel), label: String(it.label).slice(0, 120), below: Math.round(r.y + r.h - vh), panelTop: Math.round(panel.getBoundingClientRect().top), panelOver: Math.round(panel.getBoundingClientRect().bottom - vh), top: pst.top, ignore: it.ignore });
   }
 
   // ---- small opaque boxes painted over the letters of other text (a price pill over the end of a title) ----
@@ -1101,6 +1360,10 @@ export async function collectSnapshot() {
 
   // ---- describe the elements we refer to ----
   const referenced = new Set();
+  for (const t of clippedAway) {
+    referenced.add(t.el);
+    referenced.add(t.clip.by);
+  }
   for (const t of texts) {
     referenced.add(t.el);
     if (t.clip) referenced.add(t.clip.by);
@@ -1114,6 +1377,20 @@ export async function collectSnapshot() {
     referenced.add(f.scroller);
   }
   for (const sid of Object.keys(scrollers)) referenced.add(Number(sid));
+  for (const c of covered) {
+    referenced.add(c.el);
+    referenced.add(c.cover);
+  }
+  for (const b of belowEdge) {
+    referenced.add(b.el);
+    referenced.add(b.panel);
+  }
+  for (const a of aboveInner) {
+    referenced.add(a.el);
+    referenced.add(a.scroller);
+    if (a.shift) referenced.add(a.shift.el);
+    if (a.negMargin) referenced.add(a.negMargin.el);
+  }
   for (const it of [...texts, ...interactives]) if (it.negMargin) referenced.add(it.negMargin.el);
   for (const it of [...texts, ...interactives]) if (it.panel) referenced.add(it.panel.el);
   for (const b of bars) referenced.add(b.el);
@@ -1196,6 +1473,10 @@ export async function collectSnapshot() {
     scrollers,
     floating,
     floatScrollers,
+    covered,
+    belowEdge,
+    aboveInner,
+    clippedAway,
   };
 }
 

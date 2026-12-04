@@ -392,10 +392,13 @@ export class Sweep {
             let ok = await this.waitExpect(page, step, c.expectTimeout);
             // Not visible only because the text is the tapped control's own label from before the tap.
             const onlyTapped = !ok && step.visible && (await d.visibility(page, step.target)).onlyTapped;
-            // A transient message (toast, "Copied!") counts if it showed up at any point since the previous step began.
-            if (!ok && step.transient && step.visible && step.target.text && prevMark !== null) {
+            // A transient message (toast, "Copied!") counts if it showed up at any point since the action that
+            // triggered it (the last tap, type, goto or reload; waits and expects in between do not move that
+            // back), including inside role="status"/"alert" and aria-live regions, where accessible toasts live.
+            const since = lastAction ? lastAction.mark : prevMark;
+            if (!ok && step.transient && step.visible && step.target.text && since !== null) {
               const tl0 = await d.timeline(page).catch(() => ({ log: [] }));
-              ok = windowEntries(tl0.log, prevMark).some((e) => e.t >= prevMark && e.texts.some((t) => textMatches(step.target, t)));
+              ok = windowEntries(tl0.log, since).some((e) => e.t >= since && [...e.texts, ...(e.live || [])].some((t) => textMatches(step.target, t)));
             }
             if (!ok) {
               failure = new FlowError(

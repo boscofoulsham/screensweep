@@ -61,3 +61,12 @@ Changes after the fourth independent review (still 0.1.0, unreleased):
 - `low` tap targets that share one style are one issue with a count.
 - Fixes name elements by their own testID, id or aria-label, or by role and text before an anonymous React Native Web selector; selectors are also anchored on a unique `aria-label`.
 - Timing windows are exactly `burst.duration` long however slow the machine is; a value the screen already showed before an action coming back is not a revert; an `expect` or `wait` that does not follow an action on the same page cannot report a revert; a tap that opens a new document is judged as a page load.
+
+Changes after the fifth independent review (still 0.1.0, unreleased):
+
+- A `transient` expect sees text in `role="status"`, `role="alert"` and `aria-live` regions (accessible toasts) and looks back to the last action, not just the previous step.
+- `overflow` measures horizontal clipping on the visible characters, so the space that hangs at a line break in `white-space: pre-wrap` text (React Native Web's `Text`) is not "cut off"; text pushed entirely out of a one-line row that hides its overflow is reported.
+- `overlap` reports a control completely covered by something that does not move away from it (high).
+- `cutoff` reports content below the bottom of a panel that runs off the screen and cannot scroll (high), and content lifted above the top of an inner scroll view, naming the transform or negative margin.
+- A badge over text is one issue; text entirely off the screen is not flicker; text in the shadow of a floating button uses the CSS background colours.
+- Fixture data uses invented places only.

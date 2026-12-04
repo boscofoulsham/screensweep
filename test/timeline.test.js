@@ -142,3 +142,18 @@ test('L6: an idle window (an expect or wait not following an action on this page
   const brief = [T(0, 'Balance £1,204.50'), T(100, 'Balance £1,240.50'), T(400, 'Balance £1,204.50')];
   assert.equal(analyseFlicker(brief, { kind: 'idle', end: 1500 })[0].check, 'flicker');
 });
+
+// ---- round 5 ----
+test('L1: text whose block is entirely off the screen (virtualised rows below the fold) is not flicker', () => {
+  const E = (t, texts, boxes) => ({ t, texts, boxes, vw: 375, vh: 667 });
+  const below = [E(0, ['Listings'], [[16, 10, 200, 24]]), E(100, ['Listings', 'Item 40'], [[16, 10, 200, 24], [16, 1200, 340, 52]]), E(200, ['Listings'], [[16, 10, 200, 24]])];
+  assert.deepEqual(analyseFlicker(below, { kind: 'load' }), []);
+  const shown = [E(0, ['Listings'], [[16, 10, 200, 24]]), E(100, ['Listings', 'Item 40'], [[16, 10, 200, 24], [16, 200, 340, 52]]), E(200, ['Listings'], [[16, 10, 200, 24]])];
+  assert.equal(analyseFlicker(shown, { kind: 'load' }).length, 1);
+});
+
+test('a swap seen as A→B→A or as B→A→B has the same key, so replaying a periodic flicker confirms it', () => {
+  const ab = analyseFlicker([T(0, '5 unread'), T(100, '4 unread'), T(325, '5 unread')], { kind: 'load' });
+  const ba = analyseFlicker([T(0, '4 unread'), T(100, '5 unread'), T(325, '4 unread')], { kind: 'load' });
+  assert.equal(ab[0].key, ba[0].key);
+});

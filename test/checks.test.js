@@ -556,3 +556,40 @@ test('L7: ref names an element by its own testID, id or aria-label, else by role
   assert.equal(ref(s, 1, { words: false }), '`#root > div > div:nth-of-type(5) > a`');
   assert.equal(ref(s, 9), '`?`');
 });
+
+// ---- round 5 ----
+test('H3/H4/H5 and L2: covered controls, panels off the bottom, content above an inner scroll view, chips hidden by a row', () => {
+  const elements = [el('#f5', 'Postcode'), { ...el('div.bar', 'Save address'), label: null }, el('div[aria-label="Filters"]'), el('div.scroll'), el('h2', 'Enter a promo code'), el('div.content'), el('div.chips'), el('span.chip', 'Payments')];
+  const s = {
+    ...snap({ elements, interactives: [control(0, 'Postcode', { x: 16, y: 600, w: 343, h: 44 })] }),
+    covered: [{ el: 0, cover: 1, coverRect: { x: 0, y: 591, w: 375, h: 76 }, label: 'Postcode' }],
+    belowEdge: [{ el: 4, panel: 2, label: 'Apply filters', below: 150, panelTop: 200, panelOver: 174, top: '200px' }],
+    aboveInner: [{ el: 4, scroller: 3, label: 'Enter a promo code', above: 120, shift: { el: 5, px: -140 }, negMargin: null }],
+    clippedAway: [{ el: 7, path: [7, 6], text: 'Payments', rect: { x: 380, y: 80, w: 70, h: 20 }, fontSize: 16, clip: { axis: 'x', by: 6, over: 90, box: { x: 16, y: 72, w: 343, h: 37 }, whole: true } }],
+  };
+  const ov = checkOverlap(s);
+  assert.equal(ov.length, 1);
+  assert.equal(ov[0].severity, 'high');
+  assert.match(ov[0].message, /^"Postcode" is completely covered by "Save address" \(375×76px\)/);
+  assert.match(ov[0].fix, /^Keep `#f5` out from under the div "Save address"/);
+  const cut = checkCutoff(s);
+  const below = cut.find((i) => i.key.startsWith('below|'));
+  assert.equal(below.severity, 'high');
+  assert.match(below.message, /"Apply filters" is below the bottom of the 667px-high screen, inside `div\[aria-label="Filters"\]`, which starts 200px down and runs 174px past the bottom/);
+  const above = cut.find((i) => i.key.startsWith('above-scroll|'));
+  assert.equal(above.severity, 'medium');
+  assert.match(above.fix, /^Remove the vertical transform \(translateY\(-140px\)\) on the div "" \(`div.content`\)|^Remove the vertical transform \(translateY\(-140px\)\) on `div.content`/);
+  const [hid] = checkOverflow(s);
+  assert.match(hid.message, /^Text "Payments" is hidden entirely: it is 90px past the edge of a container that hides its overflow\.$/);
+  assert.equal(hid.severity, 'high');
+  // data-screensweep-ignore drops them.
+  assert.deepEqual(checkOverlap(withoutIgnored({ ...s, covered: [{ ...s.covered[0], ignore: [] }] }, 'overlap')), []);
+});
+
+test('L4: a badge that is both an overlap pair and a cover over the same text is reported once', () => {
+  const elements = [el('span.badge', '3'), el('span.prev', 'Compost delivery moved to Friday')];
+  const badge = text(0, '3', { x: 300, y: 40, w: 20, h: 18 }, { path: [0, 2] });
+  const prev = text(1, 'Compost delivery moved to Friday', { x: 16, y: 40, w: 320, h: 18 }, { path: [1, 2] });
+  const s = { ...snap({ elements, texts: [badge, prev] }), covers: [{ el: 0, path: [0, 2], text: 1, box: { x: 296, y: 38, w: 28, h: 22 }, label: '3' }] };
+  assert.equal(checkOverlap(s).length, 1);
+});
