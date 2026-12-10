@@ -85,8 +85,9 @@ export function timelineInit(opts) {
     const out = [];
     const boxes = [];
     const live = [];
+    const liveOff = [];
     const root = document.body;
-    if (!root) return { texts: out, boxes, live };
+    if (!root) return { texts: out, boxes, live, liveOff };
     const blockOf = new Map();
     const seen = new Set();
     const okCache = new Map();
@@ -108,10 +109,15 @@ export function timelineInit(opts) {
         const region = p.closest(LIVE_SEL);
         if (!seen.has(region)) {
           seen.add(region);
-          // Only a toast that is actually on the screen counts (one parked below it by a transform does not).
-          if (!onScreenEl(region)) continue;
-          const t = (region.innerText || '').replace(/\s+/g, ' ').trim();
-          if (t && live.length < 50) live.push(t.slice(0, 300));
+          // Only a toast that is actually on the screen counts (one parked below it by a transform does not;
+          // it is kept apart, so a failed expect can say the text was there but off the screen).
+          const t = (region.textContent || '').replace(/\s+/g, ' ').trim();
+          if (!onScreenEl(region)) {
+            if (t && liveOff.length < 20) liveOff.push(t.slice(0, 300));
+            continue;
+          }
+          const tv = (region.innerText || '').replace(/\s+/g, ' ').trim();
+          if (tv && live.length < 50) live.push(tv.slice(0, 300));
         }
         continue;
       }
@@ -134,7 +140,7 @@ export function timelineInit(opts) {
         boxes.push(box);
       }
     }
-    return { texts: out, boxes, live: [...new Set(live)] };
+    return { texts: out, boxes, live: [...new Set(live)], liveOff: [...new Set(liveOff)] };
   }
 
   function snap() {
@@ -145,10 +151,10 @@ export function timelineInit(opts) {
     } catch {
       return;
     }
-    const sig = `${c.texts.join('\u0001')}\u0002${c.live.join('\u0001')}`;
+    const sig = `${c.texts.join('\u0001')}\u0002${c.live.join('\u0001')}\u0002${c.liveOff.join('\u0001')}`;
     if (sig !== ss.lastSig) {
       ss.lastSig = sig;
-      ss.log.push({ t: Date.now(), texts: c.texts, boxes: c.boxes, live: c.live, vw: document.documentElement.clientWidth, vh: document.documentElement.clientHeight, url: location.pathname + location.search + location.hash });
+      ss.log.push({ t: Date.now(), texts: c.texts, boxes: c.boxes, live: c.live, liveOff: c.liveOff, vw: document.documentElement.clientWidth, vh: document.documentElement.clientHeight, url: location.pathname + location.search + location.hash });
       if (ss.log.length > 3000) ss.log.splice(0, ss.log.length - 3000);
     }
   }

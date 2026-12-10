@@ -392,6 +392,7 @@ export class Sweep {
           if (step.kind === 'expect') {
             let ok = await this.waitExpect(page, step, c.expectTimeout);
             // Not visible only because the text is the tapped control's own label from before the tap.
+            let offScreenSeen = false;
             const vis0 = !ok && step.visible ? await d.visibility(page, step.target) : null;
             const onlyTapped = Boolean(vis0 && vis0.onlyTapped);
             // A transient message (toast, "Copied!") counts if it showed up at any point since the action that
@@ -402,15 +403,18 @@ export class Sweep {
               const tl0 = await d.timeline(page).catch(() => ({ log: [] }));
               // Shown means on the screen: text whose block lies entirely outside it (a toast parked below the
               // screen by a transform) never counts.
-              ok = windowEntries(tl0.log, since).some((e) => e.t >= since && [...onScreenTexts(e), ...(e.live || [])].some((t) => textMatches(step.target, t)));
+              const win = windowEntries(tl0.log, since).filter((e) => e.t >= since);
+              ok = win.some((e) => [...onScreenTexts(e), ...(e.live || [])].some((t) => textMatches(step.target, t)));
+              // In the page at some point, but never on the screen (a toast left parked below it).
+              if (!ok && win.some((e) => [...e.texts, ...(e.liveOff || [])].some((t) => textMatches(step.target, t)))) offScreenSeen = true;
             }
             if (!ok) {
               failure = new FlowError(
-                `expected ${describeTarget(step.target)} to be ${step.visible ? 'visible' : 'hidden'}, but it ${step.visible ? 'never appeared' : 'is visible'} (waited ${c.expectTimeout} ms)${vis0 && vis0.offScreen ? '; it is in the page but not on the screen (placed off it, clipped away or covered)' : ''}`,
+                `expected ${describeTarget(step.target)} to be ${step.visible ? 'visible' : 'hidden'}, but it ${step.visible ? 'never appeared' : 'is visible'} (waited ${c.expectTimeout} ms)${(vis0 && vis0.offScreen) || offScreenSeen ? `; it ${vis0 && vis0.offScreen ? 'is' : 'was'} in the page but not on the screen (placed off it, clipped away or covered)` : ''}`,
                 false,
               );
               failure.onlyTapped = onlyTapped;
-              if (vis0 && vis0.offScreen) failure.fix = (where) => `${describeTarget(step.target)} is rendered on ${where} but never comes on screen: check its position and the transform or class that should bring it into view (a toast left parked below the screen, a class name that does not match the CSS).`;
+              if ((vis0 && vis0.offScreen) || offScreenSeen) failure.fix = (where) => `${describeTarget(step.target)} is rendered on ${where} but never comes on screen: check its position and the transform or class that should bring it into view (a toast left parked below the screen, a class name that does not match the CSS).`;
             } else {
               const watchMs = step.watch ?? c.burst.duration;
               if (!step.transient) {

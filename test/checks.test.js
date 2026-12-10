@@ -571,7 +571,7 @@ test('H3/H4/H5 and L2: covered controls, panels off the bottom, content above an
   assert.equal(ov.length, 1);
   assert.equal(ov[0].severity, 'high');
   assert.match(ov[0].message, /^"Postcode" is completely covered by "Save address" \(375×76px\)/);
-  assert.match(ov[0].fix, /^Keep `#f5` out from under the div "Save address"/);
+  assert.match(ov[0].fix, /^Move the div "Save address" \(`div.bar`\) \(375×76px\) off `#f5`: check how it is placed/);
   const cut = checkCutoff(s);
   const below = cut.find((i) => i.key.startsWith('below|'));
   assert.equal(below.severity, 'high');

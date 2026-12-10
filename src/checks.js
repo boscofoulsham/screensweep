@@ -291,7 +291,7 @@ export function checkOverlap(snap) {
       text: `${truncate(c.label || '', 40)} / ${truncate(cl, 40)}`,
       rect: unionRect(c.coverRect, snap.interactives.find((i) => i.el === c.el)?.vis ?? c.coverRect),
       key: `covered|${sa}|${sb}`,
-      fix: `Keep ${ref(snap, c.el)} out from under ${ref(snap, c.cover)} (${Math.round(c.coverRect.h)}px tall): put the bar in the layout below the content instead of over it, or end the content above it (bottom padding or a bottom inset of at least ${Math.round(c.coverRect.h)}px) and let the content scroll.`,
+      fix: `Move ${ref(snap, c.cover)} (${Math.round(c.coverRect.w)}×${Math.round(c.coverRect.h)}px) off ${ref(snap, c.el)}: check how it is placed (its top, bottom or left offset, or a transform). If it is a bar meant to sit over the end of the content, put it in the layout below the content instead, or end the content above it (bottom padding or a bottom inset of at least ${Math.round(c.coverRect.h)}px) and let the content scroll.`,
     });
   }
   // An opaque box that is not a control (a price pill, a badge, a label chip) painted over the letters of
