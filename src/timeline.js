@@ -75,7 +75,8 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
     e.texts.forEach((t, i) => {
       if (e.boxes && e.boxes[i] && !box.has(t)) box.set(t, e.boxes[i]);
     });
-    return { t: e.t, raw: new Set(e.texts.filter((t, i) => keep(t) && onScreen(e, i))), box };
+    // Presence is presence in the page (moving off the screen is not disappearing); `on` is what was on screen.
+    return { t: e.t, raw: new Set(e.texts.filter(keep)), on: new Set(e.texts.filter((t, i) => keep(t) && onScreen(e, i))), box };
   });
   for (const s of states) s.norm = new Set([...s.raw].map(normDigits));
   const issues = [];
@@ -85,7 +86,9 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
 
   // A→B→A: per raw string, find present … absent-run … present again.
   const groups = new Map();
-  const all = new Set(states.flatMap((s) => [...s.raw]));
+  // Only text that was on the screen at some point can flicker for anyone.
+  const seenOn = new Set(states.flatMap((s) => [...s.on]));
+  const all = new Set(states.flatMap((s) => [...s.raw]).filter((x) => seenOn.has(x)));
   for (const str of all) {
     let i = 0;
     while (i < states.length) {
@@ -108,7 +111,7 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
       const before = states[b - 1].raw;
       const after = states[c].raw;
       const during = new Set();
-      for (let k = b; k < c; k++) for (const s of states[k].raw) if (!before.has(s) && !after.has(s)) during.add(s);
+      for (let k = b; k < c; k++) for (const s of states[k].raw) if (seenOn.has(s) && !before.has(s) && !after.has(s)) during.add(s);
       if (!during.size) continue; // went blank and came back: a reload/loading pattern, not a content flicker
       // `prior`: text this screen already showed before the action. If the "new" value is one of those, the
       // screen is cycling by itself (a "typing…" status line); its old value coming back is not the action
@@ -162,7 +165,8 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
   // Appears then disappears (digit-normalised). Strings that come and go together are one event.
   const first = states[0].norm;
   const last = states[states.length - 1].norm;
-  const allNorm = new Set(states.flatMap((s) => [...s.norm]));
+  const seenOnNorm = new Set([...seenOn].map(normDigits));
+  const allNorm = new Set(states.flatMap((s) => [...s.norm]).filter((x) => seenOnNorm.has(x)));
   const flashes = new Map();
   for (const str of allNorm) {
     if (first.has(str) || last.has(str) || reported.has(str)) continue;
