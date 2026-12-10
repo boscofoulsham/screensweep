@@ -57,7 +57,8 @@ test("reviewer's planted bugs: all 10 found, each with the fix pointing the righ
   assert.ok(dark.length >= 1 && dark.every((i) => i.severity === 'medium' && i.states.every((s) => s.startsWith('dark/'))), list);
   const join = all.filter((i) => i.screen === 'flow:join group' && i.check === 'flicker'); // 5
   assert.equal(join.length, 1, 'one flicker, not two mirror images');
-  assert.match(join[0].message, /"You are a member" was replaced by "Join group"/);
+  // The swap is seen as A→B→A or B→A→B depending on where the window starts; both are the same event.
+  assert.match(join[0].message, /"You are a member" was replaced by "Join group"|"Join group" was replaced by "You are a member"/);
   const bio = find('flow:edit bio', 'revert', /"Weekend baker" was showing.*gone after .*\(reload\)/); // 6
   assert.ok(bio, list);
   assert.match(bio.fix, /Persist the new value/);
