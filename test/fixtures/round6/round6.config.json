@@ -1,0 +1,9 @@
+{
+  "routes": ["/sheet-peek", "/sheet-peek-plain", "/sheet-low", "/covered-switch", "/covered-button", "/covered-ok", "/news", "/news-ok", "/refresh", "/wallet", "/signup"],
+  "flows": [
+    { "name": "toast off screen", "steps": [{ "goto": "/toast-off" }, { "tap": "Copy invite code" }, { "expect": { "text": "Invite code copied", "transient": true } }] },
+    { "name": "toast off screen, plain expect", "steps": [{ "goto": "/toast-off" }, { "tap": "Copy invite code" }, { "expect": "Invite code copied" }] },
+    { "name": "toast on screen", "steps": [{ "goto": "/toast-on" }, { "tap": "Copy invite code" }, { "expect": { "text": "Invite code copied", "transient": true } }] },
+    { "name": "keyboard offset", "steps": [{ "goto": "/signup" }, { "type": { "target": "Email", "text": "kit@example.com" } }, { "expect": "Password" }] }
+  ]
+}

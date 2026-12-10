@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hopper</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/rn.css">
+<style>
+.map{position:absolute;inset:0;background:linear-gradient(160deg,#cfe3d4 0%,#e6efe0 40%,#d4e2ec 100%);overflow:hidden}
+@media (prefers-color-scheme: dark){.map{background:linear-gradient(160deg,#1d2b22 0%,#232b22 40%,#1b2530 100%)}}
+.pin{position:absolute;width:14px;height:14px;border-radius:7px;background:#21683b;border:2px solid #fff}
+.locate{position:absolute;right:16px;width:48px;height:48px;border-radius:24px;background:var(--sheet);align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.25);z-index:2}
+.peek{position:absolute;left:0;right:0;top:0;bottom:0;z-index:5;pointer-events:none;overflow:hidden}
+.peek .sheet{position:absolute;left:0;right:0;bottom:0;height:72%;pointer-events:auto;transition:transform .2s}
+.peek[data-open=false] .sheet{transform:translateY(calc(100% - 132px))}
+.peek[data-open=true] .sheet{transform:translateY(0)}
+.sheet .list{flex:1 1 0%;overflow-y:auto}
+.ptr{position:absolute;left:0;right:0;top:0;height:56px;transform:translateY(-100%);align-items:center;justify-content:center}
+.sect{position:sticky;top:0;z-index:1;background:var(--bg);padding:6px 16px;border-bottom:1px solid var(--line)}
+.sect span{font-weight:700;color:var(--muted);font-size:13px;line-height:18px}
+.carousel{flex-direction:row;overflow-x:auto;scroll-snap-type:x mandatory;gap:12px;padding:4px 16px 8px;scrollbar-width:none}
+.ticket{width:280px;scroll-snap-align:start;background:var(--card);border-radius:16px;padding:16px;gap:6px;overflow:hidden}
+.ticket .code{font-size:22px;line-height:28px;font-weight:800;letter-spacing:2px}
+.kav{flex:1 1 0%}
+.field{gap:6px}
+.field label{font-weight:600}
+.bottombar{padding:12px 16px;border-top:1px solid var(--line);background:var(--bg)}
+.err span{color:#b3261e;font-size:13px;line-height:18px}
+@media (prefers-color-scheme: dark){.err span{color:#ffb4ab}}
+.modalc{position:fixed;left:16px;right:16px;top:48px;bottom:48px;background:var(--sheet);border-radius:16px;z-index:31;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.modalc .mscroll{flex:1 1 0%;overflow-y:auto;padding:0 16px 16px;gap:10px}
+</style></head>
+<body><div id="root"></div>
+<script src="/router.js"></script>
+<script>
+const STOPS=[{id:'s1',name:'Test Lane',code:'ML'},{id:'s2',name:'Sample Square',code:'OS'},{id:'s3',name:'Canal Basin',code:'CB'},{id:'s4',name:'Fernhill Library',code:'FL'},{id:'s5',name:'Kiln Yard',code:'KY'}];
+const DEPS=[['14','Fernhill','3 min'],['22','Old Quarry','7 min'],['5','Harbour Gate','9 min'],['14','Fernhill','18 min'],['31X','Airfield Park','21 min'],['22','Old Quarry','27 min']];
+const tabs=(cur)=>`<div class="tabs" role="tablist">${[['/','Map'],['/tickets','Tickets'],['/plan','Plan'],['/alerts','Alerts']].map(([h,l])=>`<a class="tab" role="tab" href="${h}" data-go="${h}" ${cur===h?'aria-current="page"':''}><span>${l}</span>${l==='Alerts'?'<div class="badge"><span>2</span></div>':''}</a>`).join('')}</div>`;
+let toastT;
+function toast(msg,act,fn){document.querySelectorAll('.toast').forEach(t=>t.remove());clearTimeout(toastT);
+  const t=document.createElement('div');t.className='toast';t.setAttribute('role','status');t.setAttribute('aria-live','polite');
+  t.innerHTML=`<span class="grow">${msg}</span>${act?`<div class="act" role="button" tabindex="0"><span>${act}</span></div>`:''}`;
+  if(act)t.querySelector('.act').onclick=()=>{t.remove();fn();};
+  document.getElementById('root').appendChild(t);toastT=setTimeout(()=>t.remove(),5000);}
+App.on('/',(root)=>{
+  root.innerHTML=`<div class="hdr"><span class="title">Nearby</span></div>
+  <div class="body" style="overflow:hidden"><div class="map" aria-label="Map">${[[60,120],[200,210],[120,330],[260,90],[300,280]].map(([x,y])=>`<div class="pin" style="left:${x}px;top:${y}px"></div>`).join('')}</div>
+   <div class="locate" role="button" aria-label="Locate me" tabindex="0" style="bottom:148px"><span aria-hidden="true">&#9678;</span></div>
+   <div class="peek" data-open="false" id="peek"><div class="sheet" aria-label="Departures sheet">
+     <div role="button" tabindex="0" aria-label="Show all departures" id="grab" style="height:44px;justify-content:center"><div class="handle"></div></div>
+     <span class="h2">Test Lane · 6 departures</span><span class="muted small">Live times, updated every 30 seconds</span>
+     <div class="list">${DEPS.map(([r,to,t],i)=>`<div class="row" role="button" tabindex="0" data-go="/stop/s1"><span style="font-weight:800;width:44px">${r}</span><span class="grow">${to}</span><span>${t}</span></div>`).join('')}</div>
+   </div></div></div>${tabs('/')}`;
+  const peek=document.getElementById('peek');
+  document.getElementById('grab').onclick=()=>{peek.dataset.open=peek.dataset.open==='true'?'false':'true';};
+});
+App.on('/stop/:id',(root,id)=>{const s=STOPS.find(x=>x.id===id)||STOPS[0];
+  root.innerHTML=`<div class="hdr"><div class="icon" role="button" aria-label="Back" data-back="/" tabindex="0"><span>&#8592;</span></div><span class="title">${s.name}</span></div>
+  <div class="body"><div class="scroll"><div class="pad"><span class="muted">Stop ${s.code} · towards town centre</span>
+   ${DEPS.map(([r,to,t])=>`<div class="card" style="flex-direction:row;gap:12px"><span style="font-weight:800;width:40px">${r}</span><span class="grow">${to}</span><span>${t}</span></div>`).join('')}
+   <div class="ghost" role="button" tabindex="0" id="rep"><span>Report a problem</span></div></div></div></div>${tabs('')}`;
+  document.getElementById('rep').onclick=()=>{const b=document.createElement('div');b.className='backdrop';
+    const m=document.createElement('div');m.className='modalc';m.setAttribute('role','dialog');m.setAttribute('aria-label','Report a problem');
+    m.innerHTML=`<div class="hdr"><span class="title">Report a problem</span><div class="icon" role="button" aria-label="Close" tabindex="0"><span>&#10005;</span></div></div>
+     <div class="mscroll">${['Bus did not stop','Bus was early','Display was wrong','Shelter damaged','Timetable missing','Step-free access blocked','Overcrowding','Driver feedback','Ticket machine fault','Lighting not working','Something else'].map(x=>`<div class="row" role="radio" aria-checked="false" tabindex="0"><span class="grow">${x}</span></div>`).join('')}
+     <div class="btn" role="button" tabindex="0" id="send"><span>Send report</span></div></div>`;
+    document.getElementById('root').append(b,m);const close=()=>{b.remove();m.remove();};
+    m.querySelector('[aria-label=Close]').onclick=close;b.onclick=close;
+    m.querySelectorAll('[role=radio]').forEach(r=>r.onclick=()=>{m.querySelectorAll('[role=radio]').forEach(x=>x.setAttribute('aria-checked','false'));r.setAttribute('aria-checked','true');});
+    m.querySelector('#send').onclick=()=>{close();toast('Thanks, report sent');};};
+});
+App.on('/tickets',(root)=>{const active=sessionStorage.getItem('active');
+  root.innerHTML=`<div class="hdr"><span class="title">Tickets</span></div><div class="body"><div class="scroll"><div style="padding:16px 16px 8px"><span class="h2">Your tickets</span></div>
+   <div class="carousel" aria-roledescription="carousel">${[['Day rider','All zones · today','DR-4471'],['Weekly saver','Zones 1–2 · 7 days','WS-1180'],['Single','Zone 1 · 90 minutes','SG-0392']].map(([n,d,c])=>`<div class="ticket"><span class="h2">${n}</span><span class="muted">${d}</span><span class="code">${c}</span><div class="btn" role="button" tabindex="0" data-act="${n}"><span>${active===n?'Active':'Activate'}</span></div></div>`).join('')}</div>
+   <div class="pad"><span class="h2">History</span>${Array.from({length:8},(_,i)=>`<div class="row" style="padding:8px 0"><span class="grow">Single · Zone 1</span><span class="muted">${i+2} Nov</span></div>`).join('')}</div></div></div>${tabs('/tickets')}`;
+  root.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{sessionStorage.setItem('active',b.dataset.act);b.querySelector('span').textContent='Active';toast(`${b.dataset.act} activated`,'Show code',()=>App.go('/tickets/show'));});
+});
+App.on('/tickets/show',(root)=>{root.innerHTML=`<div class="hdr"><div class="icon" role="button" aria-label="Back" data-back="/tickets" tabindex="0"><span>&#8592;</span></div><span class="title">Show to driver</span></div>
+  <div class="body"><div class="pad" style="align-items:center"><span class="h2">${sessionStorage.getItem('active')||'Day rider'}</span><span style="font-size:40px;line-height:48px;font-weight:800">DR-4471</span><span class="muted">Valid until 23:59</span></div></div>`;});
+App.on('/plan',(root)=>{
+  root.innerHTML=`<div class="hdr"><span class="title">Plan a journey</span></div><div class="kav"><div class="body"><div class="scroll"><div class="pad" style="padding-bottom:24px">
+   <div class="field"><label for="from">From</label><input id="from" placeholder="Stop or place"></div>
+   <div class="field"><label for="to">To</label><input id="to" placeholder="Stop or place"></div>
+   <div class="err" id="err" role="alert"></div><div id="res" style="gap:8px"></div></div></div></div>
+   <div class="bottombar"><div class="btn" role="button" tabindex="0" id="go"><span>Find routes</span></div></div></div>${tabs('/plan')}`;
+  document.getElementById('go').onclick=()=>{const f=document.getElementById('from').value.trim(),t=document.getElementById('to').value.trim();const e=document.getElementById('err');e.innerHTML='';
+    if(!f||!t){e.innerHTML='<span>Enter both a start and a destination</span>';return;}
+    document.getElementById('res').innerHTML=[['14 then 22','34 min'],['31X','41 min'],['Walk and 5','47 min']].map(([r,m])=>`<div class="card"><span class="h2">${r}</span><span class="muted">${f} to ${t} · ${m}</span></div>`).join('');};
+});
+App.on('/alerts',(root)=>{
+  root.innerHTML=`<div class="hdr"><span class="title">Alerts</span></div><div class="body"><div class="scroll" id="sc"><div class="ptr"><span class="muted small">Pull to refresh</span></div>
+   <div id="al" aria-busy="true" style="padding:16px;gap:10px">${'<div class="skeleton" style="height:56px"></div>'.repeat(4)}</div></div></div>${tabs('/alerts')}`;
+  App.later(()=>{const al=document.getElementById('al');al.removeAttribute('aria-busy');al.style.padding='0';al.style.gap='0';
+    al.innerHTML=`<div class="sect"><span>Today</span></div>${['Route 14 diverted at Kiln Yard until 18:00','Lift out of service at Canal Basin'].map(x=>`<div class="row"><span class="grow">${x}</span></div>`).join('')}
+     <div class="sect"><span>Earlier this week</span></div>${Array.from({length:12},(_,i)=>`<div class="row"><span class="grow">${['Route 22 running every 15 minutes','Sample Square stop moved 50 m','Night buses back to normal','Ticket machines updated'][i%4]}</span><span class="muted small">${i+1}d</span></div>`).join('')}`;},800);
+});
+App.render();
+</script></body></html>

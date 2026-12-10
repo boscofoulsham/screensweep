@@ -1,0 +1,8 @@
+{"routes":["/","/stop/s1","/tickets","/tickets/show","/plan","/alerts"],
+ "flows":[
+  {"name":"open departures sheet","steps":[{"goto":"/"},{"tap":{"label":"Show all departures"}},{"tap":"Old Quarry","navigates":true},{"expect":"Stop ML · towards town centre"},{"tap":{"label":"Back"},"navigates":true},{"expect":"Test Lane · 6 departures"}]},
+  {"name":"activate ticket","steps":[{"goto":"/tickets"},{"tap":"Activate"},{"expect":{"text":"Day rider activated","transient":true}},{"tap":"Show code","navigates":true},{"expect":"Show to driver"}]},
+  {"name":"plan validation","steps":[{"goto":"/plan"},{"tap":"Find routes"},{"expect":"Enter both a start and a destination"},{"type":{"target":"From","text":"Test Lane"}},{"type":{"target":"To","text":"Kiln Yard"}},{"tap":"Find routes"},{"expect":{"text":"Kiln Yard · 34 min","match":"substring"}},{"expect":{"text":"Enter both a start and a destination","visible":false}}]},
+  {"name":"report a problem","steps":[{"goto":"/stop/s3"},{"tap":"Report a problem"},{"tap":"Lighting not working"},{"tap":"Send report"},{"expect":{"text":"Thanks, report sent","transient":true}}]},
+  {"name":"alerts then map","steps":[{"goto":"/alerts"},{"expect":"Lift out of service at Canal Basin"},{"tap":"Map","navigates":true},{"expect":"Test Lane · 6 departures"}]}
+ ]}

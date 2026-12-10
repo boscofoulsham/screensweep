@@ -549,7 +549,7 @@ test('L7: ref names an element by its own testID, id or aria-label, else by role
     ],
   });
   assert.equal(ref(s, 0), 'the div "Ravi Menon 2d" (`[data-testid="feed"] > div > a`)');
-  assert.equal(ref(s, 1), 'the link "Ravi Menon 2d Anyone up for the park run…" (`#root > div > div:nth-of-type(5) > a`)');
+  assert.equal(ref(s, 1), 'the link "Ravi Menon 2d Anyone up for the park ru…" (`#root > div > div:nth-of-type(5) > a`)');
   assert.equal(ref(s, 2), '`a[aria-label="New post"]`');
   assert.equal(ref(s, 3), '`#save`');
   assert.equal(ref(s, 4), '`div > div`');

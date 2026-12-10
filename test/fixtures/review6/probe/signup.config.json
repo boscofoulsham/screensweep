@@ -1,0 +1,4 @@
+{"routes":["/signup-same"],"flows":[
+ {"name":"same text","steps":[{"goto":"/signup-same"},{"type":{"target":"Email","text":"kit@example.com"}},{"expect":"Password"}]},
+ {"name":"new text","steps":[{"goto":"/signup-newtext"},{"type":{"target":"Email","text":"kit@example.com"}},{"expect":"Password"}]}
+]}

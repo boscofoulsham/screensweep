@@ -70,3 +70,13 @@ Changes after the fifth independent review (still 0.1.0, unreleased):
 - `cutoff` reports content below the bottom of a panel that runs off the screen and cannot scroll (high), and content lifted above the top of an inner scroll view, naming the transform or negative margin.
 - A badge over text is one issue; text entirely off the screen is not flicker; text in the shadow of a floating button uses the CSS background colours.
 - Fixture data uses invented places only.
+
+Changes after the sixth independent review (still 0.1.0, unreleased):
+
+- A panel running off the bottom of the screen is not reported when it is a sheet the user drags or expands (a pan surface, a sheet or drawer label such as `@gorhom/bottom-sheet`'s, sheet-library data attributes, a handle); one pushed down by a transform without those signs is `low`; fixes limit the height and scroll the content.
+- A control completely covered by another element is reported however the cover is placed; only bars pinned to the top or bottom edge are left to `cutoff`, and points outside a rounded control are not tested.
+- `expect` and `transient` count text only when it is on the screen (or, for `expect`, can be scrolled to); a toast parked off the screen fails, and the message says so.
+- Content under a sticky header inside a scroll view at its top is reported, naming the negative margin.
+- Flow screens are matched by text and by where that text is, so a moved layout with the same text is checked.
+- A pull-to-refresh hint above a scroll view is not reported; a negative side margin, a fixed height and a dialog get their own fix wording.
+- Fixture data uses invented merchants and brands.

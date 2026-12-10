@@ -84,6 +84,7 @@ export function checkOverflow(snap) {
     const edge = right >= left ? 'right' : 'left';
     const many = list.length > 1 && typeof k === 'number';
     const target = many ? k : w.el;
+    const neg = list.map((x) => x.negSide).find(Boolean);
     const what = many
       ? `${list.length} elements inside \`${sel(snap, k)}\` stick out`
       : `Element sticks out`;
@@ -95,7 +96,9 @@ export function checkOverflow(snap) {
       text: truncate(elText(snap, w.el), 80),
       rect: w.rect,
       key: `wide|${sel(snap, target)}`,
-      fix: many
+      fix: neg
+        ? `Remove the negative ${neg.side.toLowerCase()} margin (margin${neg.side}: ${neg.px}px) on ${ref(snap, neg.el)}: it pushes the content past the ${neg.side.toLowerCase()} edge of the screen.`
+        : many
         ? `Make the content of \`${sel(snap, k)}\` fit the screen width: give its children width: '100%' / minWidth: 0 (inputs and grid or flex children grow to their content otherwise), or drop fixed widths larger than ${snap.viewport.width}px.`
         : `Make \`${sel(snap, w.el)}\` fit the screen width: drop fixed widths larger than ${snap.viewport.width}px, use maxWidth: '100%' / flexShrink: 1, or let the row wrap.`,
     });
@@ -121,7 +124,7 @@ function overlapItems(snap) {
     for (const r of t.rects) {
       const ink = inkRect(r, t.fontSize);
       const v = intersect(ink, t.vis);
-      if (v) items.push({ kind: 'text', el: t.el, path: t.path, rect: v, full: ink, fixed: t.fixed, label: t.text, transparent: false, fontSize: t.fontSize, labelFor: t.labelFor ?? -1, layer: t.layer ?? -1, scroller: t.scroller ?? -1, positioned: t.positioned || [] });
+      if (v) items.push({ kind: 'text', el: t.el, path: t.path, rect: v, full: ink, fixed: t.fixed, sticky: Boolean(t.sticky), label: t.text, transparent: false, fontSize: t.fontSize, labelFor: t.labelFor ?? -1, layer: t.layer ?? -1, scroller: t.scroller ?? -1, positioned: t.positioned || [] });
     }
   }
   for (const i of snap.interactives) {
@@ -130,7 +133,7 @@ function overlapItems(snap) {
     if (i.paintsBox === false) continue;
     for (const r of i.rects || [i.rect]) {
       const v = intersect(r, i.vis);
-      if (v) items.push({ kind: 'control', el: i.el, path: i.path, rect: v, full: r, fixed: i.fixed, label: i.name, transparent: i.transparent, fontSize: null, labelFor: -1, field: /^(input|textarea|select)$/.test(i.tag), layer: i.layer ?? -1, scroller: i.scroller ?? -1, positioned: i.positioned || [] });
+      if (v) items.push({ kind: 'control', el: i.el, path: i.path, rect: v, full: r, fixed: i.fixed, sticky: Boolean(i.sticky), label: i.name, transparent: i.transparent, fontSize: null, labelFor: -1, field: /^(input|textarea|select)$/.test(i.tag), layer: i.layer ?? -1, scroller: i.scroller ?? -1, positioned: i.positioned || [] });
     }
   }
   return items;
@@ -195,8 +198,10 @@ export function checkOverlap(snap) {
       const b = items[j];
       if (b.rect.y >= a.rect.y + a.rect.h) break;
       if (related(a, b)) continue;
-      // Content under a fixed/sticky bar is the cutoff check's job (it knows about scrolling).
+      // Content under a fixed/sticky bar is the cutoff check's job (it knows about scrolling), and so is content
+      // under a sticky header inside a scroll view (both may sit inside the same fixed screen).
       if ((a.fixed >= 0) !== (b.fixed >= 0) || inBar(a) !== inBar(b)) continue;
+      if (a.fixed !== b.fixed && (a.sticky || b.sticky)) continue;
       // A transparent, textless control stretched over content (a "stretched link") is intended.
       if ((a.transparent && contains(a.rect, b.rect)) || (b.transparent && contains(b.rect, a.rect))) continue;
       // A floating layer (menu, listbox, dialog, tooltip, popover, elevated panel) covers what is under it on purpose.
@@ -329,8 +334,8 @@ export function checkCutoff(snap) {
   const vh = snap.viewport.height;
   const maxScroll = Math.max(0, snap.scroll.height - vh);
   const items = [
-    ...snap.texts.map((t) => ({ el: t.el, path: t.path, vis: t.vis, fixed: t.fixed, innerScroll: t.innerScroll, occluded: t.occluded, label: t.text, sheet: t.sheet, panel: t.panel, negMargin: t.negMargin })),
-    ...snap.interactives.map((i) => ({ el: i.el, path: i.path, vis: i.vis, fixed: i.fixed, innerScroll: i.innerScroll, occluded: i.occluded, label: i.name, sheet: i.sheet, panel: i.panel, negMargin: i.negMargin })),
+    ...snap.texts.map((t) => ({ el: t.el, path: t.path, vis: t.vis, fixed: t.fixed, innerScroll: t.innerScroll, occluded: t.occluded, label: t.text, sheet: t.sheet, panel: t.panel, negMargin: t.negMargin, tight: t.tight })),
+    ...snap.interactives.map((i) => ({ el: i.el, path: i.path, vis: i.vis, fixed: i.fixed, innerScroll: i.innerScroll, occluded: i.occluded, label: i.name, sheet: i.sheet, panel: i.panel, negMargin: i.negMargin, tight: i.tight })),
   ];
   for (const bar of snap.bars) {
     const hidden = [];
@@ -381,16 +386,57 @@ export function checkCutoff(snap) {
     const first = list.reduce((a, b) => (b.below > a.below ? b : a));
     const ps = sel(snap, panel);
     const extra = list.length > 1 ? ` (and ${list.length - 1} more item${list.length > 2 ? 's' : ''})` : '';
-    const pct = /%$/.test(String(first.top)) ? ` (top: ${first.top})` : '';
+    const where = `inside ${ref(snap, panel)}, which starts ${first.panelTop}px down and runs ${first.panelOver}px past the bottom`;
+    if (first.peek) {
+      // Pushed down by a transform or cut off by its container: most likely a sheet resting at a snap point
+      // ("peeking"), which the user drags or taps open. Cannot be told apart from a stuck panel in the page.
+      issues.push({
+        check: 'cutoff',
+        severity: 'low',
+        message: `"${truncate(first.label, 40)}"${extra} is below the bottom of the ${snap.viewport.height}px-high screen, ${where}. If this is a sheet resting at a snap point, that is fine.`,
+        selector: sel(snap, first.el),
+        text: truncate(first.label, 80),
+        rect: null,
+        key: `below|${ps}`,
+        fix: `Check that ${ref(snap, panel)} can be expanded (dragged up, or opened by a button) so that "${truncate(first.label, 30)}" can be reached on a ${snap.viewport.height}px-high screen. If it cannot, limit its height and let its content scroll. If it is a drag sheet, giving it touch-action: none (or pan-y) on its handle marks it as one for screensweep.`,
+      });
+      continue;
+    }
     issues.push({
       check: 'cutoff',
       severity: 'high',
-      message: `"${truncate(first.label, 40)}"${extra} is below the bottom of the ${snap.viewport.height}px-high screen, inside ${ref(snap, panel)}, which starts ${first.panelTop}px down and runs ${first.panelOver}px past the bottom without scrolling, so it cannot be reached.`,
+      message: `"${truncate(first.label, 40)}"${extra} is below the bottom of the ${snap.viewport.height}px-high screen, ${where} without scrolling, so it cannot be reached.`,
       selector: sel(snap, first.el),
       text: truncate(first.label, 80),
       rect: null,
       key: `below|${ps}`,
-      fix: `Make ${ref(snap, panel)} fit the screen: anchor it to the bottom (bottom: 0) instead of placing it ${first.panelTop}px down${pct}, give it maxHeight: '100%' (less any top gap), and put its content in a ScrollView (overflow-y: auto) so everything can be scrolled to.`,
+      fix:
+        first.dialog || first.centred
+          ? `Keep ${ref(snap, panel)} where it is, but give it a maxHeight that fits the screen (for example maxHeight: '100%' less its ${first.panelTop}px top offset) and put its content in a ScrollView (overflow-y: auto), so its buttons stay reachable on a ${snap.viewport.height}px-high screen.`
+          : `Make ${ref(snap, panel)} fit the screen: give it a maxHeight of what is left below its top (${snap.viewport.height - first.panelTop}px here) or less, and put its content in a ScrollView (overflow-y: auto) so everything can be scrolled to. If it is a bottom sheet that should grow from the bottom, place it with bottom: 0 rather than a top offset.`,
+    });
+  }
+  // Under a sticky header inside an inner scroll view at its top: the header stays on top whichever way it scrolls.
+  const bySticky = new Map();
+  for (const u of snap.underSticky || []) {
+    if (!bySticky.has(u.sticky)) bySticky.set(u.sticky, []);
+    bySticky.get(u.sticky).push(u);
+  }
+  for (const [sticky, list] of bySticky) {
+    const first = list[0];
+    const extra = list.length > 1 ? ` (and ${list.length - 1} more item${list.length > 2 ? 's' : ''})` : '';
+    const neg = list.map((x) => x.negMargin).find(Boolean);
+    issues.push({
+      check: 'cutoff',
+      severity: 'medium',
+      message: `"${truncate(first.label, 40)}"${extra} is hidden under the sticky header ${ref(snap, sticky)} at the top of its scroll view, where it cannot be scrolled clear.`,
+      selector: sel(snap, first.el),
+      text: truncate(first.label, 80),
+      rect: null,
+      key: `under-sticky|${sel(snap, sticky)}`,
+      fix: neg
+        ? `Remove the negative top margin (marginTop: ${neg.px}px) on ${ref(snap, neg.el)}: it slides the content up under the sticky header ${ref(snap, sticky)}.`
+        : `Start the content below the sticky header ${ref(snap, sticky)}: remove whatever pulls it up (a negative margin or offset), or give the content top padding equal to the header's height.`,
     });
   }
   // Above the top of an inner scroll view, beyond where it can scroll: like content above the screen.
@@ -438,6 +484,8 @@ export function checkCutoff(snap) {
         ? panelFix(snap, it.panel)
         : it.negMargin
         ? `Move ${ref(snap, it.el)} down into the visible area: remove the negative top margin (marginTop: ${it.negMargin.px}px) on ${ref(snap, it.negMargin.el)}, and respect the safe-area inset at the top.`
+        : it.tight
+        ? `${cap(ref(snap, it.tight.el))} is ${it.tight.h}px tall but its content needs ${it.tight.need}px (text that wraps with large text), so it spills over the top of the screen: use minHeight instead of a fixed height, or let ${ref(snap, it.el)} shrink or wrap within it.`
         : `Move ${ref(snap, it.el)} down into the visible area: remove the negative margin/top offset, and respect the safe-area inset at the top.`,
     });
   }
@@ -716,6 +764,7 @@ export function withoutIgnored(snap, check) {
     covered: (snap.covered || []).filter(keep),
     belowEdge: (snap.belowEdge || []).filter(keep),
     aboveInner: (snap.aboveInner || []).filter(keep),
+    underSticky: (snap.underSticky || []).filter(keep),
     texts: snap.texts.filter(keep),
     interactives: snap.interactives.filter(keep),
     wide: snap.wide.filter(keep),

@@ -392,21 +392,25 @@ export class Sweep {
           if (step.kind === 'expect') {
             let ok = await this.waitExpect(page, step, c.expectTimeout);
             // Not visible only because the text is the tapped control's own label from before the tap.
-            const onlyTapped = !ok && step.visible && (await d.visibility(page, step.target)).onlyTapped;
+            const vis0 = !ok && step.visible ? await d.visibility(page, step.target) : null;
+            const onlyTapped = Boolean(vis0 && vis0.onlyTapped);
             // A transient message (toast, "Copied!") counts if it showed up at any point since the action that
             // triggered it (the last tap, type, goto or reload; waits and expects in between do not move that
             // back), including inside role="status"/"alert" and aria-live regions, where accessible toasts live.
             const since = lastAction ? lastAction.mark : prevMark;
             if (!ok && step.transient && step.visible && step.target.text && since !== null) {
               const tl0 = await d.timeline(page).catch(() => ({ log: [] }));
-              ok = windowEntries(tl0.log, since).some((e) => e.t >= since && [...e.texts, ...(e.live || [])].some((t) => textMatches(step.target, t)));
+              // Shown means on the screen: text whose block lies entirely outside it (a toast parked below the
+              // screen by a transform) never counts.
+              ok = windowEntries(tl0.log, since).some((e) => e.t >= since && [...onScreenTexts(e), ...(e.live || [])].some((t) => textMatches(step.target, t)));
             }
             if (!ok) {
               failure = new FlowError(
-                `expected ${describeTarget(step.target)} to be ${step.visible ? 'visible' : 'hidden'}, but it ${step.visible ? 'never appeared' : 'is visible'} (waited ${c.expectTimeout} ms)`,
+                `expected ${describeTarget(step.target)} to be ${step.visible ? 'visible' : 'hidden'}, but it ${step.visible ? 'never appeared' : 'is visible'} (waited ${c.expectTimeout} ms)${vis0 && vis0.offScreen ? '; it is in the page but not on the screen (placed off it, clipped away or covered)' : ''}`,
                 false,
               );
               failure.onlyTapped = onlyTapped;
+              if (vis0 && vis0.offScreen) failure.fix = (where) => `${describeTarget(step.target)} is rendered on ${where} but never comes on screen: check its position and the transform or class that should bring it into view (a toast left parked below the screen, a class name that does not match the CSS).`;
             } else {
               const watchMs = step.watch ?? c.burst.duration;
               if (!step.transient) {
@@ -564,7 +568,7 @@ export class Sweep {
           const needle = step.target.text.toLowerCase();
           // The tapped control's own text from before the tap is not a sighting of the result.
           const own = new Set(page.__ss.lastTappedBefore || []);
-          const has = (e) => e.texts.some((t) => textMatches(step.target, t) && !own.has(t.replace(/\s+/g, ' ').trim()));
+          const has = (e) => onScreenTexts(e).some((t) => textMatches(step.target, t) && !own.has(t.replace(/\s+/g, ' ').trim()));
           const win = windowEntries(tl.log, prevMark);
           const beforeHad = win.length && win[0].t < prevMark && has(win[0]);
           const seenAfter = win.some((e) => e.t >= prevMark && has(e));
@@ -654,10 +658,11 @@ export class Sweep {
         history.push({ i, identity: afterId, path: after.path });
         // Every new screen this flow reaches is looked at; which of them get reported is decided after all
         // jobs have finished (run()), in a fixed order, so it does not depend on which job finished first.
-        if (!confirm && !looked.has(afterId)) {
-          looked.add(afterId);
+        const seenId = seenIdentity(after);
+        if (!confirm && !looked.has(seenId)) {
+          looked.add(seenId);
           const r = await this.inspectScreen(page, state, { screen: `${screenKey} step ${i + 1}`, route: after.path, extraIssues: [] }).catch(() => null);
-          if (r) this.flowScreens.push({ order: [this.config.flows.indexOf(flow), this.states.indexOf(state), i], identity: seenIdentity(after), result: r });
+          if (r) this.flowScreens.push({ order: [this.config.flows.indexOf(flow), this.states.indexOf(state), i], identity: seenId, result: r });
         }
         push(stepIssues, after.path);
         prevMark = mark;
@@ -790,11 +795,21 @@ export function tapError(err, target, found) {
 }
 
 /**
- * Identity used to decide whether a screen a flow reached was already checked: path plus the text on the
- * screen, not text mounted off screen (rows a virtualised list renders below the fold vary with timing).
+ * Identity used to decide whether a screen a flow reached was already checked: path, the text on the screen
+ * (not text mounted off screen: rows a virtualised list renders below the fold vary with timing), and where
+ * the on-screen text blocks are, rounded to 16px (a layout that moved with the same text is a new screen).
  */
 export function seenIdentity(parts) {
-  return screenIdentity(parts.path, parts.onScreen ?? parts.texts);
+  const id = screenIdentity(parts.path, parts.onScreen ?? parts.texts);
+  return parts.layout ? `${id}\u0002${parts.layout.join(';')}` : id;
+}
+
+/** The texts of a timeline entry whose block is at least partly on the screen. */
+export function onScreenTexts(e) {
+  return e.texts.filter((t, i) => {
+    const b = e.boxes && e.boxes[i];
+    return !b || !e.vw || (b[0] < e.vw && b[0] + b[2] > 0 && b[1] < e.vh && b[1] + b[3] > 0);
+  });
 }
 
 /** Log entries up to `end` (the end of an on-load burst). */

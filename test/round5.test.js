@@ -57,7 +57,8 @@ test('H4: a sheet placed 30% down that runs off a small phone is high; one ancho
   const list = on(r, '/sheet');
   assert.deepEqual(states(list), SMALL, lines(list));
   assert.ok(list.every((i) => i.severity === 'high' && i.check === 'cutoff' && /"Apply filters" \(and \d+ more items?\) is below the bottom of the 667px-high screen, inside `div\[aria-label="Filters"\]`/.test(i.message)), lines(list));
-  assert.match(list[0].fix, /anchor it to the bottom \(bottom: 0\) .* put its content in a ScrollView/);
+  assert.match(list[0].fix, /give it a maxHeight of what is left below its top .* put its content in a ScrollView/);
+  assert.doesNotMatch(list[0].fix, /^Make .* anchor it to the bottom/);
   for (const screen of ['/sheet-ok', '/sheet-closed']) assert.equal(lines(on(r, screen)), '', screen);
 });
 

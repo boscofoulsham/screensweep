@@ -4,7 +4,7 @@
 //   https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-setFontSizes
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, pageNow, readTimeline, readIdentity, readChanges, fontsReady, rankTargets } from '../inpage.js';
+import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, pageNow, readTimeline, readIdentity, readChanges, fontsReady, rankTargets, countShown } from '../inpage.js';
 import { UsageError, sleep } from '../util.js';
 
 const CHROME_CANDIDATES = [
@@ -313,7 +313,15 @@ export class WebDriver {
    * inside the just-tapped control, which showed that text before the tap (see isVisible).
    */
   async visibility(page, target) {
-    if (!target.text) return { visible: (await this.locate(page, target)) !== null, onlyTapped: false };
+    if (!target.text) {
+      const loc = await this.locate(page, target);
+      if (!loc) return { visible: false, onlyTapped: false };
+      const r = await loc.evaluateAll(countShown, null).catch((e) => {
+        if (!STALE.test(e.message)) throw e;
+        return { all: 0, present: 0 };
+      });
+      return { visible: r.all > 0, onlyTapped: false, offScreen: r.all === 0 && r.present > 0 };
+    }
     const mode = target.match || 'word';
     let loc;
     if (mode === 'exact') loc = page.getByText(target.text, { exact: true });
@@ -321,11 +329,7 @@ export class WebDriver {
     else loc = page.getByText(wordRegExp(target.text));
     const before = page.__ss.lastTappedBefore || [];
     const handle = before.some((t) => textMatches(target, t)) ? page.__ss.lastTapped || null : null;
-    const count = (h) =>
-      loc.filter({ visible: true }).evaluateAll((els, c) => {
-        const inside = els.filter((e) => c && c.isConnected && (c === e || c.contains(e))).length;
-        return { all: els.length, inside };
-      }, h);
+    const count = (h) => loc.filter({ visible: true }).evaluateAll(countShown, h);
     let r;
     try {
       r = await count(handle);
@@ -338,7 +342,8 @@ export class WebDriver {
       r = await count(null);
     }
     const n = r.all - r.inside;
-    return { visible: n > 0, onlyTapped: n === 0 && r.inside > 0 };
+    // `offScreen`: rendered in the page, but not on the screen (parked off it, clipped away, covered).
+    return { visible: n > 0, onlyTapped: n === 0 && r.inside > 0, offScreen: r.all === 0 && r.present > 0 };
   }
 
   /**
