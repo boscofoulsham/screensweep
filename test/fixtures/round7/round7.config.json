@@ -1,0 +1,199 @@
+{
+  "routes": [
+    "/tides",
+    "/filters",
+    "/filters-abs",
+    "/course",
+    "/guide",
+    "/coupon",
+    "/grid",
+    "/cards",
+    "/sheet-gorhom",
+    "/sheet-plain"
+  ],
+  "flows": [
+    {
+      "name": "tide row",
+      "steps": [
+        {
+          "goto": "/tides"
+        },
+        {
+          "expect": "Thu 20:41"
+        },
+        {
+          "expect": "Gusty"
+        }
+      ]
+    },
+    {
+      "name": "clipped row",
+      "steps": [
+        {
+          "goto": "/tides"
+        },
+        {
+          "expect": "Low Thu 20:41"
+        }
+      ]
+    },
+    {
+      "name": "filters",
+      "steps": [
+        {
+          "goto": "/filters"
+        },
+        {
+          "expect": {
+            "text": "Distance",
+            "visible": false
+          }
+        },
+        {
+          "tap": "Filters"
+        },
+        {
+          "expect": "Distance"
+        },
+        {
+          "tap": "Done"
+        },
+        {
+          "expect": {
+            "text": "Distance",
+            "visible": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "filters absolute",
+      "steps": [
+        {
+          "goto": "/filters-abs"
+        },
+        {
+          "expect": {
+            "text": "Distance",
+            "visible": false
+          }
+        },
+        {
+          "tap": "Filters"
+        },
+        {
+          "expect": "Distance"
+        },
+        {
+          "tap": "Done"
+        },
+        {
+          "expect": {
+            "text": "Distance",
+            "visible": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "filters stuck",
+      "steps": [
+        {
+          "goto": "/filters-stuck"
+        },
+        {
+          "tap": "Filters"
+        },
+        {
+          "expect": "Distance"
+        }
+      ]
+    },
+    {
+      "name": "undo",
+      "steps": [
+        {
+          "goto": "/undo"
+        },
+        {
+          "tap": "Save expense"
+        },
+        {
+          "expect": "Oat milk"
+        },
+        {
+          "tap": "Undo"
+        },
+        {
+          "expect": {
+            "text": "Oat milk",
+            "visible": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "star",
+      "steps": [
+        {
+          "goto": "/star"
+        },
+        {
+          "tap": "Star this walk"
+        },
+        {
+          "expect": "Starred"
+        }
+      ]
+    },
+    {
+      "name": "grid view",
+      "steps": [
+        {
+          "goto": "/grid"
+        },
+        {
+          "tap": {
+            "label": "Grid view"
+          }
+        },
+        {
+          "expect": "Heron hide"
+        }
+      ]
+    },
+    {
+      "name": "wide cards",
+      "steps": [
+        {
+          "goto": "/cards"
+        },
+        {
+          "tap": {
+            "label": "Wide cards"
+          }
+        },
+        {
+          "expect": "Fern Hollow"
+        }
+      ]
+    },
+    {
+      "name": "slow refresh",
+      "steps": [
+        {
+          "goto": "/slowtap"
+        },
+        {
+          "tap": "Open inbox"
+        },
+        {
+          "tap": "Refresh"
+        },
+        {
+          "expect": "4 new messages"
+        }
+      ]
+    }
+  ]
+}

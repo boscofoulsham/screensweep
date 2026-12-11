@@ -291,7 +291,9 @@ export function checkOverlap(snap) {
       text: `${truncate(c.label || '', 40)} / ${truncate(cl, 40)}`,
       rect: unionRect(c.coverRect, snap.interactives.find((i) => i.el === c.el)?.vis ?? c.coverRect),
       key: `covered|${sa}|${sb}`,
-      fix: `Move ${ref(snap, c.cover)} (${Math.round(c.coverRect.w)}×${Math.round(c.coverRect.h)}px) off ${ref(snap, c.el)}: check how it is placed (its top, bottom or left offset, or a transform). If it is a bar meant to sit over the end of the content, put it in the layout below the content instead, or end the content above it (bottom padding or a bottom inset of at least ${Math.round(c.coverRect.h)}px) and let the content scroll.`,
+      fix: c.negMargin
+        ? `Remove the negative ${c.negMargin.side} margin (margin${cap(c.negMargin.side)}: ${c.negMargin.px}px) on ${ref(snap, c.negMargin.el)}: it pulls ${c.negMargin.on === 'cover' ? `${c.negMargin.el === c.cover ? 'it' : ref(snap, c.cover)} over ${ref(snap, c.el)}` : `${c.negMargin.el === c.el ? 'it' : ref(snap, c.el)} under ${ref(snap, c.cover)}`}. Let the two sit one after the other in the layout.`
+        : `Move ${ref(snap, c.cover)} (${Math.round(c.coverRect.w)}×${Math.round(c.coverRect.h)}px) off ${ref(snap, c.el)}: check how it is placed (its top, bottom or left offset, or a transform). If it is a bar meant to sit over the end of the content, put it in the layout below the content instead, or end the content above it (bottom padding or a bottom inset of at least ${Math.round(c.coverRect.h)}px) and let the content scroll.`,
     });
   }
   // An opaque box that is not a control (a price pill, a badge, a label chip) painted over the letters of
@@ -426,17 +428,26 @@ export function checkCutoff(snap) {
     const first = list[0];
     const extra = list.length > 1 ? ` (and ${list.length - 1} more item${list.length > 2 ? 's' : ''})` : '';
     const neg = list.map((x) => x.negMargin).find(Boolean);
+    const own = first.coverMargin;
+    const bottom = first.edge === 'bottom';
+    const what = bottom ? 'sticky bar' : 'sticky header';
     issues.push({
       check: 'cutoff',
       severity: 'medium',
-      message: `"${truncate(first.label, 40)}"${extra} is hidden under the sticky header ${ref(snap, sticky)} at the top of its scroll view, where it cannot be scrolled clear.`,
+      message: bottom
+        ? `"${truncate(first.label, 40)}"${extra} is hidden under the ${what} ${ref(snap, sticky)}, at the bottom of a scroll view that cannot scroll any further to bring it out.`
+        : `"${truncate(first.label, 40)}"${extra} is hidden under the ${what} ${ref(snap, sticky)}, at the top of its scroll view, where it cannot be scrolled clear.`,
       selector: sel(snap, first.el),
       text: truncate(first.label, 80),
       rect: null,
       key: `under-sticky|${sel(snap, sticky)}`,
-      fix: neg
-        ? `Remove the negative top margin (marginTop: ${neg.px}px) on ${ref(snap, neg.el)}: it slides the content up under the sticky header ${ref(snap, sticky)}.`
-        : `Start the content below the sticky header ${ref(snap, sticky)}: remove whatever pulls it up (a negative margin or offset), or give the content top padding equal to the header's height.`,
+      fix: own
+        ? `Remove the negative ${own.side} margin (margin${cap(own.side)}: ${own.px}px) on the ${what}, ${ref(snap, sticky)}: ${bottom ? 'it pulls the bar up over the content before it' : 'it pulls the content after it up under the header'}.`
+        : neg
+        ? `Remove the negative top margin (marginTop: ${neg.px}px) on ${ref(snap, neg.el)}: it slides the content ${bottom ? 'down' : 'up'} under the ${what} ${ref(snap, sticky)}.`
+        : bottom
+        ? `End the content above the ${what} ${ref(snap, sticky)}: remove whatever pulls it down (a negative margin or offset), or give the scroll view's content bottom padding equal to the bar's height.`
+        : `Start the content below the ${what} ${ref(snap, sticky)}: remove whatever pulls it up (a negative margin or offset), or give the content top padding equal to the header's height.`,
     });
   }
   // Above the top of an inner scroll view, beyond where it can scroll: like content above the screen.

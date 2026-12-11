@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fernly</title><link rel="icon" href="data:,">
+<style>
+:root{--bg:#f8faf6;--fg:#152018;--muted:#4a574d;--card:#e9efe7;--line:#d3ddd1;--accent:#2f6b3a;--onaccent:#fff}
+@media (prefers-color-scheme: dark){:root{--bg:#0e1410;--fg:#e8f0ea;--muted:#aab8ad;--card:#18211b;--line:#2c3a30;--accent:#9fd8a9;--onaccent:#0d2413}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+#root{height:100%;display:flex;flex-direction:column}
+.top{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid var(--line)}
+.top h1{font-size:20px;margin:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.main{flex:1;overflow-y:auto;position:relative}
+.nav{flex:none;display:flex;border-top:1px solid var(--line)}
+.nav a{flex:1;min-height:56px;display:flex;align-items:center;justify-content:center;color:var(--fg);text-decoration:none;font-size:14px}
+.nav a[aria-current=page]{color:var(--accent);font-weight:700}
+.sec{position:sticky;top:0;background:var(--bg);padding:6px 16px;font-weight:700;color:var(--muted);font-size:14px;border-bottom:1px solid var(--line);z-index:1}
+.item{display:flex;align-items:center;gap:12px;min-height:60px;padding:8px 16px;border-bottom:1px solid var(--line);color:inherit;text-decoration:none}
+.muted{color:var(--muted)}
+button,a.btn{min-height:48px;min-width:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit;padding:0 16px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+button.primary{background:var(--accent);color:var(--onaccent);border-color:var(--accent);font-weight:600}
+.content{padding:16px}
+.cta{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:12px 16px;display:flex;gap:8px;z-index:2}
+.cta button{flex:1}
+.pager{overflow:hidden;flex:1;display:flex;flex-direction:column}
+.ptrack{display:flex;flex:1;transition:transform .35s}
+.page{flex:0 0 100%;padding:32px 24px;display:flex;flex-direction:column;gap:12px}
+.page h2{margin:0;font-size:26px;line-height:1.2}
+.pfoot{display:flex;justify-content:flex-end;padding:16px;gap:8px}
+.cal{position:absolute;left:16px;right:16px;top:100%;margin-top:6px;z-index:30;background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 28px rgba(0,0,0,.25);padding:10px;display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.cal button{min-width:0;padding:0;min-height:44px;font-size:14px}
+input{font:inherit;height:48px;width:100%;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:0 12px}
+.toast{position:fixed;left:16px;right:16px;bottom:72px;z-index:60;background:#1e2a21;color:#eef6ef;border-radius:12px;min-height:48px;display:flex;align-items:center;padding:0 16px;transform:translateX(120%);transition:transform .3s}
+.toast.in{transform:translateX(0)}
+@media (prefers-color-scheme: dark){.toast{background:#e3eee5;color:#0f1a12}}
+details summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600}
+</style></head>
+<body><div id="root"></div>
+<script src="/router.js"></script>
+<script>
+const P=[{id:'p1',n:'Monstera',r:'Living room',d:'every 7 days'},{id:'p2',n:'Snake plant',r:'Hallway',d:'every 14 days'},{id:'p3',n:'Pothos',r:'Kitchen shelf',d:'every 5 days'},{id:'p4',n:'Calathea',r:'Bathroom',d:'every 4 days'},{id:'p5',n:'Rubber plant',r:'Bedroom',d:'every 10 days'},{id:'p6',n:'Fiddle-leaf fig',r:'Landing',d:'every 8 days'},{id:'p7',n:'Spider plant',r:'Study',d:'every 6 days'}];
+const nav=c=>`<nav class="nav">${[['/','Plants'],['/schedule','Schedule']].map(([p,l])=>`<a href="${p}" data-go="${p}" ${c===p?'aria-current="page"':''}>${l}</a>`).join('')}</nav>`;
+function toast(t){const el=document.createElement('div');el.className='toast';el.setAttribute('role','alert');el.textContent=t;document.body.appendChild(el);requestAnimationFrame(()=>requestAnimationFrame(()=>el.classList.add('in')));App.later(()=>el.classList.remove('in'),2600);App.later(()=>el.remove(),3000)}
+App.on('/',root=>{
+  root.innerHTML=`<div class="top"><h1>My plants</h1></div><div class="main"><div class="sec">Needs water today</div>${P.slice(0,3).map(p=>`<a class="item" href="/plant/${p.id}" data-go="/plant/${p.id}"><div style="flex:1"><div>${p.n}</div><div class="muted">${p.r} · ${p.d}</div></div></a>`).join('')}
+  <div class="sec">Later this week</div>${P.slice(3).map(p=>`<a class="item" href="/plant/${p.id}" data-go="/plant/${p.id}"><div style="flex:1"><div>${p.n}</div><div class="muted">${p.r} · ${p.d}</div></div></a>`).join('')}</div>`+nav('/');
+});
+App.on('/plant/:id',(root,id)=>{
+  const p=P.find(x=>x.id===id)||P[0];
+  const last=sessionStorage.getItem('fl-w-'+p.id)?'Last watered today':'Last watered 6 days ago';
+  root.innerHTML=`<div class="top"><a class="btn" href="/" data-back="/" aria-label="Back">‹</a><h1>${p.n}</h1></div><div class="main"><div class="content"><p class="muted">${p.r} · water ${p.d}</p><p id="last">${last}</p>
+  <details><summary>Care tips</summary><p>Wipe the leaves monthly so they can take in light. Let the top few centimetres of soil dry between waterings.</p></details>
+  <h2>History</h2>${Array.from({length:10},(_,i)=>`<div class="item" style="padding:8px 0"><div style="flex:1">Watered, ${i+1} week${i?'s':''} ago</div><span class="muted">250 ml</span></div>`).join('')}</div>
+  <div class="cta"><button id="snooze">Snooze a day</button><button class="primary" id="w">Mark as watered</button></div></div>`+nav('/');
+  root.querySelector('#w').onclick=()=>{sessionStorage.setItem('fl-w-'+p.id,'1');root.querySelector('#last').textContent='Last watered today';toast('Watered '+p.n)};
+  root.querySelector('#snooze').onclick=()=>toast('Snoozed until tomorrow');
+});
+App.on('/welcome',root=>{
+  const pages=[['Know when to water','Fernly reminds you when each plant is due, based on its type and the room it lives in.'],['Track what works','Log each watering and see which plants are thriving.'],['Add your first plant','Start with one plant. You can add the rest later.']];
+  root.innerHTML=`<div class="pager"><div class="ptrack" id="pt">${pages.map(([h,p],i)=>`<section class="page" ${i?'aria-hidden="true"':''}><h2>${h}</h2><p class="muted">${p}</p></section>`).join('')}</div></div><div class="pfoot"><button id="skip">Skip</button><button class="primary" id="nx">Next</button></div>`;
+  let i=0;const pt=root.querySelector('#pt'),nx=root.querySelector('#nx');
+  const go=()=>App.go('/',true);root.querySelector('#skip').onclick=go;
+  nx.onclick=()=>{if(i===2)return go();i++;pt.style.transform=`translateX(-${i*100}%)`;pt.querySelectorAll('.page').forEach((s,k)=>k===i?s.removeAttribute('aria-hidden'):s.setAttribute('aria-hidden','true'));if(i===2)nx.textContent='Get started'};
+});
+App.on('/schedule',root=>{
+  const day=sessionStorage.getItem('fl-day')||'Tue 15';
+  root.innerHTML=`<div class="top"><h1>Schedule</h1></div><div class="main"><div class="content" style="display:flex;flex-direction:column;gap:12px"><div style="position:relative"><button id="pick" aria-expanded="false">Next watering: ${day}</button></div>
+  <label for="tm" class="muted">Reminder time</label><input id="tm" value="08:30"><button class="primary" id="savesched">Save schedule</button><p id="msg"></p></div></div>`+nav('/schedule');
+  let cal=null;const pick=root.querySelector('#pick');
+  pick.onclick=()=>{if(cal){cal.remove();cal=null;pick.setAttribute('aria-expanded','false');return;}cal=document.createElement('div');cal.className='cal';const days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+   cal.innerHTML=Array.from({length:14},(_,k)=>`<button aria-label="${days[k%7]} ${14+k}">${days[k%7][0]}${14+k}</button>`).join('');pick.parentElement.appendChild(cal);pick.setAttribute('aria-expanded','true');
+   cal.querySelectorAll('button').forEach(b=>b.onclick=()=>{const d=b.getAttribute('aria-label');sessionStorage.setItem('fl-day',d);pick.textContent='Next watering: '+d;cal.remove();cal=null;pick.setAttribute('aria-expanded','false')})};
+  root.querySelector('#savesched').onclick=()=>{root.querySelector('#msg').textContent='Schedule saved'};
+});
+App.render();
+</script></body></html>

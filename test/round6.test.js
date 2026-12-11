@@ -27,7 +27,9 @@ const aboveLow = (list) => list.filter((i) => i.severity !== 'low');
 
 test('H1: a peeking bottom sheet (library shape, or a plain translated panel) is not high; a panel stuck below the screen is', async () => {
   const r = await sweepFixtures();
-  assert.equal(lines(aboveLow(on(r, '/sheet-peek'))), '');
+  // The library-shaped sheet carries drag signs (a pan surface, "Bottom Sheet" labels), so it is not even the
+  // low "peeking sheet" note (round 7 review, L6: this fails when dragHint() never fires).
+  assert.equal(lines(on(r, '/sheet-peek').filter((i) => i.check === 'cutoff')), '');
   assert.equal(lines(aboveLow(on(r, '/sheet-peek-plain'))), '');
   const low = on(r, '/sheet-low');
   assert.ok(low.length >= 4, lines(on(r, '/sheet-low'))); // with large text at least; it fits a little better without

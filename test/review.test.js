@@ -139,7 +139,8 @@ test("round 2 reviewer's 12 planted bugs: all found with the fix pointing the ri
   const find = (screen, check, re) => all.find((i) => i.screen === screen && i.check === check && re.test(i.message));
   const need = (x, why) => assert.ok(x, `${why}\n${list}`);
   need(find('flow:save profile', 'flicker', /"Plan: Pro" was replaced by "Plan: Free"/), '1 flicker after save');
-  const revert = find('flow:weekly digest', 'revert', /"Frequency: Weekly" was showing .*disappeared \(\d\.\d s after .*tap "Save"\)/);
+  // Caught while the expect is watched (disappeared …) or after the wait that follows it (is gone after …).
+  const revert = find('flow:weekly digest', 'revert', /"Frequency: Weekly" was showing .*(disappeared \(|is gone after .*, about )\d\.\d s after .*tap "Save"/);
   need(revert, '2 revert, with timing relative to the action');
   assert.equal(revert.severity, 'high');
   assert.ok(!all.some((i) => i.screen === 'flow:weekly digest' && i.check === 'dead-loop'), 'N8: no dead loop for a revert');

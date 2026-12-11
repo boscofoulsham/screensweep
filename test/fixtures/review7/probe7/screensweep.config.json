@@ -1,0 +1,7 @@
+{"routes":["/sheet-ok"],
+ "flows":[
+  {"name":"closed sheet hidden then open","steps":[{"goto":"/sheet-ok"},{"expect":{"text":"Distance","visible":false}},{"tap":"Filters"},{"expect":"Distance"},{"tap":"Done"},{"expect":{"text":"Distance","visible":false}}]},
+  {"name":"stuck sheet","steps":[{"goto":"/sheet-stuck"},{"tap":"Filters"},{"expect":"Distance"}]},
+  {"name":"horizontal row","steps":[{"goto":"/hscroll"},{"expect":"Sun 9–16"}]},
+  {"name":"horizontal row first","steps":[{"goto":"/hscroll"},{"expect":"Mon 7–21"}]}
+ ]}

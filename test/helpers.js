@@ -10,7 +10,7 @@ export const BIN = path.join(ROOT, 'bin', 'screensweep.js');
 export const SITE = path.join(ROOT, 'test', 'fixtures', 'site');
 
 // Each test file gets its own block of ports in 47100-47199 so parallel builders never collide.
-export const PORTS = { cli: 47110, browser: 47120, e2e: 47130, expo: 47140, server: 47150, sweep: 47160, review: 47175, round3: 47190, round4: 47100, round5: 47180, round6: 47100 };
+export const PORTS = { cli: 47110, browser: 47120, e2e: 47130, expo: 47140, server: 47150, sweep: 47160, review: 47175, round3: 47190, round4: 47100, round5: 47180, round6: 47100, round7: 47100 };
 
 export function tmpDir(prefix = 'ss-test-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));

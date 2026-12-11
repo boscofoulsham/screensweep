@@ -152,9 +152,11 @@ export function timelineInit(opts) {
       return;
     }
     const sig = `${c.texts.join('\u0001')}\u0002${c.live.join('\u0001')}\u0002${c.liveOff.join('\u0001')}`;
+    const changedAt = ss.firstChange || Date.now();
+    ss.firstChange = 0;
     if (sig !== ss.lastSig) {
       ss.lastSig = sig;
-      ss.log.push({ t: Date.now(), texts: c.texts, boxes: c.boxes, live: c.live, liveOff: c.liveOff, vw: document.documentElement.clientWidth, vh: document.documentElement.clientHeight, url: location.pathname + location.search + location.hash });
+      ss.log.push({ t: changedAt, texts: c.texts, boxes: c.boxes, live: c.live, liveOff: c.liveOff, vw: document.documentElement.clientWidth, vh: document.documentElement.clientHeight, url: location.pathname + location.search + location.hash });
       if (ss.log.length > 3000) ss.log.splice(0, ss.log.length - 3000);
     }
   }
@@ -182,6 +184,15 @@ export function timelineInit(opts) {
     return [...new Set(c.boxes.filter((b, i) => keep[i] && b).map((b) => `${q(b[0])},${q(b[1])},${q(b[2])},${q(b[3])}`))].sort();
   };
   ss.now = () => Date.now();
+  // When the page last received real input (a tap's click, a typed value), by the page's own clock: the window
+  // after an action is timed from here, not from when the tool started it (finding and scrolling to the target
+  // can take a while on a busy machine).
+  ss.lastInput = 0;
+  for (const type of ['pointerdown', 'pointerup', 'click', 'keydown', 'input', 'change']) {
+    window.addEventListener(type, (e) => {
+      if (e.isTrusted) ss.lastInput = Date.now();
+    }, true);
+  }
 
   // A change "counts" for settling unless it is inline-style churn (JS animations) or a number ticking
   // (clocks, countdowns, counters): digits are ignored when comparing old and new text.
@@ -197,8 +208,13 @@ export function timelineInit(opts) {
   // Every DOM change except inline-style churn, on any attribute (aria-checked, value, data-*): lets a flow
   // tell that a tap changed nothing at all (a handler that never ran).
   ss.changes = 0;
+  // The time of the first change since the last snapshot: the snapshot records when the screen changed (the
+  // mutation callback runs right after the change, in the same task), not when it got round to reading it,
+  // which on a busy machine can be much later and would stretch or shrink short swaps.
+  ss.firstChange = 0;
   const mo = new MutationObserver((muts) => {
     if (muts.some(significant)) ss.lastMutation = Date.now();
+    if (!ss.firstChange) ss.firstChange = Date.now();
     schedule();
   });
   new MutationObserver((muts) => {
@@ -518,8 +534,10 @@ export async function collectSnapshot() {
     return s === null ? partial : s;
   }
   function occludedScrolledIntoView(el) {
+    // Every scroll position scrollIntoView may move is put back afterwards, the body's included (with overflow
+    // hidden on both html and body, the body is a scroll container of its own that only scripts can scroll).
     const saved = [];
-    for (let a = el.parentElement; a && a !== body && a !== de; a = a.parentElement) {
+    for (let a = el.parentElement; a && a !== de; a = a.parentElement) {
       if (a.scrollHeight > a.clientHeight || a.scrollWidth > a.clientWidth) saved.push([a, a.scrollTop, a.scrollLeft]);
     }
     const wx = window.scrollX;
@@ -704,6 +722,34 @@ export async function collectSnapshot() {
     }
     return null;
   };
+  // Is `node` a slide rather than a cell of a grid? A grid cell is one of several items side by side that wrap
+  // onto more rows (a grid made too wide); a slide is one of a single row of items (a carousel or slider track),
+  // or the only item (a marquee, a swipe row's front).
+  const inTrack = (node, clipper) => {
+    for (let b = node; b && b !== clipper; b = b.parentElement) {
+      const P = b.parentElement;
+      if (!P) break;
+      const kids = [...P.children].filter((k) => k.getClientRects().length && style(k).position !== 'absolute' && style(k).position !== 'fixed');
+      if (kids.length < 2) continue;
+      const lefts = new Set(kids.map((k) => Math.round(k.getBoundingClientRect().left)));
+      if (lefts.size < 2) continue; // stacked one under another: look further up
+      // One row: every item overlaps every other vertically (items centred in a row have different tops).
+      const rs = kids.map((k) => k.getBoundingClientRect());
+      return !rs.some((a) => rs.some((c) => c.top >= a.bottom - 1));
+    }
+    return true;
+  };
+  // The first element from `node` up to (not including) `stop` with a negative margin on any side.
+  const negMarginAny = (node, stop) => {
+    for (let a = node; a && a !== stop && a !== body; a = a.parentElement) {
+      const st = style(a);
+      for (const side of ['Top', 'Bottom', 'Left', 'Right']) {
+        const m = parseFloat(st[`margin${side}`]);
+        if (m <= -1) return { el: idOf(a), side: side.toLowerCase(), px: Math.round(m) };
+      }
+    }
+    return null;
+  };
   function aboveScroll(el, rect, label) {
     if (rect.y >= vh || rect.x >= vw || rect.x + rect.w <= 0 || aboveSeen.has(el) || aboveInner.length >= 100) return;
     for (let a = el.parentElement; a && a !== body && a !== de; a = a.parentElement) {
@@ -859,8 +905,10 @@ export async function collectSnapshot() {
             }
             if (block) {
               const bb = block.getBoundingClientRect();
-              // ...but not a content-sized box (a flex item exactly as wide as its text is still overflowing text).
-              if (rect.x >= bb.left - 1 && rect.x + rect.w <= bb.right + 1 && bb.width > rect.w + 4) continue;
+              // ...but not a content-sized box (a flex item exactly as wide as its text is still overflowing text),
+              // and only when it is a slide: one of a single row of items (a carousel track), not a cell of a grid
+              // that wraps onto more rows (a grid made too wide).
+              if (rect.x >= bb.left - 1 && rect.x + rect.w <= bb.right + 1 && bb.width > rect.w + 4 && inTrack(block, a)) continue;
             }
             over = Math.max(box.x - rect.x, rect.x + rect.w - (box.x + box.w));
             tol = 1;
@@ -1217,7 +1265,11 @@ export async function collectSnapshot() {
       clear = clearIn(R(el.getBoundingClientRect()), R(bb), { box: { x: 0, y: 0, w: vw, h: vh }, top: window.scrollY, max: de.scrollHeight - vh });
     }
     if (clear) continue;
-    covered.push({ el: it.el, cover: idOf(branch), coverRect: R(bb), label: it.name, ignore: it.ignore });
+    // A negative margin that pulls the cover over the control (or the control under the cover), for the fix.
+    const lcaC = branch.parentElement;
+    const coverMargin = negMarginAny(C, lcaC);
+    const ownMargin = coverMargin ? null : negMarginAny(el, lcaC);
+    covered.push({ el: it.el, cover: idOf(branch), coverRect: R(bb), label: it.name, ignore: it.ignore, negMargin: coverMargin ? { ...coverMargin, on: 'cover' } : ownMargin ? { ...ownMargin, on: 'control' } : null });
   }
 
   // ---- content under a sticky header inside an inner scroll view, with the view scrolled to its top ----
@@ -1235,8 +1287,16 @@ export async function collectSnapshot() {
       }
     }
     if (!S || !paints(K)) continue;
+    const ks = style(K);
+    // Which edge it sticks to: a bar with bottom set and top auto is a footer (a call-to-action bar).
+    const edge = ks.top === 'auto' && ks.bottom !== 'auto' ? 'bottom' : 'top';
     const minScroll = style(S).flexDirection === 'column-reverse' ? -(S.scrollHeight - S.clientHeight) : 0;
     if (S.scrollTop - minScroll > 1) continue; // scrolled down: rows under the header are scrolled past, on purpose
+    // A footer only hides content for good when the view cannot scroll on (scrolling to the end brings the rest
+    // out from under it, and a bar sitting over the next rows while there is more to scroll to is how it works).
+    if (edge === 'bottom' && S.scrollHeight > S.clientHeight + 1) continue;
+    const km = parseFloat(edge === 'top' ? ks.marginBottom : ks.marginTop);
+    const coverMargin = km <= -1 ? { el: kid, side: edge === 'top' ? 'bottom' : 'top', px: Math.round(km) } : null;
     const kb = R(K.getBoundingClientRect());
     for (const it of [...texts, ...interactives]) {
       if (underSticky.length >= 50) break;
@@ -1244,7 +1304,7 @@ export async function collectSnapshot() {
       if ((it.fixed >= 0 && it.fixed !== idOf(S) && S.contains(elements[it.fixed])) || !S.contains(e) || K.contains(e) || e.contains(K)) continue;
       const x = intersect(it.rect, kb);
       if (!x || x.w < 4 || x.h < Math.min(8, it.rect.h * 0.5)) continue;
-      underSticky.push({ el: it.el, sticky: kid, scroller: idOf(S), label: String(it.text ?? it.name ?? '').slice(0, 120), covered: Math.round(x.h), negMargin: negMarginWithin(e, S), ignore: it.ignore });
+      underSticky.push({ el: it.el, sticky: kid, scroller: idOf(S), label: String(it.text ?? it.name ?? '').slice(0, 120), covered: Math.round(x.h), negMargin: negMarginWithin(e, S), coverMargin, edge, ignore: it.ignore });
     }
   }
 
@@ -1570,6 +1630,7 @@ export async function collectSnapshot() {
     referenced.add(u.sticky);
     if (u.negMargin) referenced.add(u.negMargin.el);
   }
+  for (const c of covered) if (c.negMargin) referenced.add(c.negMargin.el);
   for (const c of covered) {
     referenced.add(c.el);
     referenced.add(c.cover);
@@ -1701,31 +1762,86 @@ export function countShown(all, c) {
     let y0 = r.top;
     let x1 = r.right;
     let y1 = r.bottom;
-    // Off the screen it still counts if scrolling can bring it in: a scroll container between it and the
-    // nearest fixed or sticky ancestor, or the page itself when there is none.
+    // Walk up, clipping the box by each ancestor that clips its overflow. An ancestor that can scroll on an axis
+    // (horizontally or vertically) does not hide what lies outside its box on that axis: scrolling it brings that
+    // part into its box, so the box is moved there instead ("moved"). A scroll view only reaches as far as its own
+    // box, so text in a list inside a closed sheet parked off the screen is still off the screen.
+    // `reach`: whether scrolling can bring it out from under a cover (a scroll view between it and the nearest
+    // fixed or sticky ancestor, or the page when there is none).
     let reach = null;
-    for (let a = e; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+    let moved = false;
+    let fixed = false;
+    const axis = (a, st, b, horizontal) => {
+      const ov = horizontal ? st.overflowX : st.overflowY;
+      if (ov === 'visible') return;
+      const lo = horizontal ? b.left : b.top;
+      const hi = horizontal ? b.right : b.bottom;
+      const scrolls = /(auto|scroll)/.test(ov) && (horizontal ? a.scrollWidth > a.clientWidth + 1 : a.scrollHeight > a.clientHeight + 1);
+      let p0 = horizontal ? x0 : y0;
+      let p1 = horizontal ? x1 : y1;
+      if (scrolls && reach === null) reach = true;
+      if (scrolls && (p1 <= lo + 0.5 || p0 >= hi - 0.5)) {
+        // Outside the scroll view's box: scrolling it brings it in (at most as much of it as fits).
+        const len = Math.min(p1 - p0, hi - lo);
+        p0 = lo;
+        p1 = lo + len;
+        moved = true;
+      } else {
+        p0 = Math.max(p0, lo);
+        p1 = Math.min(p1, hi);
+      }
+      if (horizontal) {
+        x0 = p0;
+        x1 = p1;
+      } else {
+        y0 = p0;
+        y1 = p1;
+      }
+    };
+    const own = getComputedStyle(e).position;
+    if (own === 'fixed' || own === 'sticky') reach = false;
+    if (own === 'fixed') fixed = true;
+    for (let a = fixed ? null : e.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
       const st = getComputedStyle(a);
-      if (reach === null && a !== e && /(auto|scroll)/.test(st.overflowY) && a.scrollHeight > a.clientHeight + 1) reach = true;
-      if (reach === null && (st.position === 'fixed' || st.position === 'sticky')) reach = false;
-      if (a === e || (st.overflowX === 'visible' && st.overflowY === 'visible')) continue;
-      const b = a.getBoundingClientRect();
-      if (st.overflowX !== 'visible') {
-        x0 = Math.max(x0, b.left);
-        x1 = Math.min(x1, b.right);
+      if (st.overflowX !== 'visible' || st.overflowY !== 'visible') {
+        const b = a.getBoundingClientRect();
+        axis(a, st, b, true);
+        axis(a, st, b, false);
+        if (x1 - x0 < 1 || y1 - y0 < 1) return false;
       }
-      // A scroll container can bring its content into view; one that hides its overflow cannot.
-      if (/hidden|clip/.test(st.overflowY)) {
-        y0 = Math.max(y0, b.top);
-        y1 = Math.min(y1, b.bottom);
+      if (st.position === 'fixed' || st.position === 'sticky') {
+        if (reach === null) reach = false;
+        // A fixed element is placed against the screen: the page scrolling does not move it, and the overflow
+        // of the elements around it does not clip it.
+        if (st.position === 'fixed') {
+          fixed = true;
+          break;
+        }
       }
-      if (x1 - x0 < 1 || y1 - y0 < 1) return false;
     }
     const sx0 = Math.max(0, x0);
     const sy0 = Math.max(0, y0);
     const sx1 = Math.min(vw, x1);
     const sy1 = Math.min(vh, y1);
-    if (sx1 - sx0 < 1 || sy1 - sy0 < 1) return reach !== false; // off the screen: fine only if scrolling can reach it
+    if (sx1 - sx0 < 1 || sy1 - sy0 < 1) {
+      // Off the screen: fine only if the page can scroll it in. Not inside a fixed element (a closed sheet or a
+      // toast parked off the screen, whatever scrolls inside it), not above or left of a page scrolled to its
+      // start, and not when the page cannot scroll that way (an app shell with overflow hidden).
+      if (fixed || reach === false) return false;
+      const se = document.scrollingElement || document.documentElement;
+      const rs = getComputedStyle(document.documentElement);
+      const bs = document.body ? getComputedStyle(document.body) : rs;
+      const vp = (horizontal) => {
+        const o = horizontal ? rs.overflowX : rs.overflowY;
+        return o !== 'visible' ? o : horizontal ? bs.overflowX : bs.overflowY;
+      };
+      const page = (horizontal) => !/hidden|clip/.test(vp(horizontal)) && (horizontal ? se.scrollWidth > se.clientWidth + 1 : se.scrollHeight > se.clientHeight + 1);
+      if (sx1 - sx0 < 1 && !(x1 <= 0 ? page(true) && se.scrollLeft > 0 : page(true))) return false;
+      if (sy1 - sy0 < 1 && !(y1 <= 0 ? page(false) && se.scrollTop > 0 : page(false))) return false;
+      return true;
+    }
+    // Brought into a scroll view's box by scrolling it: not on the screen now, but a person can scroll to it.
+    if (moved) return true;
     const hit = document.elementFromPoint((sx0 + sx1) / 2, (sy0 + sy1) / 2);
     if (!hit || hit === e || e.contains(hit) || hit.contains(e)) return true;
     for (const h of document.elementsFromPoint((sx0 + sx1) / 2, (sy0 + sy1) / 2)) {
@@ -1743,6 +1859,9 @@ export function countShown(all, c) {
 /** Small readers used by the driver. */
 export function pageNow() {
   return window.__ss ? window.__ss.now() : Date.now();
+}
+export function lastInput() {
+  return window.__ss ? window.__ss.lastInput || 0 : 0;
 }
 /** How many DOM changes (other than inline styles) the page has seen, and where it is. */
 export function readChanges() {

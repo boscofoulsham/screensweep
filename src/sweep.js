@@ -315,6 +315,31 @@ export class Sweep {
     const push = (list, p) => {
       for (const it of list) flowIssues.push([it, p, stepIndex]);
     };
+    // Does an expectation that passed still hold? If not, report a revert on the step that expected it.
+    // `before`: the index of the action about to run, when checked just before it.
+    const judgeWatch = async (item, before) => {
+      const vis = await d.visibility(page, item.step.target);
+      const still = vis.visible === item.step.visible || vis.onlyTapped;
+      if (still) return false;
+      if (!this.on('revert')) return true;
+      const when = await this.changeTime(page, item.step.target, item.shownAt);
+      const act = item.sinceAction;
+      const sinceAction = act ? ` (${Math.round((when - act.mark) / 100) / 10} s after ${label(act.i)}, ${describeStep(flow.steps[act.i])})` : '';
+      const revertIssue = {
+        check: 'revert',
+        severity: 'high',
+        message: `${describeTarget(item.step.target)} was ${item.step.visible ? 'showing' : 'hidden'} at ${label(item.i)}, but ${item.step.visible ? 'disappeared' : 'came back'}${sinceAction}${before !== null ? `, before ${label(before)} (${describeStep(flow.steps[before])})` : ''}.`,
+        selector: null,
+        text: item.step.target.text ?? item.step.target.testID ?? null,
+        rect: null,
+        key: `revert|${flow.name}|${item.i}`,
+        fix: `Something overwrites the new value after it is shown (a stale fetch, a cache or an effect re-running with old data). Make the saved value the source of truth so ${describeTarget(item.step.target)} stays ${item.step.visible ? 'visible' : 'hidden'}.`,
+      };
+      flowIssues.push([revertIssue, item.path, item.i]);
+      revertedAt.add(item.i);
+      if (item.step.target.text && item.step.visible) revertedTexts.set(item.step.target.text.toLowerCase(), revertIssue);
+      return true;
+    };
     try {
       for (let i = 0; i < flow.steps.length && i <= until && !aborted; i++) {
         const step = flow.steps[i];
@@ -322,7 +347,11 @@ export class Sweep {
         this.log(`  ${state.id}  ${label(i)}: ${describeStep(step)}`);
         // A user action may legitimately change what is on screen, so earlier expectations stop being watched.
         // Only reload, wait and expect steps keep them (that is how "saved, then lost on reload" is caught).
-        if (step.kind === 'tap' || step.kind === 'type' || step.kind === 'goto') watched.length = 0;
+        if (step.kind === 'tap' || step.kind === 'type' || step.kind === 'goto') {
+          // An expectation still in its watch window is checked once more before the action changes the screen.
+          for (const item of watched) if (item.background && item.until > Date.now()) await judgeWatch(item, i).catch(() => false);
+          watched.length = 0;
+        }
         const before = await d.identityParts(page).catch(() => ({ path: '', texts: [], docId: null }));
         const beforeId = screenIdentity(before.path, before.texts);
         const changesBefore = step.kind === 'tap' ? await d.changes(page).catch(() => null) : null;
@@ -332,6 +361,7 @@ export class Sweep {
         let isLoad = false;
         let attempts = 0;
         let actedAt = null;
+        let start = mark; // when the action reached the page
         const act = async () => {
           switch (step.kind) {
             case 'goto':
@@ -374,10 +404,22 @@ export class Sweep {
           await act();
           actedAt = Date.now();
           attempts = 1;
+          if (step.kind === 'tap' || step.kind === 'type') {
+            // Time the window from when the page actually got the input (by its own clock), not from when the
+            // tool started looking for the target: on a busy machine that alone can take most of the window.
+            const input = d.inputTime ? await d.inputTime(page).catch(() => 0) : 0;
+            if (input > mark && input <= actedAt + 50) start = input;
+          }
           if (step.kind !== 'wait' && step.kind !== 'expect') {
             await d.settle(page);
+            if (step.kind === 'tap' && d.loadTime) {
+              // A tap that opened a new document is a page load: watch it for burst.duration from its load event.
+              const now = await d.changes(page).catch(() => null);
+              const loadedAt = now && before.docId && now.docId !== before.docId ? await d.loadTime(page).catch(() => null) : null;
+              if (loadedAt && loadedAt > start) start = loadedAt;
+            }
             // After a goto/reload, time the burst from the load event (a slow load must not eat into it).
-            await sleep(Math.max(0, c.burst.duration - (Date.now() - (isLoad ? actedAt : mark))));
+            await sleep(Math.max(0, c.burst.duration - (Date.now() - (isLoad ? actedAt : start))));
           }
           if (step.kind === 'tap' && step.navigates && !this.navigatedAway(page, mark, before.path)) {
             // Dead tap: the screen did not change and nothing navigated. Try again (up to deadLoop.attempts taps in total).
@@ -415,33 +457,20 @@ export class Sweep {
               );
               failure.onlyTapped = onlyTapped;
               if ((vis0 && vis0.offScreen) || offScreenSeen) failure.fix = (where) => `${describeTarget(step.target)} is rendered on ${where} but never comes on screen: check its position and the transform or class that should bring it into view (a toast left parked below the screen, a class name that does not match the CSS).`;
-            } else {
-              const watchMs = step.watch ?? c.burst.duration;
-              if (!step.transient) {
-                const p = (await d.identityParts(page)).path;
-                const shownAt = Date.now();
-                await sleep(watchMs);
-                const vis = await d.visibility(page, step.target);
-                const still = vis.visible === step.visible || vis.onlyTapped;
-                if (!still && this.on('revert')) {
-                  const when = await this.changeTime(page, step.target, shownAt);
-                  const sinceAction = lastAction ? ` (${Math.round((when - lastAction.mark) / 100) / 10} s after ${label(lastAction.i)}, ${describeStep(flow.steps[lastAction.i])})` : '';
-                  const revertIssue = {
-                        check: 'revert',
-                        severity: 'high',
-                        message: `${describeTarget(step.target)} was ${step.visible ? 'showing' : 'hidden'} at ${label(i)}, but ${step.visible ? 'disappeared' : 'came back'}${sinceAction}.`,
-                        selector: null,
-                        text: step.target.text ?? step.target.testID ?? null,
-                        rect: null,
-                        key: `revert|${flow.name}|${i}`,
-                        fix: `Something overwrites the new value after it is shown (a stale fetch, a cache or an effect re-running with old data). Make the saved value the source of truth so ${describeTarget(step.target)} stays ${step.visible ? 'visible' : 'hidden'}.`,
-                  };
-                  push([revertIssue], p);
-                  revertedAt.add(i);
-                  if (step.target.text && step.visible) revertedTexts.set(step.target.text.toLowerCase(), revertIssue);
-                } else if (still) {
-                  watched.push({ i, step, path: p });
-                }
+            } else if (!step.transient) {
+              const p = (await d.identityParts(page)).path;
+              const shownAt = Date.now();
+              const item = { i, step, path: p, shownAt, until: shownAt + (step.watch ?? c.burst.duration), sinceAction: lastAction };
+              if (step.watch != null) {
+                // An explicit `watch`: hold the flow here for that long, then check the expectation still holds.
+                await sleep(step.watch);
+                if (!(await judgeWatch(item, null))) watched.push(item);
+              } else {
+                // By default the flow goes on at once (a toast's Undo must not time out while we wait); the
+                // expectation is watched in the background until burst.duration has passed: it is checked after
+                // every later step, and once more just before the next tap, type or goto.
+                item.background = true;
+                watched.push(item);
               }
             }
           }
@@ -454,7 +483,7 @@ export class Sweep {
         // window is the step itself. Nothing later is looked at, so a busy machine does not widen it.
         const stepDone = Date.now();
         const acting = step.kind !== 'expect' && step.kind !== 'wait';
-        const windowEnd = acting && actedAt !== null ? Math.min(stepDone, (isLoad ? actedAt : mark) + c.burst.duration) : stepDone;
+        const windowEnd = acting && actedAt !== null ? Math.min(stepDone, (isLoad ? actedAt : start) + c.burst.duration) : stepDone;
         const after = await d.identityParts(page).catch(() => ({ path: before.path, texts: [], docId: null }));
         const afterId = screenIdentity(after.path, after.texts);
         const events = d.takeEvents(page);
@@ -671,6 +700,13 @@ export class Sweep {
         push(stepIssues, after.path);
         prevMark = mark;
         if (acting) lastAction = { i, mark, noChange: tapNoChange, docId: after.docId, load: isLoad || !sameDoc };
+      }
+      // The flow ended while an expectation was still in its watch window: wait out the window, then check it.
+      const open = aborted ? [] : watched.filter((w) => w.background && w.until > Date.now());
+      if (open.length) {
+        await sleep(Math.max(...open.map((w) => w.until)) - Date.now());
+        const now = await d.identityParts(page).catch(() => null);
+        for (const item of open) if (now && now.path === item.path) await judgeWatch(item, null).catch(() => false);
       }
     } finally {
       await context.close().catch(() => {});

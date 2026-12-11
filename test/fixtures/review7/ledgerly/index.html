@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ledgerly</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/rn.css">
+<style>
+.sect{position:sticky;top:0;z-index:1;background:var(--bg);padding:6px 16px;border-bottom:1px solid var(--line)}
+.sect span{font-weight:700;color:var(--muted);font-size:13px;line-height:18px}
+.pill{position:sticky;top:8px;z-index:3;align-self:center;margin-bottom:-40px;height:40px;padding:0 16px;border-radius:20px;background:var(--accent);color:var(--onaccent);justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.25);font-weight:600}
+.bal{flex-direction:row;align-items:center;padding:12px 8px 12px 16px;gap:4px}
+.tip{position:absolute;top:52px;left:16px;right:16px;z-index:20;background:#22292f;color:#f3f6f8;border-radius:10px;padding:10px 12px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+@media (prefers-color-scheme: dark){.tip{background:#e9edf0;color:#121518}}
+.bar{border-top:1px solid var(--line);background:var(--bg);padding:12px 16px}
+.kb .kav{padding-bottom:260px}
+.toggle{height:48px;flex-direction:row;align-items:center;gap:10px;padding:0 12px;border:1px solid var(--line);border-radius:12px}
+.toggle[aria-pressed=true]{border-color:var(--accent)}
+.toast{position:fixed;left:16px;right:16px;bottom:24px;border-radius:12px;background:#1c2329;color:#f2f5f7;padding:0 4px 0 16px;min-height:52px;z-index:60;flex-direction:row;align-items:center;transition:transform .3s;transform:translateY(160%)}
+.toast.in{transform:translateY(0)}
+.toast .act{height:44px;padding:0 12px;justify-content:center;color:#9fd0f2;font-weight:700}
+@media (prefers-color-scheme: dark){.toast{background:#e6ebef;color:#111}.toast .act{color:#174a6e}}
+.full{position:fixed;inset:0;background:var(--bg);z-index:50}
+</style></head>
+<body><div id="root"></div>
+<script src="/router.js"></script>
+<script>
+const seed=[{m:'December',items:[['Window putty','Tomasz','£6.20'],['Broadband','Priya','£32.00'],['Bin bags','Ines','£4.75'],['Light bulbs','Tomasz','£9.10'],['Washing-up liquid','Priya','£2.40']]},
+ {m:'November',items:[['Gas top-up','Ines','£40.00'],['Kitchen roll','Tomasz','£3.50'],['Coffee beans','Priya','£11.80'],['Doormat','Ines','£14.00'],['Batteries','Tomasz','£5.60']]}];
+let added=JSON.parse(sessionStorage.getItem('lg-added')||'[]');
+function hdr(t,back){return `<div class="hdr">${back?`<a class="icon" aria-label="Back" data-back="${back}"><span aria-hidden="true">‹</span></a>`:''}<span class="title">${t}</span>${back?'':`<a class="ghost" data-go="/add">Add</a>`}</div>`}
+function toast(root,text,undo){const el=document.createElement('div');el.className='toast';el.setAttribute('role','status');el.innerHTML=`<span class="grow">${text}</span>${undo?'<div class="act" role="button" id="undo">Undo</div>':''}`;root.appendChild(el);
+ requestAnimationFrame(()=>requestAnimationFrame(()=>el.classList.add('in')));if(undo)el.querySelector('#undo').onclick=()=>{undo();el.remove()};App.later(()=>el.classList.remove('in'),4000);App.later(()=>el.remove(),4400)}
+App.on('/',root=>{
+  const settled=sessionStorage.getItem('lg-settled');
+  const sections=[{m:'December',items:[...added.map(a=>[a.n,'You',a.a]),...seed[0].items]},seed[1]];
+  root.innerHTML=hdr('Flat 3 bills')+`<div class="bal"><span class="grow h2">${settled?'Settled with Priya':'You are owed £42.10'}</span><div class="icon" role="button" aria-label="About balances" id="info"><span aria-hidden="true">ⓘ</span></div></div>
+  <div class="body"><div class="scroll" id="sc">${sessionStorage.getItem('lg-pill')?'':'<div class="pill" role="button" id="pill">2 new expenses</div>'}
+  ${sections.map(s=>`<div class="sect"><span>${s.m}</span></div>${s.items.map(i=>`<div class="row"><div class="grow"><span>${i[0]}</span><span class="small muted">Paid by ${i[1]}</span></div><span>${i[2]}</span></div>`).join('')}`).join('')}
+  <div class="pad"><a class="ghost" data-go="/settle">Settle up</a></div></div></div>`;
+  const pill=root.querySelector('#pill'); if(pill) pill.onclick=()=>{sessionStorage.setItem('lg-pill','1');pill.remove();root.querySelector('#sc').scrollTop=0};
+  let tip=null; root.querySelector('#info').onclick=()=>{ if(tip){tip.remove();tip=null;return;} tip=document.createElement('div');tip.className='tip';tip.setAttribute('role','tooltip');tip.innerHTML='<span>Balances update when someone settles up.</span>';root.querySelector('.bal').appendChild(tip)};
+  const t=sessionStorage.getItem('lg-toast'); if(t){sessionStorage.removeItem('lg-toast');toast(root,t,()=>{added=added.slice(1);sessionStorage.setItem('lg-added',JSON.stringify(added));App.render()})}
+});
+App.on('/add',root=>{
+  root.innerHTML=hdr('New expense','/')+`<div class="body kav"><div style="flex:1 1 0%"><div class="scroll"><div class="pad">
+  <label class="small muted" for="amt">Amount</label><input id="amt" inputmode="decimal">
+  <label class="small muted" for="note">What was it for?</label><input id="note">
+  <div class="toggle" role="button" aria-pressed="false" id="split"><span class="grow">Split equally</span></div>
+  <span class="muted" id="each"></span>
+  ${Array.from({length:4},(_,i)=>`<span class="small muted">Tip ${i+1}: add receipts the same day so nobody forgets who paid.</span>`).join('')}
+  </div></div></div><div class="bar"><div class="btn" role="button" id="save">Save expense</div></div></div>`;
+  const amt=root.querySelector('#amt'),note=root.querySelector('#note'),split=root.querySelector('#split');
+  for(const f of [amt,note]){f.addEventListener('focus',()=>root.classList.add('kb'));f.addEventListener('blur',()=>setTimeout(()=>{if(!root.contains(document.activeElement)||!/INPUT/.test(document.activeElement.tagName))root.classList.remove('kb')},300));}
+  split.onclick=()=>{const on=split.getAttribute('aria-pressed')!=='true';split.setAttribute('aria-pressed',on);const v=parseFloat(amt.value)||0;root.querySelector('#each').textContent=on?`Split equally: £${(Math.round(v/3*100)/100).toFixed(2)} each`:''};
+  root.querySelector('#save').onclick=()=>{added.unshift({n:note.value||'Expense',a:'£'+(parseFloat(amt.value)||0).toFixed(2)});sessionStorage.setItem('lg-added',JSON.stringify(added));sessionStorage.setItem('lg-toast','Expense added');App.go('/',true)};
+});
+App.on('/settle',root=>{
+  root.innerHTML=hdr('Settle up','/')+`<div class="body"><div class="scroll"><div class="pad"><span>Priya owes you £42.10 across 12 expenses.</span><div class="btn" role="button" id="go">Settle up with Priya</div></div></div></div>`;
+  root.querySelector('#go').onclick=()=>{const m=document.createElement('div');m.className='full';m.setAttribute('role','dialog');m.setAttribute('aria-modal','true');
+   m.innerHTML=`<div class="hdr"><span class="title">Check the breakdown</span><div class="ghost" role="button" id="x">Cancel</div></div><div class="body"><div class="scroll">${Array.from({length:12},(_,i)=>`<div class="row"><span class="grow">Line ${i+1}: ${['Broadband','Bin bags','Light bulbs','Coffee beans'][i%4]}</span><span>£${(3.5+i*0.3).toFixed(2)}</span></div>`).join('')}</div></div><div class="bar"><div class="btn" role="button" id="ok">Confirm £42.10</div></div>`;
+   root.appendChild(m);m.querySelector('#x').onclick=()=>m.remove();m.querySelector('#ok').onclick=()=>{sessionStorage.setItem('lg-settled','1');App.go('/',true)}};
+});
+App.render();
+</script></body></html>

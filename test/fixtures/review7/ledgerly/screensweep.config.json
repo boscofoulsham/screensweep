@@ -1,0 +1,8 @@
+{"routes":["/","/add","/settle"],
+ "flows":[
+  {"name":"add expense","steps":[{"goto":"/add"},{"type":{"target":"Amount","text":"12.40"}},{"type":{"target":"What was it for?","text":"Window cleaner"}},{"tap":"Split equally"},{"expect":"Split equally: £4.13 each"},{"tap":"Save expense"},{"expect":{"text":"Expense added","transient":true}},{"expect":"Window cleaner"}]},
+  {"name":"undo add","steps":[{"goto":"/add"},{"type":{"target":"Amount","text":"3"}},{"type":{"target":"What was it for?","text":"Oat milk"}},{"tap":"Save expense"},{"expect":"Oat milk"},{"tap":"Undo"},{"expect":{"text":"Oat milk","visible":false}}]},
+  {"name":"settle up","steps":[{"goto":"/settle"},{"tap":"Settle up with Priya"},{"expect":"Line 12: Coffee beans"},{"tap":"Confirm £42.10"},{"expect":"Settled with Priya"}]},
+  {"name":"balance tip","steps":[{"goto":"/"},{"tap":{"label":"About balances"}},{"expect":"Balances update when someone settles up."},{"tap":{"label":"About balances"}},{"expect":{"text":"Balances update when someone settles up.","visible":false}}]},
+  {"name":"new pill","steps":[{"goto":"/"},{"expect":"2 new expenses"},{"tap":"2 new expenses"},{"expect":{"text":"2 new expenses","visible":false}},{"expect":"Window putty"}]}
+ ]}

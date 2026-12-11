@@ -1,0 +1,153 @@
+{
+ "routes": [
+  "/",
+  "/trips",
+  "/article",
+  "/profile",
+  "/account",
+  "/places",
+  "/events",
+  "/share",
+  "/booking",
+  "/coupon",
+  "/inbox",
+  "/settings",
+  "/code",
+  "/address"
+ ],
+ "flows": [
+  {
+   "name": "copy code",
+   "steps": [
+    {
+     "goto": "/code"
+    },
+    {
+     "tap": "Copy code"
+    },
+    {
+     "expect": {
+      "text": "Code copied",
+      "transient": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "grid view",
+   "steps": [
+    {
+     "goto": "/places"
+    },
+    {
+     "tap": {
+      "label": "Grid view"
+     }
+    },
+    {
+     "expect": "Heron hide"
+    }
+   ]
+  },
+  {
+   "name": "load more",
+   "steps": [
+    {
+     "goto": "/inbox"
+    },
+    {
+     "tap": "Load more"
+    },
+    {
+     "expect": "Showing 20 of 20"
+    }
+   ]
+  },
+  {
+   "name": "mute",
+   "steps": [
+    {
+     "goto": "/settings"
+    },
+    {
+     "tap": "Mute notifications"
+    },
+    {
+     "expect": "Muted"
+    },
+    {
+     "wait": 1500
+    },
+    {
+     "expect": "Muted"
+    }
+   ]
+  },
+  {
+   "name": "setup",
+   "steps": [
+    {
+     "goto": "/setup/1"
+    },
+    {
+     "tap": "Continue",
+     "navigates": true
+    },
+    {
+     "expect": "Step 2 of 3"
+    },
+    {
+     "tap": "Continue",
+     "navigates": true
+    },
+    {
+     "expect": "Step 3 of 3"
+    }
+   ]
+  },
+  {
+   "name": "refresh inbox",
+   "steps": [
+    {
+     "goto": "/inbox"
+    },
+    {
+     "tap": "Refresh"
+    },
+    {
+     "expect": "4 new messages"
+    }
+   ]
+  },
+  {
+   "name": "save address",
+   "steps": [
+    {
+     "goto": "/address"
+    },
+    {
+     "tap": "Save address"
+    },
+    {
+     "expect": "Address saved"
+    }
+   ]
+  },
+  {
+   "name": "compact view",
+   "steps": [
+    {
+     "goto": "/places"
+    },
+    {
+     "tap": {
+      "label": "Compact view"
+     }
+    },
+    {
+     "expect": "Lantern Point"
+    }
+   ]
+  }
+ ]
+}

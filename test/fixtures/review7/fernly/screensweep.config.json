@@ -1,0 +1,7 @@
+{"routes":["/","/plant/p1","/plant/p2","/welcome","/schedule"],
+ "flows":[
+  {"name":"onboarding","steps":[{"goto":"/welcome"},{"expect":"Know when to water"},{"expect":{"text":"Add your first plant","visible":false}},{"tap":"Next"},{"tap":"Next"},{"expect":"Add your first plant"},{"tap":"Get started","navigates":true},{"expect":"Monstera"}]},
+  {"name":"water","steps":[{"goto":"/plant/p1"},{"tap":"Mark as watered"},{"expect":{"text":"Watered Monstera","transient":true}},{"expect":"Last watered today"},{"reload":true},{"expect":"Last watered today"}]},
+  {"name":"schedule","steps":[{"goto":"/schedule"},{"tap":"Next watering: Tue 15"},{"tap":{"label":"Fri 18"}},{"expect":"Next watering: Fri 18"},{"tap":"Save schedule"},{"expect":"Schedule saved"}]},
+  {"name":"care tips","steps":[{"goto":"/plant/p2"},{"tap":"Care tips"},{"expect":"Wipe the leaves monthly so they can take in light."},{"tap":"Care tips"},{"expect":{"text":"Wipe the leaves monthly so they can take in light.","visible":false}}]}
+ ]}

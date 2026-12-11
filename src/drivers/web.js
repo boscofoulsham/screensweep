@@ -4,7 +4,7 @@
 //   https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-setFontSizes
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, pageNow, readTimeline, readIdentity, readChanges, fontsReady, rankTargets, countShown } from '../inpage.js';
+import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, pageNow, readTimeline, readIdentity, readChanges, fontsReady, rankTargets, countShown, lastInput } from '../inpage.js';
 import { UsageError, sleep } from '../util.js';
 
 const CHROME_CANDIDATES = [
@@ -212,6 +212,19 @@ export class WebDriver {
 
   async now(page) {
     return page.evaluate(pageNow);
+  }
+
+  /** When the current document's load event finished (page clock), or null. */
+  async loadTime(page) {
+    return page.evaluate(() => {
+      const n = performance.getEntriesByType('navigation')[0];
+      return n && n.loadEventEnd > 0 ? Math.round(performance.timeOrigin + n.loadEventEnd) : null;
+    });
+  }
+
+  /** When the page last received real input (page clock), or 0. */
+  async inputTime(page) {
+    return page.evaluate(lastInput);
   }
 
   async timeline(page) {

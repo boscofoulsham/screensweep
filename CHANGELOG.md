@@ -80,3 +80,12 @@ Changes after the sixth independent review (still 0.1.0, unreleased):
 - Flow screens are matched by text and by where that text is, so a moved layout with the same text is checked.
 - A pull-to-refresh hint above a scroll view is not reported; a negative side margin, a fixed height and a dialog get their own fix wording.
 - Fixture data uses invented merchants and brands.
+
+Changes after the seventh independent review (still 0.1.0, unreleased):
+
+- `expect` accepts text that any scroll view it is in can bring into view, horizontal ones included; a scroll view reaches only as far as its own box, so text in a closed sheet parked off the screen is not visible, whatever scrolls inside it, and neither is text off the screen of a page that cannot scroll there.
+- A passing `expect` no longer holds the flow for `burst.duration`: it is watched in the background until the next action (or, at the end of a flow, for the rest of that time); a `watch` key on the step holds the flow for that long instead.
+- The window after a tap or type is timed from the page's own input event, and timeline changes are timed by the DOM change, so short swaps are measured the same on a busy machine.
+- A sticky bar at the bottom of a scroll view is not taken for a header; negative margins on a covering element or a sticky header are named in the fix.
+- The carousel exemption for slides applies only to a single row of items, so a grid made too wide is reported.
+- The page's body scroll position is restored after measuring (an app shell with `overflow: hidden` on html and body was left scrolled).

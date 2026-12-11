@@ -120,6 +120,8 @@ test('content check: text that differs between light and dark mode in every pair
   screens[1] = sc('dark/small/default-text', 'Friends', "Priya's friends", 'Kim Lee');
   assert.deepEqual(contentByScheme(screens), []);
   assert.deepEqual(contentByScheme([sc('light/small/default-text', 'Switch to dark mode'), sc('dark/small/default-text', 'Switch to light mode')]), []);
+  // A countdown caught either side of the hour mark is timing, not different content.
+  assert.deepEqual(contentByScheme([sc('light/small/default-text', '59:59 left'), sc('dark/small/default-text', '1:00:00 left')]), []);
 });
 
 // ---- round 4 ----

@@ -226,7 +226,9 @@ export function contentByScheme(screens) {
     byRoute.get(s.screen).set(s.state, s);
   }
   const themeWords = /\b(dark|light|theme|night|day|appearance)\b/i;
-  const norm = (list) => new Set(list.map((t) => normDigits(t)).filter((t) => !themeWords.test(t)));
+  // A whole number group counts as one (a countdown going from "1:00:00 left" to "59:59 left" between two
+  // captures is timing, not different content).
+  const norm = (list) => new Set(list.map((t) => t.replace(/\d+(?:[:.,]\d+)*/g, '#')).filter((t) => !themeWords.test(t)));
   for (const [route, states] of byRoute) {
     let pattern = null;
     let pairs = 0;
