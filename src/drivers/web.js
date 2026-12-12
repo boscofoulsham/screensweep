@@ -4,7 +4,7 @@
 //   https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-setFontSizes
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, pageNow, readTimeline, readIdentity, readChanges, fontsReady, rankTargets, countShown, lastInput } from '../inpage.js';
+import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, pageNow, readTimeline, readIdentity, readChanges, fontsReady, rankTargets, countShown, lastInput, readStep, useCandidate } from '../inpage.js';
 import { UsageError, sleep } from '../util.js';
 
 const CHROME_CANDIDATES = [
@@ -130,8 +130,7 @@ export class WebDriver {
       if (f === page.mainFrame()) track.navs.push({ t: Date.now(), url: f.url() });
     });
     page.on('domcontentloaded', () => {
-      track.lastTapped = null; // a new document: the old element handle is gone
-      track.lastTappedBefore = [];
+      track.lastTappedBefore = []; // a new document: the tapped control is gone
     });
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
@@ -214,6 +213,11 @@ export class WebDriver {
     return page.evaluate(pageNow);
   }
 
+  /** One round trip for a flow step's bookkeeping (see readStep in inpage.js). */
+  async stepState(page, opts = {}) {
+    return page.evaluate(readStep, opts);
+  }
+
   /** When the current document's load event finished (page clock), or null. */
   async loadTime(page) {
     return page.evaluate(() => {
@@ -262,7 +266,7 @@ export class WebDriver {
    * candidate (exact text before substring), then to a control over plain text, then to document order.
    * `page.__ss.lastLocate` keeps what was found out about the chosen match (what covers it, if anything).
    */
-  async locate(page, target) {
+  async locate(page, target, { prep = false } = {}) {
     const candidates = [];
     if (target.testID) candidates.push(page.getByTestId(target.testID));
     if (target.role) candidates.push(page.getByRole(target.role, target.name ? { name: target.name, exact: target.exact ?? false } : {}));
@@ -272,17 +276,23 @@ export class WebDriver {
     if (target.field) {
       candidates.push(page.getByLabel(target.field), page.getByPlaceholder(target.field), page.getByTestId(target.field));
     }
+    let exactAt = -1;
     if (target.text) {
-      if (target.exact !== false) candidates.push(page.getByText(target.text, { exact: true }));
+      if (target.exact !== false) {
+        exactAt = candidates.length;
+        candidates.push(page.getByText(target.text, { exact: true }));
+      }
       if (target.exact !== true) candidates.push(page.getByText(target.text));
     }
     let best = null;
     let hidden = 0;
+    let last = -1;
     for (let ci = 0; ci < candidates.length; ci++) {
       const v = candidates[ci].filter({ visible: true });
       let ranked;
       try {
-        ranked = await v.evaluateAll(rankTargets);
+        ranked = await v.evaluateAll(rankTargets, prep ? ci : null);
+        last = ci;
       } catch (e) {
         if (!STALE.test(e.message)) throw e;
         continue; // the page navigated while we looked: try again on the next poll
@@ -292,20 +302,31 @@ export class WebDriver {
           hidden++;
           continue;
         }
-        const score = [r.tier, ci, r.interactive ? 0 : 1, r.index];
-        if (!best || compareScores(score, best.score) < 0) best = { score, loc: v.nth(r.index), info: r };
+        // An exact text match anywhere it can be reached (on the screen, or by scrolling, a horizontal tab strip
+        // included) beats a partial match on the screen ("All" is not the "Walls" tab); only a match parked
+        // off the screen (tier 3) ranks after the others.
+        const score = target.text ? [r.tier === 3 ? 1 : 0, ci, r.tier, r.interactive ? 0 : 1, r.index] : [r.tier, ci, r.interactive ? 0 : 1, r.index];
+        if (!best || compareScores(score, best.score) < 0) best = { score, loc: v.nth(r.index), info: r, ci };
       }
+      // An exact match that can be reached is the one: no need to look for partial ones.
+      if (ci === exactAt && best && best.info.tier !== 3) break;
     }
     if (page.__ss) page.__ss.lastLocate = best ? best.info : { hidden };
+    if (prep && best) {
+      // rankTargets remembered the best match of each set it looked at; the last one looked at is the tapped one
+      // unless the best came from an earlier set (rare: a target with several kinds of selector).
+      if (best.ci !== last) await page.evaluate(useCandidate, best.ci).catch(() => {});
+      best.loc.__prep = best.info.prep || null;
+    }
     return best ? best.loc : null;
   }
 
-  async waitForTarget(page, target, timeout) {
+  async waitForTarget(page, target, timeout, opts) {
     const end = Date.now() + timeout;
     for (;;) {
-      const loc = await this.locate(page, target);
+      const loc = await this.locate(page, target, opts);
       if (loc || Date.now() > end) return loc;
-      await sleep(100);
+      await sleep(40);
     }
   }
 
@@ -341,18 +362,14 @@ export class WebDriver {
     else if (mode === 'substring') loc = page.getByText(target.text);
     else loc = page.getByText(wordRegExp(target.text));
     const before = page.__ss.lastTappedBefore || [];
-    const handle = before.some((t) => textMatches(target, t)) ? page.__ss.lastTapped || null : null;
-    const count = (h) => loc.filter({ visible: true }).evaluateAll(countShown, h);
+    // The tapped control is remembered inside the page (a new document forgets it by itself).
     let r;
     try {
-      r = await count(handle);
+      r = await loc.filter({ visible: true }).evaluateAll(countShown, before.some((t) => textMatches(target, t)));
     } catch (e) {
-      // Only a stale handle (the tapped element belonged to a previous document) is expected here;
-      // anything else is a real error and must not turn into "not visible".
+      // The page navigated while we looked: not visible yet (the next poll looks again).
       if (!STALE.test(e.message)) throw e;
-      page.__ss.lastTapped = null;
-      page.__ss.lastTappedBefore = [];
-      r = await count(null);
+      return { visible: false, onlyTapped: false, offScreen: false };
     }
     const n = r.all - r.inside;
     // `offScreen`: rendered in the page, but not on the screen (parked off it, clipped away, covered).
@@ -363,31 +380,18 @@ export class WebDriver {
    * Remember the control a flow is about to tap and the text it shows before the tap (see isVisible).
    * `lastTappedText` is its label, so the timeline can treat the label changing as button feedback.
    */
-  async rememberTap(page, loc) {
-    const control = await loc
-      .evaluateHandle((e) => e.closest('button,a,label,summary,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"],[role="menuitem"],[role="option"]') || e)
-      .catch(() => null);
-    page.__ss.lastTapped = control ? control.asElement() : null;
-    const texts = control
-      ? await control
-          .evaluate((c) => {
-            const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim();
-            const out = [norm(c.innerText)];
-            for (const d of c.querySelectorAll('*')) {
-              if (out.length > 50) break;
-              // innerText of an element that is not rendered is its raw textContent: leave those out.
-              if (d.checkVisibility && !d.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-              const t = norm(d.innerText);
-              if (t) out.push(t);
-            }
-            return out.filter(Boolean);
-          })
-          .catch(() => [])
-      : [];
-    page.__ss.lastTappedBefore = texts;
-    page.__ss.lastTappedText = texts[0] || '';
-    // A native form control changes its state without changing the DOM (a checkbox's checked property).
-    page.__ss.lastTappedNative = control ? await control.evaluate((c) => /^(INPUT|SELECT|TEXTAREA|LABEL|OPTION|DETAILS|SUMMARY)$/.test(c.tagName) || Boolean(c.querySelector('input,select,textarea'))).catch(() => false) : false;
+  /**
+   * Tap a target found with locate(…, {prep: true}). When it was on the screen, still, enabled and on top at its
+   * centre (checked by rankTargets in the same call, which also remembered it for visibility()), the tap is sent
+   * straight there; otherwise Playwright's tap waits for it to be actionable (scrolling it into view first).
+   */
+  async tap(page, loc, timeout) {
+    const info = loc.__prep || null;
+    page.__ss.lastTappedBefore = info ? info.texts : [];
+    page.__ss.lastTappedText = info ? info.texts[0] || '' : '';
+    page.__ss.lastTappedNative = info ? info.native : false;
+    if (info && info.ok) await page.touchscreen.tap(info.x, info.y);
+    else await loc.tap({ timeout });
   }
 
   async close() {

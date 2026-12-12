@@ -1,0 +1,8 @@
+{"routes":["/","/welcome","/read/c11","/library","/settings"],
+ "flows":[
+  {"name":"onboarding","steps":[{"goto":"/welcome"},{"expect":"Read offline"},{"tap":"Next"},{"expect":"Follow topics"},{"tap":"Next"},{"expect":"Get started"},{"tap":"Get started","navigates":true},{"expect":"Your library"}]},
+  {"name":"deep culture","steps":[{"goto":"/"},{"expect":"The quiet revival of letterpress"},{"expect":"Culture · 14 min read"},{"tap":"The quiet revival of letterpress","navigates":true},{"expect":"Paragraph 1."}]},
+  {"name":"share sheet","steps":[{"goto":"/read/c11"},{"expect":{"text":"Copy link","visible":false}},{"tap":"Share"},{"expect":"Copy link"},{"expect":"Translate"},{"tap":"Cancel"},{"expect":{"text":"Copy link","visible":false}},{"expect":{"text":"Translate","visible":false}}]},
+  {"name":"settings drawer","steps":[{"goto":"/read/c11"},{"expect":{"text":"Line spacing","visible":false}},{"tap":{"label":"Reading settings"}},{"expect":"Line spacing"},{"tap":"Larger"},{"expect":"Text size: Larger"},{"tap":{"label":"Close settings"}},{"expect":{"text":"Line spacing","visible":false}}]},
+  {"name":"mark all read undo","steps":[{"goto":"/library"},{"tap":"Mark all read"},{"expect":"12 marked as read"},{"tap":"Undo"},{"expect":"12 unread"}]}
+ ]}

@@ -171,8 +171,7 @@ export function timelineInit(opts) {
   // Only the text on the screen: which rows a virtualised list has mounted below the fold depends on timing.
   // With `layout`, also where each on-screen block is (rounded to 16px), so a screen whose layout moved (a
   // keyboard offset lifting a form) is not taken for one already seen because its text is the same.
-  ss.onScreenTexts = (layout) => {
-    const c = collect();
+  ss.onScreenTexts = (layout, c = collect()) => {
     const vw = document.documentElement.clientWidth;
     const vh = document.documentElement.clientHeight;
     const keep = c.texts.map((t, i) => {
@@ -182,6 +181,11 @@ export function timelineInit(opts) {
     if (!layout) return c.texts.filter((t, i) => keep[i]);
     const q = (v) => Math.round(v / 16);
     return [...new Set(c.boxes.filter((b, i) => keep[i] && b).map((b) => `${q(b[0])},${q(b[1])},${q(b[2])},${q(b[3])}`))].sort();
+  };
+  // Everything a flow step compares, from one walk of the page.
+  ss.identity = () => {
+    const c = collect();
+    return { texts: c.texts, onScreen: ss.onScreenTexts(false, c), layout: ss.onScreenTexts(true, c) };
   };
   ss.now = () => Date.now();
   // When the page last received real input (a tap's click, a typed value), by the page's own clock: the window
@@ -735,7 +739,18 @@ export async function collectSnapshot() {
       if (lefts.size < 2) continue; // stacked one under another: look further up
       // One row: every item overlaps every other vertically (items centred in a row have different tops).
       const rs = kids.map((k) => k.getBoundingClientRect());
-      return !rs.some((a) => rs.some((c) => c.top >= a.bottom - 1));
+      if (!rs.some((a) => rs.some((c) => c.top >= a.bottom - 1))) return true;
+      // Several rows, but laid out column by column (a slider showing two rows of slides: a grid flowing by
+      // column, a column flexbox that wraps), or moved sideways as a whole (a track translated along x): still
+      // a carousel track. A grid that fills row by row is not.
+      const ps = style(P);
+      if (/grid/.test(ps.display) && /column/.test(ps.gridAutoFlow)) return true;
+      if (/flex/.test(ps.display) && /column/.test(ps.flexDirection) && /wrap/.test(ps.flexWrap)) return true;
+      for (let t = P; t && t !== clipper; t = t.parentElement) {
+        const m = /matrix\(([^)]+)\)/.exec(style(t).transform || '');
+        if (m && Math.abs(parseFloat(m[1].split(',')[4]) || 0) >= 1) return true;
+      }
+      return false;
     }
     return true;
   };
@@ -768,7 +783,9 @@ export async function collectSnapshot() {
         const lifted = shift ? elements[shift.el] : negMargin ? elements[negMargin.el] : el;
         const refreshy = (n) => n && (/\b(pull|release|swipe)( down)? to (refresh|reload|update)\b|\brefresh(ing)?\b/i.test(`${n.textContent || ''} ${n.getAttribute('aria-label') || ''}`) || Boolean(n.querySelector && n.querySelector('[role="progressbar"]')) || n.getAttribute('role') === 'progressbar');
         if (refreshy(lifted) || refreshy(el)) return;
-        aboveInner.push({ el: idOf(el), scroller: idOf(a), label: String(label()).slice(0, 120), above: Math.round(gap), shift, negMargin, ignore: ignoreOf(el) });
+        // A positioned bar or panel moved up out of view (a collapsed search bar): hidden on purpose, or stuck.
+        const bar = shift && /^(sticky|absolute)$/.test(style(elements[shift.el]).position);
+        aboveInner.push({ el: idOf(el), scroller: idOf(a), label: String(label()).slice(0, 120), above: Math.round(gap), shift, negMargin, bar, ignore: ignoreOf(el) });
       }
       return;
     }
@@ -1328,6 +1345,19 @@ export async function collectSnapshot() {
     return near.some(hinted);
   };
 
+  // Is a CSS transition or animation running on the element or one of its ancestors?
+  const moving = (n) => {
+    for (let a = n; a && a !== de; a = a.parentElement) {
+      if (!a.getAnimations) continue;
+      for (const x of a.getAnimations()) {
+        if (x.playState !== 'running' || !x.effect || x.effect.getComputedTiming().iterations === Infinity) continue;
+        const props = typeof CSSTransition !== 'undefined' && x instanceof CSSTransition ? [x.transitionProperty] : x.effect.getKeyframes().flatMap((k) => Object.keys(k));
+        if (props.some((p) => /^(all|transform|translate|top|bottom|inset|height|max-height|margin)/.test(String(p).replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)))) return true;
+      }
+    }
+    return false;
+  };
+
   // ---- content below the bottom of the screen in a panel that runs off it and cannot scroll ----
   // (a sheet placed at top: 30% that is taller than what is left of a small phone).
   const belowEdge = [];
@@ -1363,6 +1393,8 @@ export async function collectSnapshot() {
     if (reveal || !panel || (!pinned && docScrolls)) continue;
     // A sheet the user drags or expands is reachable: skip it.
     if (dragHint(panel)) continue;
+    // Caught in the middle of moving (a toast sliding out, a sheet animating open): not where it rests.
+    if (moving(panel)) continue;
     const pst = style(panel);
     const pb = panel.getBoundingClientRect();
     const role = panel.getAttribute('role') || '';
@@ -1375,6 +1407,8 @@ export async function collectSnapshot() {
       panelOver: Math.round(pb.bottom - vh),
       top: pst.top,
       peek,
+      // a toast or status message (a live region), not a sheet
+      live: Boolean(panel.closest('[role="status"],[role="alert"],[aria-live]:not([aria-live="off"])')),
       dialog: /^(dialog|alertdialog)$/.test(role) && (pb.left > 1 || pb.right < vw - 1),
       centred: pb.left > 1 && pb.right < vw - 1,
       ignore: it.ignore,
@@ -1745,6 +1779,8 @@ export async function collectSnapshot() {
  * off the screen (a toast parked below it) is not shown.
  */
 export function countShown(all, c) {
+  // `true`: the control the flow last tapped (remembered in the page by rankTargets when it got ready to tap).
+  if (c === true) c = window.__ss && window.__ss.tapped && window.__ss.tapped.isConnected ? window.__ss.tapped : null;
   const vw = document.documentElement.clientWidth;
   const vh = document.documentElement.clientHeight;
   const opaque = (h) => {
@@ -1776,12 +1812,21 @@ export function countShown(all, c) {
       if (ov === 'visible') return;
       const lo = horizontal ? b.left : b.top;
       const hi = horizontal ? b.right : b.bottom;
-      const scrolls = /(auto|scroll)/.test(ov) && (horizontal ? a.scrollWidth > a.clientWidth + 1 : a.scrollHeight > a.clientHeight + 1);
+      const range = horizontal ? a.scrollWidth - a.clientWidth : a.scrollHeight - a.clientHeight;
+      const scrolls = /(auto|scroll)/.test(ov) && range > 1;
       let p0 = horizontal ? x0 : y0;
       let p1 = horizontal ? x1 : y1;
       if (scrolls && reach === null) reach = true;
-      if (scrolls && (p1 <= lo + 0.5 || p0 >= hi - 0.5)) {
-        // Outside the scroll view's box: scrolling it brings it in (at most as much of it as fits).
+      // Which way it can still scroll: towards content before its box (above, or to the left) and after it. A
+      // reversed axis (right-to-left, row-reverse, column-reverse) counts its positions from 0 down to -range.
+      const rev = horizontal ? (st.direction === 'rtl') !== (st.flexDirection === 'row-reverse') : st.flexDirection === 'column-reverse';
+      const pos = horizontal ? a.scrollLeft : a.scrollTop;
+      const back = pos > (rev ? -range : 0) + 0.5;
+      const on = pos < (rev ? 0 : range) - 0.5;
+      if (scrolls && ((p1 <= lo + 0.5 && back) || (p0 >= hi - 0.5 && on))) {
+        // Outside the scroll view's box on a side it can still scroll to: scrolling brings it in (at most as
+        // much of it as fits). Content before the start of a view scrolled to its start (a bar moved up above
+        // its list) cannot be scrolled to, so it is clipped like anything else.
         const len = Math.min(p1 - p0, hi - lo);
         p0 = lo;
         p1 = lo + len;
@@ -1801,14 +1846,23 @@ export function countShown(all, c) {
     const own = getComputedStyle(e).position;
     if (own === 'fixed' || own === 'sticky') reach = false;
     if (own === 'fixed') fixed = true;
+    // A sticky element stays where it sticks inside its scroll view: one moved outside that view's box (a
+    // search bar slid up above its list) is never scrolled into view.
+    const b0 = (n) => n.getBoundingClientRect();
+    let sticky = own === 'sticky' ? b0(e) : null;
     for (let a = fixed ? null : e.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
       const st = getComputedStyle(a);
       if (st.overflowX !== 'visible' || st.overflowY !== 'visible') {
         const b = a.getBoundingClientRect();
+        if (sticky) {
+          if (sticky.bottom <= b.top + 0.5 || sticky.top >= b.bottom - 0.5 || sticky.right <= b.left + 0.5 || sticky.left >= b.right - 0.5) return false;
+          sticky = null;
+        }
         axis(a, st, b, true);
         axis(a, st, b, false);
         if (x1 - x0 < 1 || y1 - y0 < 1) return false;
       }
+      if (st.position === 'sticky' && !sticky) sticky = b0(a);
       if (st.position === 'fixed' || st.position === 'sticky') {
         if (reach === null) reach = false;
         // A fixed element is placed against the screen: the page scrolling does not move it, and the overflow
@@ -1871,13 +1925,29 @@ export function readTimeline() {
   return window.__ss ? { docId: window.__ss.docId, log: window.__ss.log } : { docId: null, log: [] };
 }
 export function readIdentity() {
-  return {
+  const id = window.__ss && window.__ss.identity ? window.__ss.identity() : { texts: [], onScreen: null, layout: null };
+  return { path: location.pathname + location.search + location.hash, ...id, docId: window.__ss ? window.__ss.docId : null };
+}
+/**
+ * What a flow step needs from the page, in one call (each call is a round trip, slow on a busy machine):
+ * the page clock, its DOM change count, when it last got input and when the document loaded; with
+ * `opts.identity` the screen identity (readIdentity), with `opts.timeline` the text timeline.
+ */
+export function readStep(opts) {
+  const ss = window.__ss;
+  const n = performance.getEntriesByType('navigation')[0];
+  const out = {
+    now: ss ? ss.now() : Date.now(),
+    changes: ss ? ss.changes : 0,
+    docId: ss ? ss.docId : null,
     path: location.pathname + location.search + location.hash,
-    texts: window.__ss ? window.__ss.texts() : [],
-    onScreen: window.__ss && window.__ss.onScreenTexts ? window.__ss.onScreenTexts() : null,
-    layout: window.__ss && window.__ss.onScreenTexts ? window.__ss.onScreenTexts(true) : null,
-    docId: window.__ss ? window.__ss.docId : null,
+    lastInput: ss ? ss.lastInput || 0 : 0,
+    loadAt: n && n.loadEventEnd > 0 ? Math.round(performance.timeOrigin + n.loadEventEnd) : null,
   };
+  // (self-contained: functions passed to the page are serialised on their own)
+  if (opts && opts.identity) Object.assign(out, ss && ss.identity ? ss.identity() : { texts: [], onScreen: null, layout: null });
+  if (opts && opts.timeline) out.log = ss ? ss.log : [];
+  return out;
 }
 export function fontsReady() {
   return document.fonts ? document.fonts.ready.then(() => true) : true;
@@ -1892,7 +1962,12 @@ export function fontsReady() {
  * 2: covered by something else at its centre; 3: parked off-screen to the side (an inactive stack screen).
  * `coveredBy` describes the covering element, for the error message.
  */
-export function rankTargets(els) {
+/** Remember the best match of set `k` (see rankTargets) as the control the flow taps. */
+export function useCandidate(k) {
+  if (window.__ss && window.__ss.cand) window.__ss.tapped = window.__ss.cand[k];
+}
+
+export async function rankTargets(els, prep) {
   const CONTROL =
     'a[href],button,input,select,textarea,summary,label,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"],[role="menuitem"],[role="option"],[role="slider"],[tabindex]:not([tabindex="-1"])';
   const vw = document.documentElement.clientWidth || window.innerWidth;
@@ -1921,13 +1996,25 @@ export function rankTargets(els) {
       fullScreen: r.width >= vw * 0.9 && r.height >= vh * 0.9,
     };
   };
-  return els.map((el, index) => {
+  const ranked = els.map((el, index) => {
     if (el.closest('[inert],[aria-hidden="true"],[hidden]')) return { index, skip: 'hidden' };
     if (el.checkVisibility && !el.checkVisibility({ visibilityProperty: true })) return { index, skip: 'hidden' };
     const control = el.closest(CONTROL);
     const interactive = Boolean(control) || getComputedStyle(el).cursor === 'pointer';
     const r = el.getBoundingClientRect();
-    if (r.right <= 0 || r.left >= vw) return { index, tier: 3, interactive };
+    if (r.right <= 0 || r.left >= vw) {
+      // Off to the side: inside a horizontal scroll view on the screen that can scroll to it (a tab strip
+      // scrolled past it), it is reachable by scrolling; otherwise it is parked off the screen (an inactive
+      // stack screen).
+      for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+        const st = getComputedStyle(a);
+        if (!/(auto|scroll)/.test(st.overflowX) || a.scrollWidth <= a.clientWidth + 1) continue;
+        const b = a.getBoundingClientRect();
+        if (b.right > 0 && b.left < vw && b.bottom > 0 && b.top < vh) return { index, tier: 1, interactive };
+        break;
+      }
+      return { index, tier: 3, interactive };
+    }
     const x0 = Math.max(0, r.left);
     const x1 = Math.min(vw, r.right);
     const y0 = Math.max(0, r.top);
@@ -1938,4 +2025,52 @@ export function rankTargets(els) {
     if (!hit || hit === target || target.contains(hit) || hit.contains(target)) return { index, tier: 0, interactive };
     return { index, tier: 2, interactive, coveredBy: describe(hit) };
   });
+  if (prep === undefined || prep === null) return ranked;
+  // Getting ready to tap (`prep`: the caller's number for this set of matches), in the same call: the best match
+  // here (in the order the caller uses) is remembered in the page with its control's text before the tap (see
+  // visibility), and, if it is on the screen, `ok` says whether it can be tapped straight away at its centre: not
+  // moving (the same box two frames apart), enabled and on top there.
+  let best = null;
+  for (const r of ranked) {
+    if (r.skip) continue;
+    if (!best || r.tier < best.tier || (r.tier === best.tier && r.interactive && !best.interactive)) best = r;
+  }
+  if (!best) return ranked;
+  const el = els[best.index];
+  const control = el.closest('button,a,label,summary,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"],[role="menuitem"],[role="option"]') || el;
+  if (window.__ss) {
+    window.__ss.cand = window.__ss.cand || {};
+    window.__ss.cand[prep] = control;
+    window.__ss.tapped = control;
+  }
+  const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+  const texts = [norm(control.innerText)];
+  for (const d of control.querySelectorAll('*')) {
+    if (texts.length > 50) break;
+    // innerText of an element that is not rendered is its raw textContent: leave those out.
+    if (d.checkVisibility && !d.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const t = norm(d.innerText);
+    if (t) texts.push(t);
+  }
+  // A native form control changes its state without changing the DOM (a checkbox's checked property).
+  const native = /^(INPUT|SELECT|TEXTAREA|LABEL|OPTION|DETAILS|SUMMARY)$/.test(control.tagName) || Boolean(control.querySelector('input,select,textarea'));
+  let ok = false;
+  let x = 0;
+  let y = 0;
+  if (best.tier === 0) {
+    const r1 = el.getBoundingClientRect();
+    await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+    const r = el.getBoundingClientRect();
+    const still = Math.abs(r.left - r1.left) < 0.5 && Math.abs(r.top - r1.top) < 0.5 && Math.abs(r.width - r1.width) < 0.5 && Math.abs(r.height - r1.height) < 0.5;
+    x = r.left + r.width / 2;
+    y = r.top + r.height / 2;
+    const disabled = Boolean(control.disabled) || control.getAttribute('aria-disabled') === 'true' || Boolean(control.closest('fieldset[disabled]'));
+    ok = still && !disabled && r.width >= 1 && r.height >= 1 && x >= 0 && y >= 0 && x < vw && y < vh;
+    if (ok) {
+      const hit = document.elementFromPoint(x, y);
+      ok = Boolean(hit) && (hit === el || el.contains(hit) || hit === control || control.contains(hit));
+    }
+  }
+  best.prep = { ok, x, y, texts: texts.filter(Boolean), native };
+  return ranked;
 }

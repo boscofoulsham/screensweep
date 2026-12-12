@@ -76,7 +76,7 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
       if (e.boxes && e.boxes[i] && !box.has(t)) box.set(t, e.boxes[i]);
     });
     // Presence is presence in the page (moving off the screen is not disappearing); `on` is what was on screen.
-    return { t: e.t, raw: new Set(e.texts.filter(keep)), on: new Set(e.texts.filter((t, i) => keep(t) && onScreen(e, i))), box };
+    return { t: e.t, raw: new Set(e.texts.filter(keep)), on: new Set(e.texts.filter((t, i) => keep(t) && onScreen(e, i))), box, live: new Set(e.live || []) };
   });
   for (const s of states) s.norm = new Set([...s.raw].map(normDigits));
   const issues = [];
@@ -118,7 +118,7 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
       // being undone. Decided from what was shown, not from how long anything took.
       if (revertish && prior && [...during].every((x) => prior.has(x))) continue;
       const gk = `${b}-${c}`;
-      if (!groups.has(gk)) groups.set(gk, { gone: [], during, dur, b, revertish });
+      if (!groups.has(gk)) groups.set(gk, { gone: [], during, dur, b, c, revertish });
       groups.get(gk).gone.push(str);
     }
   }
@@ -133,6 +133,23 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
     for (const s of g.during) reported.add(normDigits(s));
     const aTxt = a.map((s) => `"${truncate(s, 40)}"`).join(', ');
     const bTxt = b.map((s) => `"${truncate(s, 40)}"`).join(', ');
+    // Rolled back together with a message saying why (an alert, a toast or a banner that appears as the old
+    // value comes back, within half a second): an optimistic update undone on error, by design. A note only.
+    const message = g.revertish ? rollbackMessage(states, g) : null;
+    if (message) {
+      issues.push({
+        check: 'revert',
+        severity: 'low',
+        message: `After the action the screen showed ${bTxt} for ${Math.round(g.dur)} ms, then went back to ${aTxt} with the message "${truncate(message, 60)}": an update rolled back with an error message, which is fine if that is the intended outcome.`,
+        selector: null,
+        text: `${b.join(' | ')} → ${a.join(' | ')}`,
+        rect: null,
+        key: `rollback|${[...b].sort().join('|')}→${[...a].sort().join('|')}`,
+        states: { a, b },
+        fix: `Nothing to do if the action is meant to fail here ("${truncate(message, 60)}"). If it should have succeeded, find why it was rejected.`,
+      });
+      continue;
+    }
     if (g.revertish) {
       issues.push({
         check: 'revert',
@@ -204,6 +221,20 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
     });
   }
   return issues;
+}
+
+/** Text that appeared as a value was rolled back (a live-region alert or toast, or new text), or null. */
+function rollbackMessage(states, g) {
+  const before = states[g.b - 1];
+  const at = states[g.c].t;
+  for (let k = g.c; k < states.length && states[k].t - at <= 500; k++) {
+    const s = states[k];
+    const live = [...s.live].find((t) => !before.live.has(t));
+    if (live) return live;
+    const shown = [...s.raw].find((t) => !before.norm.has(normDigits(t)) && !g.during.has(t) && s.on.has(t));
+    if (shown) return shown;
+  }
+  return null;
 }
 
 /** Identity of a screen: path plus the set of visible text (digits normalised). */

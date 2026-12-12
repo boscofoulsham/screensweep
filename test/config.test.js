@@ -63,6 +63,11 @@ test('flow steps normalise shorthands and reject typos', () => {
   assert.throws(() => normaliseStep({ tap: { txt: 'x' } }, 's'), /unknown target key "txt"/);
   assert.throws(() => normaliseStep({ tap: {} }, 's'), /needs one of/);
   assert.throws(() => normaliseStep({ wait: 'soon' }, 's'), /milliseconds/);
+  // `watch` is checked like `wait` (round 8 review, L3).
+  assert.equal(normaliseStep({ expect: 'Saved', watch: 1500 }, 's').watch, 1500);
+  assert.equal(normaliseStep({ expect: 'Saved', watch: 0 }, 's').watch, 0);
+  assert.throws(() => normaliseStep({ expect: 'Saved', watch: '1500ms' }, 'flow "f" step 3'), /flow "f" step 3: "watch" needs a number of milliseconds \(0-60000\)/);
+  assert.throws(() => normaliseStep({ expect: 'Saved', watch: -200 }, 's'), /"watch" needs a number of milliseconds/);
   assert.throws(() => normaliseStep({ goto: 'x' }, 's'), /starting with/);
   assert.throws(() => normaliseStep({ type: { text: 'x' } }, 's'), /"type" needs/);
   assert.equal(describeStep(normaliseStep({ tap: { role: 'button', name: 'Go' } }, 's')), 'tap button "Go"');

@@ -208,12 +208,15 @@ export function normaliseStep(step, where) {
       const obj = typeof v === 'string' ? { text: v } : v;
       if (!isObj(obj)) throw new UsageError(`${where}: "expect" needs a text string or {"text": ..., "visible": true}`);
       const { visible = step.visible ?? true, transient = step.transient ?? false, watch = step.watch, ...rest } = obj;
+      if (watch !== undefined && !(typeof watch === 'number' && watch >= 0 && watch <= 60000)) {
+        throw new UsageError(`${where}: "watch" needs a number of milliseconds (0-60000), such as "watch": 1500`);
+      }
       return {
         kind,
         target: normaliseTarget(rest, where),
         visible: visible !== false,
         transient: Boolean(transient),
-        watch: watch === undefined ? null : Number(watch),
+        watch: watch === undefined ? null : watch,
       };
     }
     case 'reload':

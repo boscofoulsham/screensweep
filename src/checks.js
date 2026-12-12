@@ -389,6 +389,20 @@ export function checkCutoff(snap) {
     const ps = sel(snap, panel);
     const extra = list.length > 1 ? ` (and ${list.length - 1} more item${list.length > 2 ? 's' : ''})` : '';
     const where = `inside ${ref(snap, panel)}, which starts ${first.panelTop}px down and runs ${first.panelOver}px past the bottom`;
+    if (first.peek && first.live) {
+      // A toast left partly on the screen once it is hidden (its transform does not clear its bottom offset).
+      issues.push({
+        check: 'cutoff',
+        severity: 'low',
+        message: `"${truncate(first.label, 40)}"${extra} is below the bottom of the ${snap.viewport.height}px-high screen, ${where}: a toast or status message resting partly on the screen.`,
+        selector: sel(snap, first.el),
+        text: truncate(first.label, 80),
+        rect: null,
+        key: `below|${ps}`,
+        fix: `If ${ref(snap, panel)} is meant to be hidden here, move it fully off the screen (a transform large enough to clear its bottom offset too) or hide it (display: none, or visibility: hidden after it slides out); if it is meant to be showing, place it fully on the screen.`,
+      });
+      continue;
+    }
     if (first.peek) {
       // Pushed down by a transform or cut off by its container: most likely a sheet resting at a snap point
       // ("peeking"), which the user drags or taps open. Cannot be told apart from a stuck panel in the page.
@@ -469,7 +483,9 @@ export function checkCutoff(snap) {
       text: truncate(first.label, 80),
       rect: null,
       key: `above-scroll|${sel(snap, scroller)}`,
-      fix: shift
+      fix: shift && list.some((x) => x.bar)
+        ? `If ${ref(snap, shift.el)} is a bar or panel meant to stay hidden until it is opened, hide it properly while it is closed: aria-hidden="true" and inert (or display: none), so screen readers and taps skip it and this check does too. If it should be showing, remove the vertical transform (translateY(${shift.px}px)) that lifts it above the top of its scroll view, or check that what opens it sets the class or state the CSS expects.`
+        : shift
         ? `Remove the vertical transform (translateY(${shift.px}px)) on ${ref(snap, shift.el)}: it lifts the content above the top of its scroll view. If it is a keyboard offset, apply it only while the keyboard is open (or use KeyboardAvoidingView).`
         : neg
         ? `Remove the negative top margin (marginTop: ${neg.px}px) on ${ref(snap, neg.el)}: it pulls the content above the top of its scroll view, where it cannot be scrolled to.`

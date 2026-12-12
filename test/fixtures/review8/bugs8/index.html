@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hedgerow</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/rn.css">
+<style>
+.shell{flex:1 1 0%;overflow:hidden}
+.drawer{position:absolute;top:0;bottom:0;left:0;width:270px;background:var(--sheet);z-index:41;transition:transform .2s;box-shadow:4px 0 16px rgba(0,0,0,.25)}
+.drawer[aria-hidden=true]{transform:translateX(-100%);box-shadow:none}
+.sheet{position:fixed;left:0;right:0;bottom:0;height:65%;z-index:45;background:var(--sheet);border-radius:16px 16px 0 0;transition:transform .2s;transform:translateY(105%)}
+.sheet.open{transform:translateY(0);box-shadow:0 -6px 20px rgba(0,0,0,.25)}
+.sheet .list{flex:1 1 0%;overflow-y:auto}
+.searchbar{position:sticky;top:0;z-index:3;background:var(--sheet);padding:12px 16px;gap:6px;border-bottom:1px solid var(--line);transform:translateY(-110%);transition:transform .2s}
+.searchbar.shown{transform:translateY(0)}
+.abspanel{position:absolute;top:0;left:0;right:0;z-index:3;background:var(--sheet);padding:12px 16px;gap:6px;border-bottom:1px solid var(--line);transform:translateY(-105%);transition:transform .2s}
+.abspanel.shown{transform:translateY(0)}
+.tagrow{flex-direction:row;overflow-x:auto;gap:8px;padding:8px 16px;scrollbar-width:none}
+.tag{height:44px;padding:0 14px;border-radius:22px;background:var(--card);justify-content:center;flex-shrink:0}
+.pgrid{display:grid;gap:8px;padding:0 16px}
+.cell{background:var(--card);border-radius:10px;padding:6px;gap:4px}
+.cell .ph{height:80px;border-radius:8px;background:linear-gradient(135deg,#a9c7b5,#7f9fb3)}
+.plancard{background:var(--card);border-radius:12px;padding:10px 12px;overflow:hidden}
+.ctabar{position:sticky;bottom:0;margin-top:-64px;z-index:3;background:var(--accent);color:var(--onaccent);padding:14px 16px;min-height:64px;justify-content:center}
+.pill{background:#c2410c;color:#fff;border-radius:8px;padding:0 10px;height:40px;width:64px;justify-content:center;align-items:center;font-weight:700}
+.mini{width:20px;height:20px;border-radius:10px;align-items:center;justify-content:center;background:var(--card)}
+.foot{color:var(--muted)}
+@media (prefers-color-scheme: dark){.foot.bad{color:#3a3f44}}
+.prod{background:var(--card);border-radius:12px;padding:12px;gap:4px}
+.price{position:absolute;top:10px;left:70px;background:#14532d;color:#fff;border-radius:6px;padding:2px 8px;font-weight:700}
+.pager{flex-direction:row;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}
+.pg{width:100%;flex-shrink:0;scroll-snap-align:start;padding:40px 24px;gap:10px}
+</style></head>
+<body><div id="root"></div>
+<script src="/router.js"></script>
+<script>
+const FIXED=false;
+function page(root,title,inner,back='/'){root.innerHTML=`<div class="hdr">${back?`<a class="icon" aria-label="Back" data-back="${back}"><span aria-hidden="true">‹</span></a>`:`<div class="icon" role="button" aria-label="Open menu" id="menu"><span aria-hidden="true">≡</span></div>`}<span class="title">${title}</span></div><div class="shell" id="shell"><div class="body" style="height:100%"><div class="scroll" id="sc">${inner}</div></div></div>`;}
+const LINKS=['profile','sort','inbox','tags','photos','friends','plan','checkout','prefs','notes','player','about','shop','qty'];
+App.on('/',(root)=>{
+ page(root,'Hedgerow',`<div class="pad"><span class="h2">Good morning</span></div>${LINKS.map(l=>`<a class="row" data-go="/${l}"><span>${l[0].toUpperCase()+l.slice(1)}</span></a>`).join('')}`,null);
+ root.querySelector('#shell').insertAdjacentHTML('beforeend',`<div class="drawer" id="drawer" aria-hidden="true"><div class="pad"><span class="h2">Menu</span></div><div class="row"><span>Help centre</span></div><div class="row"><span>Send feedback</span></div></div>`);
+ // B10: the handler flips aria-expanded on the button instead of opening the drawer.
+ root.querySelector('#menu').onclick=(e)=>{if(FIXED)root.querySelector('#drawer').setAttribute('aria-hidden','false');else e.currentTarget.setAttribute('aria-expanded','true');};
+});
+// B1: a stale refetch puts the old nickname back about 2.3 s after saving.
+App.on('/profile',(root)=>{
+ let nick='Moss';
+ page(root,'Profile',`<div class="pad"><span id="nick" class="h2">Nickname: ${nick}</span><label for="n" class="muted">New nickname</label><input id="n" aria-label="New nickname"><div class="btn" role="button" id="save"><span>Save</span></div><span id="bio" class="muted"></span><div class="ghost" role="button" id="eb"><span>Edit bio</span></div><span id="ebl" class="muted"></span></div>`);
+ root.querySelector('#save').onclick=()=>{const v=root.querySelector('#n').value;root.querySelector('#nick').textContent='Nickname: '+v;root.querySelector('#bio').textContent='Bio saved';if(!FIXED)App.later(()=>{root.querySelector('#nick').textContent='Nickname: '+nick;},2300);else nick=v;};
+ root.querySelector('#eb').onclick=()=>{root.querySelector('#ebl').textContent='Bio editor opened';};
+});
+// B2: the Sort button toggles the class on the list instead of the sheet, so the sheet never opens.
+App.on('/sort',(root)=>{
+ page(root,'Plants',`${Array.from({length:14},(_,i)=>`<div class="row"><span>Plant ${i+1}</span></div>`).join('')}`);
+ root.querySelector('.hdr').insertAdjacentHTML('beforeend','<div class="ghost" role="button" id="sortb"><span>Sort</span></div>');
+ root.insertAdjacentHTML('beforeend',`<div class="sheet" id="sheet"><div class="handle" style="margin-top:8px"></div><div class="pad"><span class="h2">Sort plants</span></div><div class="list">${['Name: A to Z','Name: Z to A','Price: low to high','Price: high to low','Newest first','Oldest first','Most watered','Least watered','Tallest','Shortest','Rarest','Most liked','Recently moved','Needs repotting'].map(x=>`<div class="row"><span>${x}</span></div>`).join('')}</div></div>`);
+ root.querySelector('#sortb').onclick=()=>{(FIXED?root.querySelector('#sheet'):root.querySelector('#sc')).classList.add('open');};
+});
+// B3: a sticky search bar hidden above the list by a transform; the toggle adds the wrong class, so it never slides down.
+App.on('/inbox',(root)=>{
+ page(root,'Inbox',`<div class="searchbar" id="sb"><span class="h2">Recent searches</span><span class="muted">seed swap, compost rota</span></div>${Array.from({length:20},(_,i)=>`<div class="row"><span>Message ${i+1}: about the allotment gate</span></div>`).join('')}`);
+ root.querySelector('.hdr').insertAdjacentHTML('beforeend','<div class="ghost" role="button" id="sbtn"><span>Search</span></div>');
+ root.querySelector('#sbtn').onclick=()=>root.querySelector('#sb').classList.add(FIXED?'shown':'show');
+});
+// B4: the tag row was "right-aligned" with justify-content:flex-end, so the first tags overflow to the left, where a scroll view cannot scroll.
+App.on('/tags',(root)=>{
+ page(root,'Tags',`<div class="pad"><span class="h2">Browse by tag</span></div><div class="tagrow" style="justify-content:${FIXED?'flex-start':'flex-end'}">${['Allotment','Balcony','Cuttings','Drought-proof','Edible','Ferns','Grasses','Herbs'].map(t=>`<div class="tag" role="button"><span>${t}</span></div>`).join('')}</div>${Array.from({length:6},(_,i)=>`<div class="row"><span>Featured ${i+1}</span></div>`).join('')}`);
+});
+// B5: a photo grid with fixed 140px columns: three columns do not fit a phone, and the container clips them.
+App.on('/photos',(root)=>{
+ page(root,'Photos',`<div class="pad"><span class="h2">Garden photos</span></div><div style="overflow:hidden"><div class="pgrid" style="grid-template-columns:${FIXED?'repeat(3,minmax(0,1fr))':'repeat(3,140px)'}">${['Bean row','Pond edge','Shed door','Rose arch','Bug hotel','Lantern Point','Quince tree','Rain barrel','Cold frame'].map(p=>`<div class="cell"><div class="ph" role="img" aria-label="${p}"></div><span class="small">${p}</span></div>`).join('')}</div></div>`);
+});
+// B6: Refresh briefly renders the empty default before the real count.
+App.on('/friends',(root)=>{
+ page(root,'Friends',`<div class="pad"><span id="near" class="h2">4 friends nearby</span><div class="ghost" role="button" id="ref"><span>Refresh</span></div></div>`);
+ root.querySelector('#ref').onclick=()=>{if(FIXED)return;const n=root.querySelector('#near');n.textContent='0 friends nearby';App.later(()=>{n.textContent='4 friends nearby';},280);};
+});
+// B7: plan cards have a fixed height that cuts the second line of the title.
+App.on('/plan',(root)=>{
+ page(root,'Plan',`<div class="pad">${['Sow broad beans under cloches along the north fence','Lift and divide the overgrown rhubarb crowns','Mulch'].map(t=>`<div class="plancard" style="${FIXED?'min-height:44px':'height:44px'}"><span class="h2">${t}</span><span class="muted small">This week</span></div>`).join('')}</div>`);
+});
+// B8: a sticky call-to-action bar at the bottom of the list, with no padding under the last control.
+App.on('/checkout',(root)=>{
+ page(root,'Checkout',`<div class="pad">${Array.from({length:12},(_,i)=>`<div class="row"><span>Line ${i+1}: seed packet</span><span class="muted">£1.${i}0</span></div>`).join('')}<label class="row"><input type="checkbox"> <span>Gift wrap</span></label><div class="btn" role="button" id="place"><span>Place order</span></div><span id="placed"></span>${FIXED?'<div style="height:72px"></div>':''}</div><div class="ctabar"><span>Free delivery over £20</span></div>`);
+ root.querySelector('#place').onclick=()=>{root.querySelector('#placed').textContent='Order placed';};
+});
+// B9: a "Beta" pill pulled left by a negative margin sits on top of the Smart replies switch.
+App.on('/prefs',(root)=>{
+ page(root,'Preferences',`${['Daily digest','Smart replies','Weekend mode'].map((x,i)=>`<div class="row"><span class="grow">${x}</span><div class="sw" role="switch" aria-label="${x}" aria-checked="false"><i></i></div>${i===1?`<div class="pill" style="${FIXED?'':'margin-left:-66px'}"><span>Beta</span></div>`:''}</div>`).join('')}`);
+ root.querySelectorAll('.sw').forEach(s=>s.onclick=()=>s.setAttribute('aria-checked',s.getAttribute('aria-checked')==='true'?'false':'true'));
+});
+// B11: pinning shows the new count, then a stale refetch puts the old one back after 1 s, with no error message.
+App.on('/notes',(root)=>{
+ page(root,'Notes',`<div class="pad"><span id="pc" class="h2">Pinned notes: 0</span></div><div class="row"><span class="grow">Order more twine</span><div class="ghost" role="button" id="pin"><span>Pin</span></div></div>`);
+ root.querySelector('#pin').onclick=()=>{root.querySelector('#pc').textContent='Pinned notes: 1';root.querySelector('#pin span').textContent='Unpin';if(!FIXED)App.later(()=>{root.querySelector('#pc').textContent='Pinned notes: 0';root.querySelector('#pin span').textContent='Pin';},1000);};
+});
+// B12: 20px skip buttons.
+App.on('/player',(root)=>{
+ page(root,'Birdsong',`<div class="pad"><span class="h2">Dawn chorus, side B</span><div style="flex-direction:row;gap:16px;align-items:center">${['Back 15 seconds','Forward 15 seconds'].map(x=>`<div class="${FIXED?'icon':'mini'}" role="button" aria-label="${x}"><span aria-hidden="true" class="small">${x[0]}</span></div>`).join('')}</div></div>`);
+});
+// B13 and B16: a dark-mode footnote colour with no contrast, and a console error on load.
+App.on('/about',(root)=>{
+ page(root,'About',`<div class="pad"><span>Hedgerow helps neighbours share seeds.</span><span class="foot small ${FIXED?'':'bad'}">Version 3.2 · made in a shed</span></div>`);
+ if(!FIXED)console.error('Failed to load licence list');
+});
+// B14: the price tag is positioned over the product name.
+App.on('/shop',(root)=>{
+ page(root,'Seed shop',`<div class="pad">${[['Heritage tomato mix','£2.40'],['Sweet pea collection','£3.10']].map(([n,p])=>`<div class="prod"><span class="h2">${n}</span><span class="muted small">Packet of 20</span>${FIXED?`<span class="small">${p}</span>`:`<span class="price">${p}</span>`}</div>`).join('')}</div>`);
+});
+// B15: the + handler uses the quantity captured when the screen rendered (a stale closure).
+App.on('/qty',(root)=>{
+ page(root,'Basket',`<div class="pad"><span id="q" class="h2">Qty: 1</span><div class="btn" role="button" id="plus"><span>Add one</span></div></div>`);
+ let q=1;const start=q;
+ root.querySelector('#plus').onclick=()=>{q=(FIXED?q:start)+1;root.querySelector('#q').textContent='Qty: '+q;};
+});
+// Probes (not counted): an absolute panel parked above an inner scroll view; a pager whose Next does nothing.
+App.on('/probe/abs',(root)=>{
+ page(root,'Filters probe',`<div class="abspanel" id="ap"><span class="h2">Quick filters</span><span class="muted">Shade, sun, damp</span></div>${Array.from({length:20},(_,i)=>`<div class="row"><span>Result ${i+1}</span></div>`).join('')}`);
+ root.querySelector('.hdr').insertAdjacentHTML('beforeend','<div class="ghost" role="button" id="ab"><span>Filter</span></div>');
+ root.querySelector('#ab').onclick=()=>root.querySelector('#ap').classList.add(FIXED?'shown':'shwn');
+});
+App.on('/probe/pager',(root)=>{
+ page(root,'Welcome',`<div class="pager" id="pg">${['Share seeds','Swap tools','Meet neighbours'].map((t,i)=>`<div class="pg"><span class="h2">${t}</span><span class="muted">Page ${i+1} of 3</span></div>`).join('')}</div><div class="pad"><div class="btn" role="button" id="nx"><span>Next</span></div></div>`);
+ root.querySelector('#nx').onclick=()=>{if(FIXED){const pg=root.querySelector('#pg');pg.scrollLeft+=pg.clientWidth;}};
+});
+App.render();
+</script></body></html>

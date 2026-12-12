@@ -1,0 +1,8 @@
+{"routes":["/","/walls","/wall/w2","/bookings","/profile","/info/gym"],
+ "flows":[
+  {"name":"tab strip","steps":[{"goto":"/"},{"expect":"Yoga"},{"tap":"Yoga"},{"expect":"Yoga classes: Tuesday and Thursday at 07:00"},{"tap":"All"},{"expect":"Setter picks"},{"expect":"Pinch Parade"}]},
+  {"name":"drawer","steps":[{"goto":"/"},{"expect":{"text":"Gym rules","visible":false}},{"tap":{"label":"Open menu"}},{"expect":"Gym rules"},{"tap":"Gym rules","navigates":true},{"expect":"Chalk: liquid chalk only on the bouldering wall."}]},
+  {"name":"remove with undo","steps":[{"goto":"/walls"},{"tap":{"label":"Remove Overhang Cave from saved"}},{"expect":"Removed Overhang Cave"},{"tap":"Undo"},{"expect":{"label":"Remove Overhang Cave from saved"}}]},
+  {"name":"nested problem notes","steps":[{"goto":"/wall/w2"},{"expect":"Heel hook on the second hold."},{"expect":"Problem 7 · White"},{"expect":"Logbook entry 10: flashed problem 3"}]},
+  {"name":"gallery last photo","steps":[{"goto":"/"},{"expect":"Photo 7 of 7: Members' night"},{"expect":"Archive note 8: route festival photos are up"}]}
+ ]}

@@ -1,0 +1,12 @@
+{"routes":["/","/profile","/sort","/inbox","/tags","/photos","/friends","/plan","/checkout","/prefs","/notes","/player","/about","/shop","/qty"],
+ "flows":[
+  {"name":"B1 nickname","steps":[{"goto":"/profile"},{"type":{"target":"New nickname","text":"Wren"}},{"tap":"Save"},{"expect":"Nickname: Wren"},{"expect":"Bio saved"}]},
+  {"name":"B2 sort sheet","steps":[{"goto":"/sort"},{"tap":"Sort"},{"expect":"Price: low to high"}]},
+  {"name":"B3 search bar","steps":[{"goto":"/inbox"},{"tap":"Search"},{"expect":"Recent searches"}]},
+  {"name":"B4 first tag","steps":[{"goto":"/tags"},{"expect":"Allotment"},{"tap":"Allotment"}]},
+  {"name":"B6 refresh","steps":[{"goto":"/friends"},{"tap":"Refresh"},{"expect":"4 friends nearby"}]},
+  {"name":"B8 place order","steps":[{"goto":"/checkout"},{"tap":"Gift wrap"},{"tap":"Place order"},{"expect":"Order placed"}]},
+  {"name":"B10 menu","steps":[{"goto":"/"},{"tap":{"label":"Open menu"}},{"expect":"Help centre"}]},
+  {"name":"B11 pin","steps":[{"goto":"/notes"},{"tap":"Pin"},{"expect":"Pinned notes: 1"}]},
+  {"name":"B15 quantity","steps":[{"goto":"/qty"},{"tap":"Add one"},{"expect":"Qty: 2"},{"tap":"Add one"},{"expect":"Qty: 3"},{"tap":"Add one"},{"expect":"Qty: 4"}]}
+ ]}

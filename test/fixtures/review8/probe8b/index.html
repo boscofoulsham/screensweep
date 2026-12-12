@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Probe 8b</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/rn.css">
+<style>
+.strip{flex-direction:row;overflow-x:auto;gap:6px;padding:6px 12px;scrollbar-width:none}
+.chip{height:44px;padding:0 14px;border-radius:22px;border:1px solid var(--line);justify-content:center;flex-shrink:0}
+.bar{position:sticky;top:0;z-index:3;background:var(--sheet);padding:12px 16px;border-bottom:1px solid var(--line);transform:translateY(-110%);transition:transform .2s}
+.bar.shown{transform:translateY(0)}
+.toast{position:fixed;left:16px;right:16px;bottom:72px;border-radius:12px;background:#1c2329;color:#f2f5f7;padding:0 8px 0 16px;min-height:52px;z-index:60;flex-direction:row;align-items:center;transition:transform .25s;transform:translateY(180%)}
+.toast.in{transform:translateY(0)}
+.toast .undo{height:44px;padding:0 12px;justify-content:center;color:#a8d8ff;font-weight:700}
+</style></head>
+<body><div id="root"></div>
+<script src="/router.js"></script>
+<script>
+// Minimal repro: an exact-text chip scrolled out of a horizontal tab strip, and a tab whose label contains it.
+App.on('/strip',(root)=>{
+ root.innerHTML=`<div class="hdr"><span class="title">Strip</span></div><div class="strip">${['All','Red','Green','Blue','Amber','Violet','Silver','Golden'].map(c=>`<div class="chip" role="tab" data-c="${c}"><span>${c}</span></div>`).join('')}</div>
+ <div class="pad"><span id="sel" class="h2">Showing: All</span></div><div class="body"></div><div class="tabs"><a class="tab" data-go="/other"><span>Small</span></a><a class="tab" data-go="/other"><span>Tall</span></a></div>`;
+ root.querySelectorAll('[data-c]').forEach(c=>c.onclick=()=>{root.querySelector('#sel').textContent='Showing: '+c.dataset.c;});
+});
+App.on('/other',(root)=>{root.innerHTML='<div class="hdr"><span class="title">Other screen</span></div>';});
+// A collapsible search bar parked above the list, hidden from assistive tech while collapsed (correct).
+App.on('/collapse',(root)=>{
+ root.innerHTML=`<div class="hdr"><span class="title">Inbox</span><div class="ghost" role="button" id="s"><span>Search</span></div></div><div class="body"><div class="scroll"><div class="bar" id="bar" aria-hidden="true" inert><span class="h2">Recent searches</span></div>${Array.from({length:20},(_,i)=>`<div class="row"><span>Thread ${i+1}</span></div>`).join('')}</div></div>`;
+ root.querySelector('#s').onclick=()=>{const b=root.querySelector('#bar');b.classList.add('shown');b.removeAttribute('aria-hidden');b.removeAttribute('inert');};
+});
+// Undo toast that writes how long after it appeared Undo was pressed.
+App.on('/toast',(root)=>{
+ root.innerHTML=`<div class="hdr"><span class="title">Toast timer</span></div><div class="pad"><span id="t" class="h2">Items: 3</span><div class="ghost" role="button" id="rm"><span>Remove one</span></div><span id="log" class="muted">no undo yet</span></div>`;
+ const t=document.createElement('div');t.className='toast';t.setAttribute('role','status');root.appendChild(t);
+ let shown=0;
+ root.querySelector('#rm').onclick=()=>{root.querySelector('#t').textContent='Items: 2';t.innerHTML='<span class="grow">Removed one</span><div class="undo" role="button"><span>Undo</span></div>';t.classList.add('in');shown=performance.now();
+  t.querySelector('.undo').addEventListener('pointerdown',()=>{root.querySelector('#log').textContent='undo after '+Math.round(performance.now()-shown)+' ms';});
+  t.querySelector('.undo').onclick=()=>{root.querySelector('#t').textContent='Items: 3';t.classList.remove('in');};
+  setTimeout(()=>t.classList.remove('in'),30000);};
+});
+App.render();
+</script></body></html>

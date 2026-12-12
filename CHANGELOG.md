@@ -89,3 +89,11 @@ Changes after the seventh independent review (still 0.1.0, unreleased):
 - A sticky bar at the bottom of a scroll view is not taken for a header; negative margins on a covering element or a sticky header are named in the fix.
 - The carousel exemption for slides applies only to a single row of items, so a grid made too wide is reported.
 - The page's body scroll position is restored after measuring (an app shell with `overflow: hidden` on html and body was left scrolled).
+
+Changes after the eighth independent review (still 0.1.0, unreleased):
+
+- A tap on something in a toast (an Undo) right after an `expect` happens at once: the screens in between are not checked for layout (a report note says so), and other jobs hold back their screen captures until the tap is done. Taps on a target that is on screen and still go straight there in one call; screen checks run after all jobs, so they no longer hold up the next browser call.
+- An exact text match that can be scrolled to (a chip in a horizontal tab strip) beats a partial match on the screen.
+- Content before the start of a scroll view that is at its start, and a sticky element moved outside its scroll view, are not visible to `expect`.
+- A slider with several rows laid out column by column, or moved sideways, is a carousel; an optimistic update rolled back together with an error message is a `low` note, not a `revert`.
+- `watch` must be a number of milliseconds (0-60000); a toast resting partly on the screen is worded as a toast; a collapsed bar without `aria-hidden` gets advice to hide it properly.

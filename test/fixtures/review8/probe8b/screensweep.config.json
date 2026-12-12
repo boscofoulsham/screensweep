@@ -1,0 +1,6 @@
+{"routes":["/collapse"],
+ "flows":[
+  {"name":"strip retap","steps":[{"goto":"/strip"},{"tap":"Golden"},{"expect":"Showing: Golden"},{"tap":"All"},{"expect":"Showing: All"}]},
+  {"name":"collapse hidden","steps":[{"goto":"/collapse"},{"expect":{"text":"Recent searches","visible":false}},{"tap":"Search"},{"expect":"Recent searches"}]},
+  {"name":"toast timer","steps":[{"goto":"/toast"},{"tap":"Remove one"},{"expect":"Items: 2"},{"tap":"Undo"},{"expect":"Items: 3"},{"expect":{"text":"undo after","match":"substring"},"watch":0}]}
+ ]}

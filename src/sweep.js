@@ -61,6 +61,8 @@ export class Sweep {
     this.cropCount = 0;
     this.checkedIdentities = new Map(); // state id -> Set(identity)
     this.flowScreens = []; // screens reached by flows, reported after all jobs finish (see run())
+    this.captured = []; // route screens captured, checked and recorded after all jobs finish (see run())
+    this.urgent = 0; // flows about to tap something in a toast (see runFlowOnce): other jobs hold back captures
     this.on = (id) => config.checks[id] !== false;
   }
 
@@ -116,27 +118,55 @@ export class Sweep {
   }
 
   /** Snapshot + screenshot + layout checks for whatever is on screen now. */
+  /** Look at a route's screen now; its checks run after all jobs (see run()). */
   async checkScreen(page, state, opts) {
-    const r = await this.inspectScreen(page, state, opts);
-    this.commitScreen(r);
-    return r.snap;
+    const cap = await this.inspectScreen(page, state, opts);
+    this.captured.push(cap);
+    return cap.snap;
   }
 
-  /** Look at the screen and run the layout checks, without recording anything yet (see commitScreen). */
+  /** Wait while a flow is about to tap something in a toast (at most 5 s), so it gets the machine to itself. */
+  async calm() {
+    const end = Date.now() + 5000;
+    while (this.urgent > 0 && Date.now() < end) await sleep(25);
+  }
+
+  /**
+   * Capture the screen: the in-page snapshot, the screenshot and the visible text. Only what needs the page is
+   * done here; decoding the screenshot and running the checks (CPU work in this process, which would hold up
+   * every other job's next browser call, such as a flow's tap on a toast's Undo) wait until all jobs are done
+   * (analyse()).
+   */
   async inspectScreen(page, state, { screen, route, extraIssues = [], visualDiff = false }) {
+    await this.calm();
     const snap = await this.driver.snapshot(page);
     const buf = await this.driver.screenshot(page);
     const file = path.join(this.dirs().current, `${slug(screen)}__${state.key}.png`);
-    const png = readPng(buf);
-    const { issues, notes } = runLayoutChecks(snap, this.config, { png, scale: this.config.deviceScaleFactor });
-    const all = [...extraIssues, ...issues];
-    if (visualDiff && this.on('visual-diff')) {
-      const vd = this.visualDiff(png, file);
-      if (vd) all.push(vd);
-    }
     // The visible text at check time, so other tools can verify "text X was visible" from report.json alone.
     const parts = await this.driver.identityParts(page).catch(() => ({ texts: [] }));
-    return { snap, buf, png, file, issues: all, notes, screen, path: route ?? snap.path, state, texts: parts.texts };
+    return { snap, buf, file, extraIssues, visualDiff, screen, path: route ?? snap.path, state, texts: parts.texts };
+  }
+
+  /** A flow step's bookkeeping from the page in one call where the driver can (see readStep in inpage.js). */
+  async stepState(page, opts = {}) {
+    const d = this.driver;
+    if (d.stepState) return d.stepState(page, opts);
+    const out = { now: await d.now(page), changes: null, docId: null, lastInput: 0, loadAt: null };
+    if (opts.identity) Object.assign(out, await d.identityParts(page));
+    if (opts.timeline) out.log = (await d.timeline(page)).log;
+    return out;
+  }
+
+  /** Run the layout checks on a captured screen (no browser calls). */
+  analyse(cap) {
+    const png = readPng(cap.buf);
+    const { issues, notes } = runLayoutChecks(cap.snap, this.config, { png, scale: this.config.deviceScaleFactor });
+    const all = [...cap.extraIssues, ...issues];
+    if (cap.visualDiff && this.on('visual-diff')) {
+      const vd = this.visualDiff(png, cap.file);
+      if (vd) all.push(vd);
+    }
+    return { ...cap, png, issues: all, notes };
   }
 
   /** Record a looked-at screen: its screenshot, notes, issues and visible text. */
@@ -194,6 +224,7 @@ export class Sweep {
     const start = Date.now();
     let status = null;
     let loadError = null;
+    await this.calm();
     try {
       status = await d.goto(page, this.url(route));
     } catch (e) {
@@ -312,6 +343,27 @@ export class Sweep {
     const revertedAt = new Set(); // step indexes where a revert was found
     const looked = new Set(); // screen identities already looked at in this run of the flow
     let stepIndex = 0;
+    // A tap on something in a toast or other live region (an Undo) coming up next, with only expects before it:
+    // the flow is in a hurry until that tap is done (`hurry` is its step). Screens are not captured in between
+    // (a capture takes seconds on a busy machine and would let the toast time out), the watch check just
+    // before the tap is skipped, and other jobs hold back their own captures (calm()).
+    let hurry = -1;
+    let holding = false;
+    const release = () => {
+      if (holding) this.urgent--;
+      holding = false;
+      hurry = -1;
+    };
+    const tapAhead = (i, log) => {
+      let j = i + 1;
+      while (j < flow.steps.length && flow.steps[j].kind === 'expect') j++;
+      const next = flow.steps[j];
+      if (!next || next.kind !== 'tap') return -1;
+      const want = next.target.text ?? next.target.label ?? next.target.name;
+      const last = log && log.length ? log[log.length - 1] : null;
+      if (!want || !last) return -1;
+      return (last.live || []).some((t) => textMatches({ text: want, match: 'substring' }, t)) ? j : -1;
+    };
     const push = (list, p) => {
       for (const it of list) flowIssues.push([it, p, stepIndex]);
     };
@@ -349,13 +401,15 @@ export class Sweep {
         // Only reload, wait and expect steps keep them (that is how "saved, then lost on reload" is caught).
         if (step.kind === 'tap' || step.kind === 'type' || step.kind === 'goto') {
           // An expectation still in its watch window is checked once more before the action changes the screen.
-          for (const item of watched) if (item.background && item.until > Date.now()) await judgeWatch(item, i).catch(() => false);
+          if (i !== hurry) for (const item of watched) if (item.background && item.until > Date.now()) await judgeWatch(item, i).catch(() => false);
           watched.length = 0;
         }
-        const before = await d.identityParts(page).catch(() => ({ path: '', texts: [], docId: null }));
+        // One round trip for the screen before the step, its DOM change count and the page clock.
+        const s0 = await this.stepState(page, { identity: true }).catch(() => ({ path: '', texts: [], docId: null, now: Date.now(), changes: null }));
+        const before = s0;
         const beforeId = screenIdentity(before.path, before.texts);
-        const changesBefore = step.kind === 'tap' ? await d.changes(page).catch(() => null) : null;
-        const mark = await d.now(page).catch(() => Date.now());
+        const changesBefore = step.kind === 'tap' && s0.changes !== null ? { changes: s0.changes, docId: s0.docId, path: s0.path } : null;
+        const mark = s0.now;
         d.takeEvents(page);
         let failure = null;
         let isLoad = false;
@@ -373,12 +427,11 @@ export class Sweep {
               await page.reload({ waitUntil: 'load' });
               break;
             case 'tap': {
-              const loc = await d.waitForTarget(page, step.target, c.stepTimeout);
+              const loc = await d.waitForTarget(page, step.target, c.stepTimeout, { prep: true });
               if (!loc) throw new FlowError(`could not find ${describeTarget(step.target)} to tap${hiddenNote(page)}`, true);
-              await d.rememberTap(page, loc);
               const found = page.__ss.lastLocate;
               try {
-                await loc.tap({ timeout: c.stepTimeout });
+                await d.tap(page, loc, c.stepTimeout);
               } catch (e) {
                 // Playwright scrolls the target into view first: if the hit test before the tap saw nothing on
                 // top of it, look again now, so the message can say whether what covers it is visible.
@@ -401,22 +454,22 @@ export class Sweep {
           }
         };
         try {
-          await act();
+          try {
+            await act();
+          } finally {
+            if (i === hurry) release(); // the tap is done: other jobs may capture again
+          }
           actedAt = Date.now();
           attempts = 1;
-          if (step.kind === 'tap' || step.kind === 'type') {
-            // Time the window from when the page actually got the input (by its own clock), not from when the
-            // tool started looking for the target: on a busy machine that alone can take most of the window.
-            const input = d.inputTime ? await d.inputTime(page).catch(() => 0) : 0;
-            if (input > mark && input <= actedAt + 50) start = input;
-          }
           if (step.kind !== 'wait' && step.kind !== 'expect') {
             await d.settle(page);
-            if (step.kind === 'tap' && d.loadTime) {
+            if (step.kind === 'tap' || step.kind === 'type') {
+              // Time the window from when the page actually got the input (by its own clock), not from when the
+              // tool started looking for the target: on a busy machine that alone can take most of the window.
               // A tap that opened a new document is a page load: watch it for burst.duration from its load event.
-              const now = await d.changes(page).catch(() => null);
-              const loadedAt = now && before.docId && now.docId !== before.docId ? await d.loadTime(page).catch(() => null) : null;
-              if (loadedAt && loadedAt > start) start = loadedAt;
+              const s1 = await this.stepState(page).catch(() => null);
+              if (s1 && s1.docId === before.docId && s1.lastInput > mark && s1.lastInput <= actedAt + 50) start = s1.lastInput;
+              else if (s1 && step.kind === 'tap' && before.docId && s1.docId !== before.docId && s1.loadAt && s1.loadAt > start) start = s1.loadAt;
             }
             // After a goto/reload, time the burst from the load event (a slow load must not eat into it).
             await sleep(Math.max(0, c.burst.duration - (Date.now() - (isLoad ? actedAt : start))));
@@ -484,10 +537,11 @@ export class Sweep {
         const stepDone = Date.now();
         const acting = step.kind !== 'expect' && step.kind !== 'wait';
         const windowEnd = acting && actedAt !== null ? Math.min(stepDone, (isLoad ? actedAt : start) + c.burst.duration) : stepDone;
-        const after = await d.identityParts(page).catch(() => ({ path: before.path, texts: [], docId: null }));
+        // One round trip for the screen after the step, the timeline and the DOM change count.
+        const after = await this.stepState(page, { identity: true, timeline: true }).catch(() => ({ path: before.path, texts: [], docId: null, log: [], changes: null }));
         const afterId = screenIdentity(after.path, after.texts);
         const events = d.takeEvents(page);
-        const tl = await d.timeline(page).catch(() => ({ log: [] }));
+        const tl = { log: after.log || [] };
         const sameDoc = after.docId === before.docId;
         const entries = upTo(windowEntries(tl.log, sameDoc ? mark : 0), windowEnd);
         const feedback = step.kind === 'tap' && page.__ss.lastTappedText ? [page.__ss.lastTappedText] : [];
@@ -512,7 +566,7 @@ export class Sweep {
         // A tap after which nothing in the page changed at all (no text, element or attribute), and that went nowhere.
         let tapNoChange = false;
         if (step.kind === 'tap' && !failure && changesBefore && !page.__ss.lastTappedNative) {
-          const ch = await d.changes(page).catch(() => null);
+          const ch = after.changes !== null ? after : null;
           tapNoChange = Boolean(ch && ch.docId === changesBefore.docId && ch.path === changesBefore.path && ch.changes === changesBefore.changes && !this.navigatedAway(page, mark, before.path));
         }
         if (this.on('console-error')) stepIssues.push(...consoleIssues(events));
@@ -692,7 +746,16 @@ export class Sweep {
         // Every new screen this flow reaches is looked at; which of them get reported is decided after all
         // jobs have finished (run()), in a fixed order, so it does not depend on which job finished first.
         const seenId = seenIdentity(after);
-        if (!confirm && !looked.has(seenId)) {
+        if (i === hurry) release();
+        else if (hurry < 0 && !aborted) {
+          hurry = tapAhead(i, after.log);
+          if (hurry >= 0 && !holding) {
+            holding = true;
+            this.urgent++;
+            if (!confirm) this.notes.push(`${screenKey} [${state.id}] steps ${i + 1} to ${hurry} were not checked for layout, so that ${describeTarget(flow.steps[hurry].target)} in a toast or status message could be tapped straight away`);
+          }
+        }
+        if (!confirm && !looked.has(seenId) && hurry < 0) {
           looked.add(seenId);
           const r = await this.inspectScreen(page, state, { screen: `${screenKey} step ${i + 1}`, route: after.path, extraIssues: [] }).catch(() => null);
           if (r) this.flowScreens.push({ order: [this.config.flows.indexOf(flow), this.states.indexOf(state), i], identity: seenId, result: r });
@@ -709,6 +772,7 @@ export class Sweep {
         for (const item of open) if (now && now.path === item.path) await judgeWatch(item, null).catch(() => false);
       }
     } finally {
+      release();
       await context.close().catch(() => {});
     }
     return flowIssues;
@@ -749,7 +813,7 @@ export class Sweep {
     for (;;) {
       if ((await this.driver.isVisible(page, step.target)) === step.visible) return true;
       if (Date.now() > end) return false;
-      await sleep(100);
+      await sleep(40);
     }
   }
 
@@ -761,13 +825,17 @@ export class Sweep {
     const stateJobs = this.states.map((s, i) => () => this.sweepState(s, i));
     const flowJobs = flowStates.flatMap((state) => this.config.flows.map((f) => () => this.runFlow(f, state)));
     await Promise.all([pool(stateJobs, this.config.concurrency, (job) => job()), pool(flowJobs, this.config.concurrency, (job) => job())]);
+    // Route screens, in a fixed order (state, then route), checked now that no job needs the event loop.
+    const at = (c) => [this.states.indexOf(c.state), this.routes.indexOf(c.path)];
+    for (const c of this.captured.sort((a, b) => at(a)[0] - at(b)[0] || at(a)[1] - at(b)[1])) this.commitScreen(this.analyse(c));
+    this.captured = [];
     // Flow screens: report each screen not already checked as a route (or by an earlier flow, in config order).
     const cmp = (a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1] || a.order[2] - b.order[2];
     for (const f of this.flowScreens.sort(cmp)) {
       const seen = this.identitySet(f.result.state);
       if (seen.has(f.identity)) continue;
       seen.add(f.identity);
-      this.commitScreen(f.result);
+      this.commitScreen(this.analyse(f.result));
     }
     this.flowScreens = [];
     if (this.on('content')) {
@@ -817,6 +885,14 @@ export function tapError(err, target, found) {
   const cover = found && found.coveredBy;
   const by = m ? m[1].replace(/\s*\/?>$/, '>') : cover ? cover.html : null;
   if (!by) return new FlowError(first, true);
+  // Nothing painted on top, only the page itself: the target moved away or went (a toast that timed out or slid
+  // off) between being found and being tapped.
+  if (/^<(html|body)\b/i.test(by)) {
+    const what0 = describeTarget(target);
+    const gone = new FlowError(`${what0} moved away or went before the tap landed (nothing covers that spot but the page itself); a toast or snackbar may have timed out during the earlier steps`, true);
+    gone.fix = (where) => `${what0} on ${where} was gone or had moved by the time it was tapped. If it is in a toast or snackbar, check how long it stays (screensweep taps about burst.duration plus a second or two after the action that showed it, longer on a busy machine); otherwise check what moves it away.`;
+    return gone;
+  }
   const notes = [];
   if (cover && cover.invisible) notes.push('it is fully transparent, so the user cannot see it');
   if (cover && cover.fixed && cover.fullScreen) notes.push('it is fixed over the whole screen');

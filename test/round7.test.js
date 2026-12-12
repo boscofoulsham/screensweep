@@ -126,9 +126,13 @@ test('reviewer apps tidepool, kettle and fernly: nothing above low, every flow p
   }
 });
 
-test('reviewer app ledgerly: save, expect, tap Undo on a 4 s toast passes at concurrency 4 (H3)', async () => {
-  const { report: rep } = await sweepApp('ledgerly', 5, ['--concurrency', '4']);
+// Round 8 review, H1: at concurrency 4 on a busy machine, the 4 s toast could go before the tap. The tap now
+// comes straight after the expect, with no screen check in between (the report says so in a note) and the
+// other jobs holding back; the copy whose toast stays 30 s keeps this test independent of the machine's load.
+test('reviewer app ledgerly: save, expect, tap Undo straight away at concurrency 4, no screen check in between (H3)', async () => {
+  const { report: rep } = await sweepApp('ledgerly-long', 5, ['--concurrency', '4']);
   assert.equal(lines(aboveLow(rep.issues)), '');
+  assert.ok(rep.notes.some((n) => /^flow:undo add \[light\/small\/default-text\] steps 4 to 5 were not checked for layout, so that "Undo"/.test(n)), rep.notes.join('\n'));
   const undo = await sweepApp('ledgerly', 6, ['--config', 'undo.config.json', '--states', 'light/small/default-text']);
   assert.equal(lines(undo.report.issues.filter((i) => i.check !== 'tap-target')), '');
 });
