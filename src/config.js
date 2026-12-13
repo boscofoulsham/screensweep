@@ -5,21 +5,15 @@ import { UsageError, SEVERITY_RANK } from './util.js';
 
 export const CONFIG_FILE = 'screensweep.config.json';
 
-export const CHECK_IDS = [
-  'overflow',
-  'overlap',
-  'cutoff',
-  'tap-target',
-  'contrast',
-  'console-error',
-  'flicker',
-  'revert',
-  'dead-loop',
-  'flow',
-  'visual-diff',
-  'content',
-  'judge',
-];
+// Exact checks: pass/fail with a severity; they decide the exit code (see src/checks.js and the README).
+export const CHECK_IDS = ['overflow', 'tap-target', 'contrast', 'console-error', 'flow', 'visual-diff'];
+
+// Notes: things worth a look that need a judgement about intent. No severity, no fix, no effect on the exit
+// code. AGENTS.md (also `screensweep guide`) says how to judge each kind.
+export const NOTE_KINDS = ['revert', 'flicker', 'clipped', 'unreachable', 'sticky', 'covered', 'sideways', 'background', 'loop', 'no-change', 'content', 'judge'];
+
+// Older names, still accepted in "checks" and in ignore rules.
+export const ALIASES = { cutoff: 'unreachable', overlap: 'covered', 'dead-loop': 'loop' };
 
 // Current Sonnet model id, from https://platform.claude.com/docs/en/models/overview (checked 2026-12-03).
 export const DEFAULT_JUDGE_MODEL = 'claude-sonnet-5-5';
@@ -35,7 +29,7 @@ export function defaults() {
     viewports: structuredClone(DEFAULT_VIEWPORTS),
     largeTextScale: 1.35,
     deviceScaleFactor: 1,
-    checks: Object.fromEntries(CHECK_IDS.map((c) => [c, true])),
+    checks: Object.fromEntries([...CHECK_IDS, ...NOTE_KINDS].map((c) => [c, true])),
     ignore: [],
     flows: [],
     flowStates: 'first',
@@ -48,7 +42,6 @@ export function defaults() {
     },
     expectTimeout: 2000,
     stepTimeout: 3000,
-    deadLoop: { attempts: 2 },
     visualDiff: { threshold: 0.1, maxDiffRatio: 0.002 },
     tapTarget: { min: 44 },
     failOn: 'high',
@@ -123,7 +116,12 @@ export function validateConfig(c, userKeys = []) {
   if (!(c.largeTextScale >= 1 && c.largeTextScale <= 4)) throw new UsageError('"largeTextScale" must be between 1 and 4');
   if (!(c.deviceScaleFactor > 0 && c.deviceScaleFactor <= 4)) throw new UsageError('"deviceScaleFactor" must be between 0 and 4');
   for (const k of Object.keys(c.checks)) {
-    if (!CHECK_IDS.includes(k)) throw new UsageError(`Unknown check "${k}" in "checks". Known: ${CHECK_IDS.join(', ')}`);
+    if (ALIASES[k]) {
+      c.checks[ALIASES[k]] = c.checks[k];
+      delete c.checks[k];
+    } else if (!CHECK_IDS.includes(k) && !NOTE_KINDS.includes(k)) {
+      throw new UsageError(`Unknown check "${k}" in "checks". Exact checks: ${CHECK_IDS.join(', ')}. Notes: ${NOTE_KINDS.join(', ')}`);
+    }
   }
   if (!Array.isArray(c.ignore)) throw new UsageError('"ignore" must be a list of {check, route, state, selector, text} objects');
   for (const rule of c.ignore) {
@@ -131,6 +129,7 @@ export function validateConfig(c, userKeys = []) {
     for (const k of Object.keys(rule)) {
       if (!['check', 'route', 'state', 'selector', 'text'].includes(k)) throw new UsageError(`Unknown key "${k}" in an "ignore" entry`);
     }
+    if (typeof rule.check === 'string' && ALIASES[rule.check]) rule.check = ALIASES[rule.check];
   }
   if (!(c.failOn in SEVERITY_RANK) && c.failOn !== 'none') throw new UsageError('"failOn" must be high, medium, low or none');
   if (!(Number.isInteger(c.concurrency) && c.concurrency >= 1 && c.concurrency <= 8)) throw new UsageError('"concurrency" must be an integer from 1 to 8');
@@ -138,6 +137,9 @@ export function validateConfig(c, userKeys = []) {
   if (!(c.burst.interval >= 16) || !(c.burst.duration >= 0)) throw new UsageError('"burst.interval" must be >= 16 and "burst.duration" >= 0');
   if (!(c.settle.quiet >= 0 && c.settle.timeout >= 0 && c.settle.spinnerTimeout >= 0 && c.settle.loadTimeout >= 1000)) {
     throw new UsageError('"settle" needs quiet, timeout and spinnerTimeout >= 0 and loadTimeout >= 1000 (milliseconds)');
+  }
+  for (const k of ['expectTimeout', 'stepTimeout']) {
+    if (!(Number.isInteger(c[k]) && c[k] >= 100 && c[k] <= 60000)) throw new UsageError(`"${k}" must be a whole number of milliseconds from 100 to 60000`);
   }
   if (!Array.isArray(c.flicker.ignoreText)) throw new UsageError('"flicker.ignoreText" must be a list of regular expressions');
   for (const re of c.flicker.ignoreText) {

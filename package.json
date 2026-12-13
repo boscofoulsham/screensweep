@@ -1,7 +1,7 @@
 {
   "name": "screensweep",
   "version": "0.1.0",
-  "description": "After an AI coding agent changes your app, check every screen in light/dark, small/large phone and large text, and write a fix list the agent can act on.",
+  "description": "After an AI coding agent changes your app, check every screen and flow in light/dark, small/large phone and large text: exact checks pass or fail, and anything that needs judging becomes a note with evidence for the agent.",
   "type": "module",
   "bin": {
     "screensweep": "bin/screensweep.js"
@@ -11,6 +11,7 @@
     "src/",
     "examples/demo-app/",
     "README.md",
+    "AGENTS.md",
     "LICENSE",
     "CHANGELOG.md"
   ],

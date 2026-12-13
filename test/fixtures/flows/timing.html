@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="base.css"></head>
+<body>
+  <p id="rsvp">12 going</p><button id="go">I'm going</button>
+  <p id="slot">No booking yet</p><button id="book">Book 18:00</button>
+  <p id="alert" role="alert"></p>
+  <p id="banner"></p><button id="show">Show offer</button>
+  <p id="draft"></p><button id="keep">Keep draft</button>
+  <script>
+    // Silently rolled back 1.5 s after the tap (a stale refetch).
+    document.getElementById('go').onclick = () => {
+      document.getElementById('rsvp').textContent = '13 going';
+      setTimeout(() => (document.getElementById('rsvp').textContent = '12 going'), 1500);
+    };
+    // Rolled back on purpose with an alert saying why.
+    document.getElementById('book').onclick = () => {
+      document.getElementById('slot').textContent = 'Booked for 18:00';
+      setTimeout(() => {
+        document.getElementById('slot').textContent = 'No booking yet';
+        document.getElementById('alert').textContent = 'That slot just went. Pick another time.';
+      }, 1500);
+    };
+    // Shown, then taken away 400 ms later.
+    document.getElementById('show').onclick = () => {
+      document.getElementById('banner').textContent = 'Offer: two for one on seed packets';
+      setTimeout(() => (document.getElementById('banner').textContent = ''), 400);
+    };
+    // Shown, then taken away 10 s later: long enough that no machine reaches the expect after it went.
+    document.getElementById('keep').onclick = () => {
+      document.getElementById('draft').textContent = 'Draft kept';
+      setTimeout(() => (document.getElementById('draft').textContent = ''), 10000);
+    };
+  </script>
+</body></html>

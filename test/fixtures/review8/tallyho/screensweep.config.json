@@ -1,8 +1,0 @@
-{"routes":["/","/event/e4","/event/e1","/tickets","/me"],
- "flows":[
-  {"name":"full event","steps":[{"goto":"/event/e4"},{"tap":"I'm interested"},{"expect":"This event is full, so we couldn't save that."},{"expect":"40 interested"},{"expect":{"text":"Interested ✓","visible":false}}]},
-  {"name":"earlier date","steps":[{"goto":"/"},{"expect":"Mon"},{"tap":{"selector":"[data-day='Mon 7']"}},{"expect":"Nothing on Mon 7 yet"},{"tap":{"selector":"[data-day='Fri 18']"}},{"expect":"1 on Fri 18"}]},
-  {"name":"filters drawer","steps":[{"goto":"/"},{"expect":{"text":"Free events only","visible":false}},{"tap":"Filters"},{"expect":"Free events only"},{"tap":{"label":"Free events only"}},{"tap":"Show results"},{"expect":"Showing free events"},{"expect":{"text":"Late-night jazz trio","visible":false}}]},
-  {"name":"transfer undo","steps":[{"goto":"/tickets"},{"tap":"Transfer"},{"expect":"Ticket sent to the guest list"},{"tap":"Undo"},{"expect":"Transfer"},{"expect":{"text":"Ticket sent to the guest list","visible":false}}]},
-  {"name":"interested ok","steps":[{"goto":"/event/e1"},{"tap":"I'm interested"},{"expect":"Interested ✓"},{"expect":"13 interested"}]}
- ]}

@@ -1,96 +1,94 @@
-// Real Chrome against fixture pages: true positives for every layout/behaviour check,
-// and zero issues on pages full of intended patterns that naive checks get wrong.
+// Real Chrome against the fixture pages in test/fixtures/exact: the exact checks find the planted bugs, never
+// fire on intended patterns (an inverted list, carousels, a tab view, ellipsis, a line clamp, wrapped text), and
+// the layout notes describe what needs judging. Nothing here depends on timing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runCli, tmpDir, SITE, PORTS, port } from './helpers.js';
+import { runCli, tmpDir, ROOT, PORTS, port } from './helpers.js';
 
-const distinct = (issues) => {
-  const seen = new Map();
-  for (const i of issues) {
-    const k = `${i.screen}|${i.check}|${i.key}`;
-    if (!seen.has(k)) seen.set(k, { ...i, states: [] });
-    seen.get(k).states.push(i.state);
-  }
-  return [...seen.values()];
-};
+const DIR = path.join(ROOT, 'test', 'fixtures', 'exact');
+const STATES = 'light/small/default-text,dark/large/large-text';
+let report;
 
-test('no false positives on intended-but-tricky patterns, in all 8 states', async () => {
+async function sweep() {
+  if (report) return report;
   const out = tmpDir();
-  const r = await runCli(['run', '--config', path.join(SITE, 'screensweep.config.json'), '--serve', SITE, '--port', String(await port(PORTS.browser)), '--out', out, '--json', '--fail-on', 'low']);
+  const cwd = tmpDir();
+  fs.writeFileSync(path.join(cwd, 'screensweep.config.json'), JSON.stringify({ routes: ['/bugs.html', '/clean.html', '/notes.html', '/wide.html', '/moving.html'], burst: { onLoad: 'none' } }));
+  const r = await runCli(['run', '--serve', DIR, '--port', String(await port(PORTS.browser)), '--out', out, '--states', STATES, '--json', '--fail-on', 'low'], { cwd });
   assert.equal(r.stderr, '');
-  const report = JSON.parse(r.stdout);
-  const lines = report.issues.map((i) => `${i.screen} [${i.state}] ${i.check}: ${i.message}`);
-  assert.deepEqual(lines, [], 'expected no issues on the clean fixtures');
-  assert.equal(r.code, 0);
-  assert.equal(report.states.length, 8);
-  assert.equal(report.summary.screensChecked >= 16, true);
+  assert.equal(r.code, 1);
+  report = JSON.parse(r.stdout);
+  return report;
+}
+const on = (rep, screen) => ({
+  issues: rep.issues.filter((i) => i.screen === screen),
+  notes: rep.notes.filter((n) => n.screen === screen),
 });
 
-test('true positives for each check on the buggy fixtures', async () => {
-  const out = tmpDir();
-  const r = await runCli([
-    'run',
-    '--config',
-    path.join(SITE, 'tp.config.json'),
-    '--serve',
-    SITE,
-    '--port',
-    String(await port(PORTS.browser + 1)),
-    '--out',
-    out,
-    '--json',
-    '--states',
-    'small,light,dark,default-text',
-  ]);
-  assert.equal(r.code, 1, r.stderr);
-  const report = JSON.parse(r.stdout);
-  const issues = distinct(report.issues);
-  const find = (screen, check, re) => issues.find((i) => i.screen === screen && i.check === check && re.test(i.message));
-  const must = [
-    ['/tp-layout.html', 'overflow', /cut off vertically/],
-    ['/tp-layout.html', 'overflow', /past the left edge/],
-    ['/tp-layout.html', 'overlap', /"First paragraph text here" and "Second paragraph lands on top" overlap/],
-    ['/tp-layout.html', 'tap-target', /"Tiny" is 16×16px/],
-    ['/tp-layout.html', 'tap-target', /"Smallish" is 30×30px/],
-    ['/tp-layout.html', 'contrast', /"Faint helper text"/],
-    ['/tp-bars.html', 'cutoff', /"Hidden title".*header pinned to the top/],
-    ['/tp-bars.html', 'cutoff', /"Last line of the page".*bottom.*scrolled to the end/],
-    ['/tp-above.html', 'cutoff', /"Too high" starts \d+px above the top/],
-    ['/tp-dark.html', 'contrast', /#333333 on #121212/],
-    ['/tp-errors.html', 'console-error', /Uncaught error: TypeError/],
-    ['/tp-flicker.html', 'flicker', /"3 friends" was replaced by "0 friends"/],
-    ['flow:refresh', 'flicker', /"3 friends" was replaced by "No friends yet"/],
-    ['flow:dead button', 'dead-loop', /Tapping "Continue".*did nothing.*after 2 taps/],
-    ['flow:lost on reload', 'revert', /"Name: Sam Taylor" was showing.*gone after.*reload/],
-  ];
-  for (const [screen, check, re] of must) assert.ok(find(screen, check, re), `missing ${check} on ${screen} matching ${re}\n${issues.map((i) => `${i.screen} ${i.check}: ${i.message}`).join('\n')}`);
-  // The header overlap is reported once, as cutoff (not again as overlap).
-  assert.equal(issues.filter((i) => i.screen === '/tp-bars.html' && i.check === 'overlap').length, 0);
-  // Dark-only contrast is reported only in dark states.
-  const dark = find('/tp-dark.html', 'contrast', /#333333/);
-  assert.ok(dark.states.every((s) => s.startsWith('dark/')));
-  assert.equal(dark.states.length, 1);
-  // Every issue with an element has a crop on disk.
-  for (const i of report.issues.filter((x) => x.selector && ['overlap', 'overflow', 'tap-target', 'contrast'].includes(x.check))) assert.ok(i.crop && fs.existsSync(i.crop), `crop for ${i.message}`);
-  // Nothing else slipped in: every distinct issue is one we planted.
-  const unexpected = issues.filter((i) => !must.some(([s, c, re]) => i.screen === s && i.check === c && re.test(i.message)));
-  assert.deepEqual(unexpected.map((i) => `${i.screen} ${i.check}: ${i.message}`), []);
+test('exact checks find each planted bug, in both states', async () => {
+  const rep = await sweep();
+  const { issues } = on(rep, '/bugs.html');
+  const find = (check, re) => issues.filter((i) => i.check === check && re.test(i.message));
+  const name = find('overflow', /^Text "Alexandra Montgomery-Smith of Example Street" is cut off horizontally by \d+px/);
+  assert.equal(name.length, 2, 'nowrap name in a 150px box that hides its overflow');
+  assert.ok(name.every((i) => i.severity === 'high' && i.selector === '#name'));
+  assert.equal(find('overflow', /^Text "Notifications paused for today and tomorrow" is cut off vertically/).length, 2, 'a fixed-height pill');
+  const spill = find('overflow', /^Text "Membership renewal reminder" runs \d+px past the right edge of its own box/);
+  assert.equal(spill.length, 2);
+  assert.ok(spill.every((i) => i.severity === 'medium'));
+  const wide = find('overflow', /^Element sticks out 32px past the right edge of the 375px-wide screen \("Three"\)/);
+  assert.equal(wide.length, 1, 'three 125px cards only stick out on the small phone');
+  assert.equal(wide[0].state, 'light/small/default-text');
+  const pale = find('contrast', /^Text "Last synced two minutes ago" has contrast 1\.74:1 \(#c4c4c4 on #ffffff\)/);
+  assert.equal(pale.length, 2, 'the page has no dark styles, so both states');
+  assert.equal(find('tap-target', /^Tap target "Dismiss tip" is 20×20px; WCAG 2\.5\.8 needs at least 24×24\./).length, 2);
+  assert.ok(issues.every((i) => i.crop && fs.existsSync(i.crop)), 'every layout issue has a crop');
 });
 
-test('N1: expect handles apostrophes, quotes, emoji, RTL and symbols in the default match mode', async () => {
-  const out = tmpDir();
-  const r = await runCli(['run', '--config', path.join(SITE, 'expect.config.json'), '--serve', SITE, '--port', String(await port(PORTS.browser + 2)), '--out', out, '--json', '--fail-on', 'low']);
-  const report = JSON.parse(r.stdout);
-  assert.deepEqual(report.issues.map((i) => `${i.screen} ${i.check}: ${i.message}`), []);
-  assert.equal(r.code, 0);
+test('no exact check fires on intended patterns: inverted and reversed lists, carousels, a tab view, ellipsis, line clamp, wrapped text', async () => {
+  const rep = await sweep();
+  const { issues, notes } = on(rep, '/clean.html');
+  assert.deepEqual(issues.map((i) => `${i.state} ${i.check}: ${i.message}`), []);
+  // The carousel's next slides and the tab view's other page are hidden by their containers: notes, not issues.
+  const clipped = notes.filter((n) => n.kind === 'clipped');
+  assert.ok(clipped.some((n) => /Featured walk/.test(n.text)), 'carousel slides');
+  assert.ok(clipped.some((n) => /Week 1: 12 km/.test(n.text) && /transform matrix/.test(n.observed)), 'the other tab page, with its transform');
+  assert.ok(!notes.some((n) => /Message \d+: plans|Oldest note/.test(n.text ?? '')), 'nothing about the inverted or reversed lists');
 });
 
-test('data-screensweep-ignore suppresses all checks or the listed ones; nothing else is hidden', async () => {
-  const out = tmpDir();
-  const r = await runCli(['run', '--serve', SITE, '--routes', '/ignore.html', '--states', 'light/small/default-text', '--port', String(await port(PORTS.browser + 3)), '--out', out, '--json', '--fail-on', 'low']);
-  const report = JSON.parse(r.stdout);
-  const got = report.issues.map((i) => `${i.check}: ${i.text}`).sort();
-  assert.deepEqual(got, ['contrast: Faint text that is reported', 'tap-target: Reported tiny']);
+test('layout notes: a panel above a list scrolled to its end, a sticky bar pushed out of view, a badge over a name, a gradient', async () => {
+  const rep = await sweep();
+  const { issues, notes } = on(rep, '/notes.html');
+  const kinds = (k) => notes.filter((n) => n.kind === k && n.state === 'light/small/default-text');
+  const un = kinds('unreachable');
+  assert.ok(un.some((n) => /^"Search this chat" is rendered but not visible, and scrolling the way a person can does not bring it into view: .*placed by transform matrix\(1, 0, 0, 1, 0, -\d+\)/.test(n.observed)), JSON.stringify(un));
+  assert.ok(kinds('sticky').some((n) => /^The sticky element "Delete 1 selected" \(top: auto, bottom: 0px, transform matrix\(1, 0, 0, 1, 0, [\d.]+\)\) is not in view where it sticks/.test(n.observed)));
+  assert.ok(kinds('covered').some((n) => /"PRO".* is drawn over part of "Jordan Example-Person"/.test(n.observed)));
+  assert.ok(kinds('background').some((n) => /^"Pale words on a gradient" in #bbbbbb: its background includes a background image or gradient/.test(n.observed)));
+  assert.equal(issues.filter((i) => i.severity !== 'low').length, 0, 'none of these is an exact failure');
+  for (const n of notes) {
+    assert.equal(n.severity, undefined);
+    assert.equal(n.fix, undefined);
+    assert.ok(n.evidence.screenshot && fs.existsSync(n.evidence.screenshot));
+    if (n.evidence.crop) assert.ok(fs.existsSync(n.evidence.crop));
+  }
+});
+
+test('a drawer parked off the side by a position or transform: a sideways note, not an exact failure', async () => {
+  const rep = await sweep();
+  const { issues, notes } = on(rep, '/wide.html');
+  assert.deepEqual(issues, []);
+  assert.ok(notes.some((n) => n.kind === 'sideways' && /The page can be scrolled sideways .* "Menu".* placed by (transform|position)/.test(n.observed)));
+});
+
+test('text caught moving while the screen is captured is not judged for contrast', async () => {
+  const rep = await sweep();
+  const { issues, notes } = on(rep, '/moving.html');
+  assert.deepEqual(issues, []);
+  assert.ok(!notes.some((n) => n.kind === 'background'));
+  // The exit code comes from issues only: the notes on the other pages do not change it, the planted bugs do.
+  assert.equal(rep.summary.exitCode, 1);
+  assert.equal(rep.reportVersion, 2);
 });

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tidewell</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/rn.css">
+<style>
+.sect{position:sticky;top:0;z-index:2;background:var(--bg);padding:6px 16px;border-bottom:1px solid var(--line)}
+.sect span{font-weight:700;color:var(--muted);font-size:13px;line-height:18px}
+.chead{position:absolute;top:0;left:0;right:0;height:120px;z-index:3;background:var(--card);padding:16px;justify-content:flex-end;gap:4px}
+.toast{position:fixed;left:16px;right:16px;bottom:72px;border-radius:12px;background:#1c2329;color:#f2f5f7;padding:0 8px 0 16px;min-height:52px;z-index:60;flex-direction:row;align-items:center;transition:transform .2s;transform:translateY(200%)}
+.toast.in{transform:none}
+.toast .undo{height:44px;padding:0 12px;justify-content:center;color:#a8d8ff;font-weight:700}
+@media (prefers-color-scheme: dark){.toast{background:#e6ebef;color:#111}.toast .undo{color:#0b4f80}}
+.cta{position:sticky;bottom:0;z-index:3;background:var(--bg);border-top:1px solid var(--line);padding:10px 16px}
+.slot{height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);justify-content:center}
+.slot[aria-pressed=true]{background:var(--accent);color:var(--onaccent)}
+.alert{color:var(--warn)}
+</style></head>
+<body><div id="root"></div>
+<script src="/router.js"></script>
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const tabs = (c) => `<div class="tabs"><a class="tab" data-go="/" ${c === 1 ? 'aria-current="page"' : ''}><span>Today</span></a><a class="tab" data-go="/history" ${c === 2 ? 'aria-current="page"' : ''}><span>History</span></a><a class="tab" data-go="/cards" ${c === 3 ? 'aria-current="page"' : ''}><span>Cards</span></a><a class="tab" data-go="/settings" ${c === 4 ? 'aria-current="page"' : ''}><span>Settings</span></a></div>`;
+let tt = null;
+// A toast drawn like react-native-toast-message: a plain positioned view, no live region.
+function toast(text, undo, ms) {
+  let t = $('.toast'); if (!t) { t = document.createElement('div'); t.className = 'toast'; document.body.appendChild(t); }
+  t.innerHTML = `<span class="grow">${text}</span>` + (undo ? `<div class="undo" role="button" tabindex="0">Undo</div>` : '');
+  const hide = () => t.classList.remove('in'); if (undo) t.querySelector('.undo').onclick = () => { hide(); undo(); };
+  requestAnimationFrame(() => t.classList.add('in')); clearTimeout(tt); tt = setTimeout(hide, 30000);
+}
+window.addEventListener('popstate', () => { const t = $('.toast'); if (t) t.classList.remove('in'); });
+App.on('/', (root) => {
+  let rows = ''; for (let i = 1; i <= 18; i++) rows += `<div class="row"><span class="grow">Pool session ${i}</span><span class="muted small">${6 + (i % 12)}:00</span></div>`;
+  root.innerHTML = `<div class="body"><div class="chead" id="ch"><span class="h2">Good morning, Ash</span><span class="muted small">Lido open 06:30 to 20:00</span></div><div class="scroll" id="sc"><div style="height:120px"></div>${rows}</div></div>${tabs(1)}`;
+  const sc = $('#sc'), ch = $('#ch');
+  sc.addEventListener('scroll', () => { ch.style.transform = `translateY(${-Math.min(sc.scrollTop, 64)}px)`; });
+});
+App.on('/history', (root) => {
+  const months = ['January', 'February', 'March', 'April', 'May', 'June'];
+  let html = ''; months.forEach((m, k) => { html += `<div class="sect"><span>${m}</span></div>`; for (let i = 1; i <= 5; i++) html += `<div class="row"><span class="grow">${m} swim ${i}: ${20 + i * 2} lengths</span></div>`; });
+  root.innerHTML = `<div class="hdr"><span class="title">History</span></div><div class="body"><div class="scroll" id="sc">${html}</div></div>${tabs(2)}`;
+  // Restored scroll position (the screen remembers where the user was).
+  $('#sc').scrollTop = 1200;
+});
+App.on('/cards', (root) => {
+  let cards = ['Travel card', 'Club card', 'Gift card'];
+  const draw = () => {
+    root.innerHTML = `<div class="hdr"><span class="title">Cards</span></div><div class="body"><div class="scroll"><div class="pad">${cards.map((c) => `<div class="row"><span class="grow">${c}</span><div class="ghost" role="button" tabindex="0" aria-label="Remove ${c}" data-rm="${c}">Remove</div></div>`).join('')}</div></div></div>${tabs(3)}`;
+    root.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => { const c = b.dataset.rm; const k = cards.indexOf(c); cards = cards.filter((x) => x !== c); draw(); toast('Card removed', () => { cards.splice(k, 0, c); draw(); }, 4000); });
+  };
+  draw();
+});
+App.on('/settings', (root) => {
+  root.innerHTML = `<div class="hdr"><span class="title">Settings</span></div><div class="body"><div class="scroll"><div class="row"><span class="grow" id="er">Email receipts: off</span><div class="sw" role="switch" aria-checked="false" aria-label="Email receipts" tabindex="0" id="sw"><i></i></div></div><div class="row"><a class="grow" data-go="/booking"><span>Book a lane</span></a></div></div></div>${tabs(4)}`;
+  $('#sw').onclick = () => { $('#sw').setAttribute('aria-checked', 'true'); $('#er').textContent = 'Email receipts: on'; toast('Saved', null, 3000); };
+});
+App.on('/booking', (root) => {
+  const slots = ['07:00', '12:30', '18:00'];
+  let lanes = ''; for (let i = 1; i <= 8; i++) lanes += `<div class="row"><span class="grow">Lane ${i}</span><span class="muted small">25 m</span></div>`;
+  root.innerHTML = `<div class="hdr"><div class="icon" role="button" tabindex="0" aria-label="Back" data-back="/settings"><span>‹</span></div><span class="title">Book a lane</span></div>
+  <div class="body"><div class="scroll"><div class="pad"><span id="bk">No booking yet</span><div style="flex-direction:row;gap:8px">${slots.map((s) => `<div class="slot" role="button" tabindex="0" aria-pressed="false" data-s="${s}">${s}</div>`).join('')}</div><span class="alert" role="alert" id="al"></span></div>${lanes}<div class="cta"><div class="btn" role="button" tabindex="0">Confirm booking</div></div></div></div>`;
+  root.querySelectorAll('[data-s]').forEach((b) => b.onclick = () => {
+    $('#bk').textContent = 'Booked for ' + b.dataset.s; b.setAttribute('aria-pressed', 'true');
+    if (b.dataset.s === '18:00') App.later(() => { $('#bk').textContent = 'No booking yet'; b.setAttribute('aria-pressed', 'false'); $('#al').textContent = 'That slot just went. Pick another time.'; }, 900);
+  });
+});
+App.render();
+</script></body></html>

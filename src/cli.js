@@ -13,12 +13,20 @@ import { UsageError, makeColours, relPath, readJson } from './util.js';
 const PKG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const VERSION = readJson(path.join(PKG_DIR, 'package.json')).version;
 export const DEMO_DIR = path.join(PKG_DIR, 'examples', 'demo-app');
+export const GUIDE_FILE = path.join(PKG_DIR, 'AGENTS.md');
+
+/** The agent guide: AGENTS.md, shipped in the package. `screensweep guide` prints it as it is. */
+export function guideText() {
+  return fs.readFileSync(GUIDE_FILE, 'utf8');
+}
 const MARKER = '.screensweep-output';
 
 const HELP = {
   main: `screensweep ${VERSION}
-Check every screen of your app in light/dark, small/large phone and large text,
-catch UI breaks a person would catch, and write a fix list a coding agent can act on.
+Check every screen and flow of your app in light/dark, small/large phone and large text.
+Exact checks (clipped text, tap targets, contrast, console errors, failed flow steps) pass
+or fail; anything that needs a judgement about intent becomes a note with evidence for
+your coding agent to judge (see "screensweep guide").
 
 Usage:
   screensweep <command> [options]
@@ -26,6 +34,7 @@ Usage:
 Commands:
   demo        Serve the bundled demo app (with planted bugs) and sweep it
   run         Sweep your app and write .screensweep/report.md and report.json
+  guide       Print the guide for coding agents (AGENTS.md): how to judge each note
   baseline    Accept the last run's screenshots and issues as the baseline
   report      Print the last report again
   init        Write screensweep.config.json (and, with --agent, a Claude Code skill)
@@ -36,7 +45,13 @@ Options:
 
 Exit codes: 0 = no new issues at or above the fail threshold, 1 = new issues,
 2 = usage, config or environment error (bad flag, unreachable URL, no Chrome).
+Notes never change the exit code.
 Docs: https://github.com/boscofoulsham/screensweep`,
+
+  guide: `Usage: screensweep guide
+
+Prints AGENTS.md: how a coding agent should read a screensweep report, and how to judge
+each kind of note (fix it, leave it, or ask the person), with worked examples.`,
 
   run: `Usage: screensweep run [options]
 
@@ -129,6 +144,7 @@ const OPTIONS = {
   run: RUN_OPTIONS,
   baseline: { ...RUN_OPTIONS, force: { type: 'boolean' }, rerun: { type: 'boolean' } },
   report: { out: { type: 'string' }, json: { type: 'boolean' }, config: { type: 'string' }, help: { type: 'boolean', short: 'h' } },
+  guide: { help: { type: 'boolean', short: 'h' } },
   init: {
     url: { type: 'string' },
     routes: { type: 'string' },
@@ -207,6 +223,9 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
         return cmdInit(flags, io);
       case 'demo':
         return await cmdDemo(flags, io);
+      case 'guide':
+        out(guideText().replace(/\n$/, ''));
+        return 0;
     }
   } catch (e) {
     if (e instanceof UsageError) {
@@ -321,7 +340,7 @@ async function sweepCommand(flags, io, { cwd, configOverride = null, label = nul
       const driver = new IosDriver({});
       progress(`screensweep: ${routes.length} routes × ${states.length} states on the iOS Simulator (experimental)`);
       result = await sweepIos({ config, routes, states, outDir, driver, log: progress });
-      if (config.flows.length) result.notes.push('flows are not run by the ios driver (simctl cannot tap); use the web driver for flows');
+      if (config.flows.length) result.messages.push('flows are not run by the ios driver (simctl cannot tap); use the web driver for flows');
     } else {
       if (flags.serve !== undefined) {
         const dir = path.resolve(cwd, flags.serve);
@@ -370,25 +389,28 @@ async function sweepCommand(flags, io, { cwd, configOverride = null, label = nul
     if (server) await server.close();
   }
 
-  // Normalise issues from any driver (fingerprints, ignore rules).
+  // Normalise results from any driver (fingerprints, ignore rules).
   result.issues = result.issues
     .filter((i) => !ignored(i, config.ignore))
     .map((i) => ({ ...i, fingerprint: i.fingerprint ?? fingerprint(i) }));
+  result.notes = (result.notes || [])
+    .filter((n) => config.checks[n.kind] !== false && !ignored(n, config.ignore))
+    .map((n) => ({ ...n, fingerprint: n.fingerprint ?? fingerprint(n) }));
+  result.messages = result.messages || [];
 
   if (judgeKey) {
     const { judgeScreens } = await import('./judge.js');
-    progress(`screensweep: asking ${config.judge.model} to review up to ${config.judge.maxScreens} screenshots (--judge)`);
+    progress(`screensweep: asking ${config.judge.model} to look at up to ${config.judge.maxScreens} screenshots (--judge)`);
     const j = await judgeScreens({ screens: result.screens, issues: result.issues, config, apiKey: judgeKey });
-    for (const i of j.issues) {
-      const full = { ...i, state: i.stateId };
+    for (const n of j.notes) {
+      const full = { ...n, state: n.stateId, step: null };
       delete full.stateId;
-      delete full.rect;
       full.fingerprint = fingerprint(full);
-      if (!ignored(full, config.ignore)) result.issues.push(full);
+      if (config.checks.judge !== false && !ignored(full, config.ignore)) result.notes.push(full);
     }
-    result.notes.push(...j.notes);
-    // Judge problems are shown even in CI logs: a silent failure would look like "no extra issues".
-    for (const n of j.notes) io.stderr.write(`screensweep: ${n}\n`);
+    result.messages.push(...j.messages);
+    // Judge problems are shown even in CI logs: a silent failure would look like "nothing seen".
+    for (const m of j.messages) io.stderr.write(`screensweep: ${m}\n`);
   }
 
   const report = buildReport({
@@ -519,7 +541,7 @@ export function skillMarkdown() {
   // https://code.claude.com/docs/en/skills
   return `---
 name: screensweep
-description: After changing any UI (screens, components, styles, navigation), run screensweep to check every screen in light/dark mode, small/large phones and large text, then fix what it reports.
+description: After changing any UI (screens, components, styles, navigation), run screensweep to check every screen in light/dark mode, small/large phones and large text, fix the issues it reports and judge its notes.
 ---
 
 # Check the UI with screensweep after UI changes
@@ -528,11 +550,16 @@ When you have changed anything a user can see (screens, components, styles, layo
 
 1. Make sure the app is running (for Expo: \`npx expo start --web\`, default http://localhost:8081).
 2. Run \`npx screensweep run\` from the project root.
-3. Read \`.screensweep/report.md\`. Each issue has a severity, the screen and state, where it is
-   (selector and text), a cropped screenshot path, and a suggested fix.
-4. Fix the issues, highest severity first. Fix the cause in the code; do not silence checks
-   or add ignore rules unless the issue is a confirmed false positive.
-5. Re-run \`npx screensweep run\` until it exits 0, then tell the user what you fixed.
+3. Read \`.screensweep/report.md\`. It has two parts:
+   - **Issues** are exact checks (clipped text, tap targets, contrast, console errors, failed flow
+     steps). Fix them, highest severity first, in the code; do not silence checks or add ignore
+     rules unless the issue is a confirmed false positive.
+   - **Notes** are things screensweep saw but cannot judge (a value that came back after an action,
+     a flicker, text hidden by a container, content that cannot be scrolled into view). They have
+     evidence and no severity. Judge each one with the guide: run \`npx screensweep guide\` and
+     follow it. Fix the ones that are bugs; ask the user when you cannot tell.
+4. Re-run \`npx screensweep run\` until it exits 0, then tell the user what you fixed and what
+   you judged to be intended.
 
 Notes:
 - \`visual-diff\` issues mean a screen looks different from the accepted baseline. If the change

@@ -161,14 +161,15 @@ export function imageFlicker(frames, opts) {
 }
 
 /**
- * Sweep routes × states on the Simulator. Produces the same {screens, issues, notes} shape as the web sweep.
- * Checks: visual-diff against the baseline, and flicker from repeated screenshots.
+ * Sweep routes × states on the Simulator. Produces the same {screens, issues, notes, messages} shape as the web
+ * sweep: visual-diff against the baseline (an issue), and flicker from repeated screenshots (a note).
  */
 export async function sweepIos({ config, routes, states, outDir, driver, log = () => {}, wait = sleep }) {
   const ios = config.ios;
   const screens = [];
   const issues = [];
-  const notes = ['ios driver (experimental): only visual-diff and image-based flicker run; layout checks need the web driver.'];
+  const notes = [];
+  const messages = ['ios driver (experimental): only visual-diff (an exact check) and image-based flicker (a note) run; layout checks need the web driver.'];
   const current = path.join(outDir, 'current');
   const frameDir = path.join(outDir, 'frames');
   for (const d of [current, frameDir, path.join(outDir, 'diff')]) fs.rmSync(d, { recursive: true, force: true });
@@ -186,7 +187,7 @@ export async function sweepIos({ config, routes, states, outDir, driver, log = (
           appearance: await driver.getAppearance(dev.udid).catch(() => null),
           size: await driver.getContentSize(dev.udid).catch(() => null),
         });
-        await driver.freezeStatusBar(dev.udid).catch(() => notes.push(`could not freeze the status bar on ${dev.name}`));
+        await driver.freezeStatusBar(dev.udid).catch(() => messages.push(`could not freeze the status bar on ${dev.name}`));
       }
       await driver.setAppearance(dev.udid, state.scheme);
       await driver.setContentSize(dev.udid, state.largeText ? ios.contentSize.large : ios.contentSize.default);
@@ -208,15 +209,13 @@ export async function sweepIos({ config, routes, states, outDir, driver, log = (
         const base = { screen: route, path: route, state: state.id, selector: null, text: null };
         if (config.checks.flicker !== false) {
           for (const h of imageFlicker(pngs, { threshold: config.visualDiff.threshold, maxRatio: config.visualDiff.maxDiffRatio })) {
-            issues.push({
+            notes.push({
               ...base,
-              check: 'flicker',
-              // Spinners and looping animations also change frame to frame, so pixels alone are weaker evidence.
-              severity: 'medium',
-              message: `Screen changed and then changed back while idle (frames ${h.a + 1} → ${h.b + 1} → ${h.back + 1}, ${ios.captureInterval} ms apart).`,
+              kind: 'flicker',
+              step: 'while the screen was idle',
+              observed: `The screen changed and then changed back while idle (frames ${h.a + 1} → ${h.b + 1} → ${h.back + 1}, ${ios.captureInterval} ms apart). Spinners and looping animations do this too.`,
               key: 'flicker|image',
-              frames: [frames[h.a], frames[h.b], frames[h.back]],
-              fix: 'Compare the listed frames. If something renders one state, switches, then switches back, render one stable state until the data is final. If the difference is only a spinner or a looping animation, ignore this (add an ignore rule for the route).',
+              evidence: { before: frames[h.a], during: frames[h.b], after: frames[h.back] },
             });
           }
         }
@@ -253,5 +252,5 @@ export async function sweepIos({ config, routes, states, outDir, driver, log = (
       await driver.clearStatusBar(udid).catch(() => {});
     }
   }
-  return { screens, issues, notes, durationMs: Date.now() - started, flowStates: [] };
+  return { screens, issues, notes, messages, durationMs: Date.now() - started, flowStates: [] };
 }

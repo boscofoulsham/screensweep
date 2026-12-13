@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="base.css">
+<style>
+  .namerow { position: relative; }
+  .badge { position: absolute; left: 120px; top: 0; background: #b3261e; color: #fff; padding: 0 6px; font-size: 12px; }
+  .list { position: relative; height: 200px; overflow-y: auto; border: 1px solid #ccc; }
+  .panel { position: absolute; top: 0; left: 0; right: 0; transform: translateY(-100%); background: #fff; padding: 8px; }
+  .list p { margin: 0; padding: 10px 8px; }
+  .selbar { position: sticky; bottom: 0; background: #1f5f8b; color: #fff; padding: 10px; transform: translateY(110%); }
+  .gradient { background: linear-gradient(90deg, #ffffff, #dddddd); padding: 8px; }
+  .gradient span { color: #bbbbbb; }
+</style></head>
+<body>
+  <div class="namerow"><div>Jordan Example-Person</div><span class="badge">PRO</span></div>
+  <div class="list" id="list">
+    <div class="panel">Search this chat</div>
+    
+  </div>
+  <div class="list" id="sel">
+    <p>Receipt 1</p><p>Receipt 2</p><p>Receipt 3</p><p>Receipt 4</p><p>Receipt 5</p><p>Receipt 6</p><p>Receipt 7</p><p>Receipt 8</p>
+    <div class="selbar">Delete 1 selected</div>
+  </div>
+  <div class="gradient"><span>Pale words on a gradient</span></div>
+  <script>
+    const list = document.getElementById('list');
+    list.insertAdjacentHTML('beforeend', Array.from({ length: 20 }, (_, i) => `<p>Message ${i + 1} about the allotment</p>`).join(''));
+    list.scrollTop = list.scrollHeight;
+  </script>
+</body></html>

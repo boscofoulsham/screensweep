@@ -1,9 +1,0 @@
-{"routes":["/","/wallet","/settings","/pill","/product","/checkout","/terms","/filters","/profile","/basket","/share","/news","/signup","/places","/route"],
- "flows":[
-  {"name":"filter","steps":[{"goto":"/filters"},{"tap":"Vegan"},{"tap":"Apply"},{"expect":"Showing 3 results"}]},
-  {"name":"rename","steps":[{"goto":"/profile"},{"type":{"target":"Display name","text":"Juno Petrakis"}},{"tap":"Save"},{"expect":"Hi, Juno Petrakis"},{"reload":true},{"expect":"Hi, Juno Petrakis"}]},
-  {"name":"orders tab","steps":[{"goto":"/"},{"tap":"Orders","navigates":true},{"expect":"Order history"}]},
-  {"name":"share code","steps":[{"goto":"/share"},{"tap":"Copy invite code"},{"expect":{"text":"Invite code copied","transient":true}}]},
-  {"name":"signup","steps":[{"goto":"/signup"},{"type":{"target":"Email","text":"kit@example.com"}},{"expect":"Password"}]},
-  {"name":"start route","steps":[{"goto":"/route"},{"tap":"Save route"},{"expect":{"text":"Route saved","transient":true}},{"wait":4000},{"tap":"Start navigation"},{"expect":"Navigating to Kiln Yard"}]}
- ]}

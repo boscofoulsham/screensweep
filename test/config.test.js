@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadConfig, validateConfig, defaults, normaliseStep, describeStep, DEFAULT_JUDGE_MODEL } from '../src/config.js';
+import { loadConfig, validateConfig, defaults, normaliseStep, describeStep, DEFAULT_JUDGE_MODEL, CHECK_IDS, NOTE_KINDS } from '../src/config.js';
 import { UsageError } from '../src/util.js';
 import { tmpDir } from './helpers.js';
 
@@ -44,6 +44,21 @@ test('bad config is a UsageError with a helpful message', () => {
   assert.throws(() => v({ largeTextScale: 9 }), /largeTextScale/);
   assert.throws(() => v({ flows: [{ name: 'a', steps: [{ tap: 'x' }] }] }), /first step must be a "goto"/);
   assert.throws(() => v({ flows: [{ name: 'a', steps: [{ goto: '/' }] }, { name: 'a', steps: [{ goto: '/' }] }] }), /unique/);
+  assert.throws(() => v({ stepTimeout: 50 }), /"stepTimeout" must be a whole number of milliseconds from 100 to 60000/);
+  assert.throws(() => v({ expectTimeout: 1.5 }), /"expectTimeout"/);
+});
+
+test('"checks" switches exact checks and notes on and off; older note names still work', () => {
+  const c = v({ checks: { ...defaults().checks, contrast: false, flicker: false, cutoff: false, overlap: false, 'dead-loop': false }, ignore: [{ check: 'overlap' }] });
+  assert.equal(c.checks.contrast, false);
+  assert.equal(c.checks.flicker, false);
+  assert.equal(c.checks.unreachable, false, 'cutoff is the old name of the unreachable note');
+  assert.equal(c.checks.covered, false, 'overlap is the old name of the covered note');
+  assert.equal(c.checks.loop, false, 'dead-loop is the old name of the loop note');
+  assert.equal(c.checks.overflow, true);
+  assert.equal(c.ignore[0].check, 'covered');
+  for (const k of [...CHECK_IDS, ...NOTE_KINDS]) assert.ok(k in defaults().checks, k);
+  assert.ok(!CHECK_IDS.some((k) => NOTE_KINDS.includes(k)), 'an id is either an exact check or a note');
 });
 
 test('flow steps normalise shorthands and reject typos', () => {

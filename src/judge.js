@@ -1,4 +1,5 @@
-// Optional --judge mode: ask Claude to look at screenshots and flag extra UX problems.
+// Optional --judge mode: ask Claude to look at screenshots and point out extra UX problems, as `judge` notes
+// (another model's opinion: no severity, no effect on the exit code).
 // Off by default; only runs when you pass --judge and ANTHROPIC_API_KEY is set.
 // Messages API: https://platform.claude.com/docs/en/api/messages/create
 //   POST https://api.anthropic.com/v1/messages, headers "Authorization: Bearer <key>" (x-api-key is the
@@ -15,7 +16,7 @@ const MAX_SIDE = 7900;
 
 export function buildPrompt(screen, issues) {
   const found = issues.length
-    ? issues.map((i) => `- [${i.severity}] ${i.check}: ${i.message}`).join('\n')
+    ? issues.map((i) => `- ${i.check}: ${i.message}`).join('\n')
     : '- none';
   return [
     `This is a screenshot of one screen of a mobile app (route ${screen.path}, state ${screen.state}: colour scheme / phone size / text size).`,
@@ -23,7 +24,7 @@ export function buildPrompt(screen, issues) {
     found,
     'Look for other UI or UX problems a careful human tester would flag: misaligned or cramped layout, truncated or hard-to-read text, inconsistent styling, confusing labels, missing feedback, elements that look broken.',
     'Do not repeat the issues above. Do not comment on content or branding choices.',
-    'Reply with only a JSON array (no prose), at most 5 items, each {"severity": "high"|"medium"|"low", "message": "...", "fix": "one sentence a coding agent can act on"}. Reply [] if you see nothing else.',
+    'Reply with only a JSON array (no prose), at most 5 items, each {"observed": "what you see and where on the screen, in one or two sentences"}. Reply [] if you see nothing else.',
   ].join('\n');
 }
 
@@ -40,13 +41,11 @@ export function parseJudgeReply(text) {
   }
   if (!Array.isArray(data)) return [];
   return data
-    .filter((d) => d && typeof d.message === 'string' && d.message.trim())
+    .map((d) => (d && typeof d.observed === 'string' ? d.observed : d && typeof d.message === 'string' ? d.message : ''))
+    .map((t) => t.trim())
+    .filter(Boolean)
     .slice(0, 5)
-    .map((d) => ({
-      severity: ['high', 'medium', 'low'].includes(d.severity) ? d.severity : 'low',
-      message: d.message.trim().slice(0, 400),
-      fix: typeof d.fix === 'string' && d.fix.trim() ? d.fix.trim().slice(0, 400) : 'Review this screen and fix the problem described.',
-    }));
+    .map((t) => ({ observed: t.slice(0, 400) }));
 }
 
 /** Pick which screens to send: one per route in the first state first, then the rest. */
@@ -59,11 +58,11 @@ export function pickScreens(screens, max) {
 }
 
 /**
- * @returns {Promise<{issues: object[], notes: string[]}>}
+ * @returns {Promise<{notes: object[], messages: string[]}>} judge notes, and messages about the run itself
  */
 export async function judgeScreens({ screens, issues, config, apiKey, fetchImpl = fetch }) {
   const out = [];
-  const notes = [];
+  const notes = []; // messages about the judge run (failures, skipped screens)
   for (const screen of pickScreens(screens, config.judge.maxScreens)) {
     const png = readPng(screen.screenshot);
     if (png.width > MAX_SIDE || png.height > MAX_SIDE) {
@@ -116,20 +115,17 @@ export async function judgeScreens({ screens, issues, config, apiKey, fetchImpl 
       .join('\n');
     parseJudgeReply(text).forEach((j, n) => {
       out.push({
-        check: 'judge',
-        severity: j.severity,
-        message: `${j.message} (flagged by ${config.judge.model}; may be wrong)`,
+        kind: 'judge',
+        observed: `${j.observed} (seen by ${config.judge.model}, which can be wrong)`,
         selector: null,
         text: null,
-        rect: null,
-        key: `judge|${n}|${j.message.slice(0, 60)}`,
-        fix: j.fix,
-        source: 'judge',
+        key: `judge|${n}|${j.observed.slice(0, 60)}`,
         screen: screen.screen,
         path: screen.path,
         stateId: screen.state,
+        evidence: { screenshot: screen.screenshot },
       });
     });
   }
-  return { issues: out, notes };
+  return { notes: out, messages: notes };
 }

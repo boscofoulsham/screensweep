@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="base.css">
+<style>
+  .ellipsis { width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .clamp { width: 200px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .bubble { max-width: 200px; background: #eef2ff; padding: 8px; border-radius: 10px; margin: 6px 0; }
+  /* A carousel moved by a transform, with the next slide peeking. */
+  .viewport { overflow: hidden; width: 100%; }
+  .track { display: flex; gap: 12px; transform: translateX(0); }
+  .slide { flex: none; width: 70%; height: 80px; background: #f3f3f3; padding: 8px; }
+  /* A two-row grid carousel moved by scrollLeft, the third column peeking, titles that wrap. */
+  .gv { overflow: hidden; width: 100%; }
+  .grid { display: grid; grid-template-rows: repeat(2, auto); grid-auto-flow: column; grid-auto-columns: 46%; gap: 8px; }
+  .grid > div { background: #f7f7f7; padding: 6px; }
+  /* A tab view: an overflow-hidden pager with a track of full-width pages moved by translateX. */
+  .pager { overflow: hidden; width: 100%; }
+  .pages { display: flex; width: 200%; transform: translateX(-50%); }
+  .page { width: 50%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  /* An inverted chat list, the way React Native Web draws FlatList inverted. */
+  .chat { height: 160px; overflow-y: auto; transform: scaleY(-1); }
+  .chat > div { transform: scaleY(-1); padding: 4px 0; }
+  .rev { height: 120px; overflow-y: auto; display: flex; flex-direction: column-reverse; }
+</style></head>
+<body>
+  <h1>Clean patterns</h1>
+  <div class="ellipsis">A very long title that is truncated on purpose with an ellipsis</div>
+  <div class="clamp">A long description that is clamped to two lines on purpose, so the rest of it is hidden by the line clamp and nobody minds.</div>
+  <span class="sr">Only for screen readers, a long sentence that is clipped on purpose</span>
+  <div class="bubble">Message 31: outing times for the week ahead, with the boathouse open late on Thursday evening</div>
+  <div class="viewport"><div class="track"><div class="slide">Featured walk one</div><div class="slide">Featured walk two</div><div class="slide">Featured walk three</div></div></div>
+  <div class="gv" id="gv"><div class="grid">
+    <div>Seed tin set</div><div>Twine dispenser for the shed</div><div>Plant journal</div><div>Garden kneeler</div>
+    <div>Watering can</div><div>Pruning saw</div><div>Bulb planter</div><div>Herb scissors</div>
+  </div></div>
+  <div class="pager"><div class="pages">
+    <div class="page"><div>Week 1: 12 km</div><div>Week 2: 9 km</div><div>Week 3: 14 km</div></div>
+    <div class="page"><div>January: 38 km</div><div>February: 44 km</div><div>March: 51 km</div></div>
+  </div></div>
+  <div class="chat"></div>
+  <div class="rev"><div>Oldest note</div><div>Note 2</div><div>Note 3</div><div>Note 4</div><div>Note 5</div><div>Newest note</div></div>
+  <p>Last line of the page.</p>
+  <script>
+    document.getElementById('gv').scrollLeft = 0;
+    const chat = document.querySelector('.chat');
+    chat.innerHTML = Array.from({ length: 30 }, (_, i) => `<div>Message ${30 - i}: plans for the rowing club on the river</div>`).join('');
+  </script>
+</body></html>

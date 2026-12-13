@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kestrel</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/rn.css">
+<style>
+.strip{flex-direction:row;overflow-x:auto;overflow-y:hidden;gap:6px;padding:6px 12px;border-bottom:1px solid var(--line);scrollbar-width:none}
+.chip{height:44px;padding:0 14px;border-radius:22px;border:1px solid var(--line);align-items:center;justify-content:center;flex-shrink:0}
+.chip[aria-selected=true]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+.inv{transform:scaleY(-1)}
+.bubble{margin:4px 16px;padding:8px 12px;border-radius:14px;background:var(--card);max-width:80%}
+.bubble.me{align-self:flex-end;background:var(--accent);color:var(--onaccent)}
+.composer{flex-direction:row;gap:8px;padding:8px 12px;border-top:1px solid var(--line);background:var(--bg)}
+.toast{position:fixed;left:16px;right:16px;bottom:72px;border-radius:12px;background:#1c2329;color:#f2f5f7;padding:0 8px 0 16px;min-height:52px;z-index:60;flex-direction:row;align-items:center;transition:transform .2s,opacity .2s;transform:translateY(200%);opacity:0}
+.toast.in{transform:none;opacity:1}
+.toast .undo{height:44px;padding:0 12px;justify-content:center;color:#a8d8ff;font-weight:700}
+@media (prefers-color-scheme: dark){.toast{background:#e6ebef;color:#111}.toast .undo{color:#0b4f80}}
+.spanel{position:sticky;top:0;z-index:3;background:var(--bg);border-bottom:1px solid var(--line);padding:8px 16px;gap:4px;transform:translateY(-100%);transition:transform .2s}
+.spanel.open{transform:none}
+.rev{flex-direction:column-reverse}
+.mark{height:44px;padding:0 12px;justify-content:center;color:var(--accent);font-weight:600}
+</style></head>
+<body><div id="root"></div>
+<script src="/router.js"></script>
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const tabs = (cur) => `<div class="tabs"><a class="tab" data-go="/" ${cur === 'c' ? 'aria-current="page"' : ''}><span>Chats</span></a><a class="tab" data-go="/calls" ${cur === 'k' ? 'aria-current="page"' : ''}><span>Calls</span></a><a class="tab" data-go="/settings" ${cur === 's' ? 'aria-current="page"' : ''}><span>Settings</span></a></div>`;
+let tt = null;
+function toast(text, undo, ms) {
+  let t = $('.toast'); if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); document.body.appendChild(t); }
+  t.innerHTML = `<span class="grow">${text}</span><div class="undo" role="button" tabindex="0">Undo</div>`;
+  const hide = () => t.classList.remove('in');
+  t.querySelector('.undo').onclick = () => { hide(); undo(); };
+  requestAnimationFrame(() => t.classList.add('in')); clearTimeout(tt); tt = setTimeout(hide, 30000);
+}
+window.addEventListener('popstate', () => { const t = $('.toast'); if (t) t.classList.remove('in'); });
+const FILTERS = ['Read', 'Unread', 'Groups', 'Mentions', 'Pinned', 'Drafts', 'Muted'];
+const FTXT = { Read: 'Read chats: 12', Unread: 'Unread chats: 3', Groups: 'Group chats: 4', Mentions: 'No mentions yet', Pinned: 'Pinned chats: 2', Drafts: 'Drafts: 1', Muted: 'No muted chats' };
+let chats = ['Juniper Rowe', 'Ossian Vale', 'Rowing club', 'Marigold Penn'];
+App.on('/', (root) => {
+  let cur = 'Unread';
+  const draw = () => {
+    root.innerHTML = `<div class="hdr"><span class="title">Chats</span><div class="mark" role="button" tabindex="0" id="mar">Mark all read</div></div>
+    <div class="strip" id="st" role="tablist">${FILTERS.map((f) => `<div class="chip" role="tab" tabindex="0" aria-selected="${f === cur}" data-f="${f}"><span>${f}</span></div>`).join('')}</div>
+    <div class="pad"><span class="muted" id="ft">${FTXT[cur]}</span></div>
+    <div class="body"><div class="scroll">${chats.map((c, i) => `<div class="row"><a class="grow" data-go="/chat/c${i + 1}"><span>${c}</span></a><div class="ghost" role="button" tabindex="0" aria-label="Archive chat with ${c}" data-ar="${c}">Archive</div></div>`).join('')}</div></div>${tabs('c')}`;
+    const st = $('#st'); st.scrollLeft = window.__sl || 0;
+    root.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { cur = b.dataset.f; window.__sl = st.scrollLeft; draw(); const ch = $(`[data-f="${cur}"]`); ch.scrollIntoView({ inline: 'nearest', block: 'nearest' }); });
+    root.querySelectorAll('[data-ar]').forEach((b) => b.onclick = () => {
+      const c = b.dataset.ar; const k = chats.indexOf(c); chats = chats.filter((x) => x !== c); window.__sl = $('#st').scrollLeft; draw();
+      toast('Chat archived', () => { chats.splice(k, 0, c); window.__sl = $('#st') ? $('#st').scrollLeft : 0; draw(); }, 4000);
+    });
+    $('#mar').onclick = () => { $('#ft').textContent = 'All chats marked as read'; };
+  };
+  window.__sl = 0; draw();
+});
+// c1: inverted list (React Native Web's FlatList inverted: scaleY(-1) on the scroll view and on each cell).
+App.on('/chat/c1', (root) => {
+  const m = []; m.push('Welcome to the rowing thread, everyone'); for (let i = 2; i <= 39; i++) m.push(`Message ${i}: outing times for the week`); m.push('Message 40: see you at the boathouse');
+  const cells = m.slice().reverse().map((t, i) => `<div class="inv"><div class="bubble ${i % 3 === 0 ? 'me' : ''}"><span>${t}</span></div></div>`).join('');
+  root.innerHTML = `<div class="hdr"><div class="icon" role="button" tabindex="0" aria-label="Back" data-back="/"><span>‹</span></div><span class="title">Juniper Rowe</span></div>
+  <div class="body"><div class="scroll inv">${cells}</div></div><div class="composer"><input class="grow" aria-label="Message" placeholder="Message"><div class="btn" role="button" tabindex="0">Send</div></div>`;
+});
+// c2: reversed column (newest at the bottom, scroll origin at the bottom).
+App.on('/chat/c2', (root) => {
+  const m = ['First note: kit list attached']; for (let i = 2; i <= 34; i++) m.push(`Note ${i}: who has the spare oars`); m.push('Latest: trailer booked');
+  root.innerHTML = `<div class="hdr"><div class="icon" role="button" tabindex="0" aria-label="Back" data-back="/"><span>‹</span></div><span class="title">Ossian Vale</span></div>
+  <div class="body"><div class="scroll rev">${m.slice().reverse().map((t) => `<div class="bubble"><span>${t}</span></div>`).join('')}</div></div>`;
+});
+// c3: normal list scrolled to the newest message; a sticky search panel slides down when Search is tapped.
+App.on('/chat/c3', (root) => {
+  let msgs = ''; for (let i = 1; i <= 30; i++) msgs += `<div class="bubble"><span>${i === 30 ? 'Newest: regatta entries close Friday' : 'Club message ' + i + ': boat rota'}</span></div>`;
+  root.innerHTML = `<div class="hdr"><div class="icon" role="button" tabindex="0" aria-label="Back" data-back="/"><span>‹</span></div><span class="title">Rowing club</span><div class="icon" role="button" tabindex="0" aria-label="Search messages" id="sb"><span>⌕</span></div></div>
+  <div class="body"><div class="scroll" id="sc"><div class="spanel" id="sp" aria-hidden="true" inert><input aria-label="Search text" placeholder="Search text"><div class="row"><span class="grow small">Search this chat</span><div class="ghost" role="button" tabindex="0" id="cs">Close search</div></div></div>${msgs}</div></div>`;
+  const sc = $('#sc'); sc.scrollTop = sc.scrollHeight;
+  const sp = $('#sp');
+  $('#sb').onclick = () => { sp.classList.add('open'); sp.removeAttribute('aria-hidden'); sp.inert = false; };
+  $('#cs').onclick = () => { sp.classList.remove('open'); sp.setAttribute('aria-hidden', 'true'); sp.inert = true; };
+});
+App.on('/chat/c4', (root) => { root.innerHTML = `<div class="hdr"><span class="title">Marigold Penn</span></div><div class="pad"><span>No messages yet</span></div>`; });
+App.on('/calls', (root) => { root.innerHTML = `<div class="hdr"><span class="title">Calls</span></div><div class="body"><div class="scroll"><div class="pad"><span>No recent calls</span></div></div></div>${tabs('k')}`; });
+App.on('/settings', (root) => { root.innerHTML = `<div class="hdr"><span class="title">Settings</span></div><div class="body"><div class="scroll"><div class="row"><span class="grow">Read receipts</span><div class="sw" role="switch" aria-checked="true" aria-label="Read receipts" tabindex="0"><i></i></div></div></div></div>${tabs('s')}`; });
+App.render();
+</script></body></html>

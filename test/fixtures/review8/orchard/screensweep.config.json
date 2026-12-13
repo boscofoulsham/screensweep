@@ -1,7 +1,0 @@
-{"routes":["/","/aisle/fruit","/basket","/account"],
- "flows":[
-  {"name":"add three fast","steps":[{"goto":"/aisle/fruit"},{"tap":{"label":"Add Conference pear"}},{"expect":"1 in basket"},{"tap":{"label":"Add Conference pear"}},{"expect":"2 in basket"},{"tap":{"label":"Add Conference pear"}},{"expect":"3 in basket"}]},
-  {"name":"basket sheet","steps":[{"goto":"/"},{"expect":{"text":"Remove all","visible":false}},{"tap":"View basket"},{"expect":"Remove all"},{"expect":"Coffee beans"},{"tap":{"label":"Close basket"}},{"expect":{"text":"Remove all","visible":false}},{"expect":{"text":"Coffee beans","visible":false}}]},
-  {"name":"expired code","steps":[{"goto":"/basket"},{"type":{"target":"Promo code","text":"WINTER"}},{"tap":"Apply"},{"expect":"Code WINTER has expired"},{"expect":"No code applied"},{"expect":"£24.60"}]},
-  {"name":"undo add","steps":[{"goto":"/aisle/fruit"},{"tap":{"label":"Add Blood orange"}},{"expect":"Added Blood orange"},{"tap":"Undo"},{"expect":"0 in basket"}]}
- ]}

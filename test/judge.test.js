@@ -14,11 +14,8 @@ function shot(w = 20, h = 30) {
 }
 
 test('parseJudgeReply keeps well-formed items and tolerates prose around the JSON', () => {
-  const r = parseJudgeReply('Here you go:\n[{"severity":"high","message":"Button text is cut","fix":"Widen it"},{"severity":"weird","message":"x"},{"nope":1}]\nThanks');
-  assert.deepEqual(r, [
-    { severity: 'high', message: 'Button text is cut', fix: 'Widen it' },
-    { severity: 'low', message: 'x', fix: 'Review this screen and fix the problem described.' },
-  ]);
+  const r = parseJudgeReply('Here you go:\n[{"observed":"Button text is cut at the right"},{"message":"x"},{"nope":1}]\nThanks');
+  assert.deepEqual(r, [{ observed: 'Button text is cut at the right' }, { observed: 'x' }]);
   assert.deepEqual(parseJudgeReply('no json here'), []);
   assert.deepEqual(parseJudgeReply('[not json]'), []);
   assert.deepEqual(parseJudgeReply('{"a": [1]}'), []);
@@ -28,7 +25,7 @@ test('judge sends one image + prompt per screen to the Messages API (mocked fetc
   const calls = [];
   const fetchImpl = async (url, init) => {
     calls.push({ url, init });
-    return { ok: true, status: 200, json: async () => ({ content: [{ type: 'text', text: '[{"severity":"medium","message":"Icons are misaligned","fix":"Align the icons"}]' }] }) };
+    return { ok: true, status: 200, json: async () => ({ content: [{ type: 'text', text: '[{"observed":"Icons are misaligned in the top bar"}]' }] }) };
   };
   const config = defaults();
   const screens = [{ screen: '/', path: '/', state: 'light/small/default-text', screenshot: shot() }];
@@ -43,9 +40,11 @@ test('judge sends one image + prompt per screen to the Messages API (mocked fetc
   assert.equal(body.messages[0].content[0].type, 'image');
   assert.equal(body.messages[0].content[0].source.media_type, 'image/png');
   assert.match(body.messages[0].content[1].text, /A overlaps B/);
-  assert.equal(r.issues.length, 1);
-  assert.equal(r.issues[0].check, 'judge');
-  assert.match(r.issues[0].message, /Icons are misaligned \(flagged by claude-sonnet-5-5; may be wrong\)/);
+  assert.match(body.messages[0].content[1].text, /\{"observed": /);
+  assert.equal(r.notes.length, 1, 'what the model sees is a judge note');
+  assert.equal(r.notes[0].kind, 'judge');
+  assert.equal(r.notes[0].severity, undefined);
+  assert.equal(r.notes[0].observed, 'Icons are misaligned in the top bar (seen by claude-sonnet-5-5, which can be wrong)');
 });
 
 test('judge copes with API errors, network failures and oversized screenshots', async () => {
@@ -61,9 +60,9 @@ test('judge copes with API errors, network failures and oversized screenshots', 
     return { ok: false, status: 529, json: async () => ({ error: { message: 'Overloaded' } }) };
   };
   const r = await judgeScreens({ screens, issues: [], config, apiKey: 'k', fetchImpl: flaky });
-  assert.equal(r.issues.length, 0);
-  assert.match(r.notes.join('\n'), /request failed.*ECONNRESET/);
-  assert.match(r.notes.join('\n'), /API returned 529.*Overloaded/);
+  assert.equal(r.notes.length, 0);
+  assert.match(r.messages.join('\n'), /request failed.*ECONNRESET/);
+  assert.match(r.messages.join('\n'), /API returned 529.*Overloaded/);
   let calls = 0;
   const denied = async () => {
     calls++;
@@ -72,7 +71,7 @@ test('judge copes with API errors, network failures and oversized screenshots', 
   await judgeScreens({ screens, issues: [], config, apiKey: 'bad', fetchImpl: denied });
   assert.equal(calls, 1, 'stops after an auth error');
   const big = await judgeScreens({ screens: [{ screen: '/', path: '/', state: 's', screenshot: shot(10, 8001) }], issues: [], config, apiKey: 'k', fetchImpl: denied });
-  assert.match(big.notes[0], /API limit 8000/);
+  assert.match(big.messages[0], /API limit 8000/);
 });
 
 test('pickScreens prefers one screenshot per route in the first state', () => {
@@ -85,6 +84,6 @@ test('pickScreens prefers one screenshot per route in the first state', () => {
 test('a reply cut off at max_tokens is noted instead of silently meaning "nothing found"', async () => {
   const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ stop_reason: 'max_tokens', content: [{ type: 'text', text: '[{"severity":"low","message":"x' }] }) });
   const r = await judgeScreens({ screens: [{ screen: '/', path: '/', state: 's', screenshot: shot() }], issues: [], config: defaults(), apiKey: 'k', fetchImpl });
-  assert.equal(r.issues.length, 0);
-  assert.match(r.notes[0], /cut off at 1024 tokens/);
+  assert.equal(r.notes.length, 0);
+  assert.match(r.messages[0], /cut off at 1024 tokens/);
 });

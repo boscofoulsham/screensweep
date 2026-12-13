@@ -2,8 +2,8 @@ import js from '@eslint/js';
 import globals from 'globals';
 
 export default [
-  // test/fixtures/review3 to review8 hold the round 3 to 8 reviewers' apps, kept as they wrote them.
-  { ignores: ['node_modules/', 'coverage/', '**/.screensweep/', 'screensweep-demo/', 'test/fixtures/review3/', 'test/fixtures/review4/', 'test/fixtures/review5/', 'test/fixtures/review6/', 'test/fixtures/review7/', 'test/fixtures/review8/'] },
+  // test/fixtures/review9 holds the round 9 reviewer's apps, kept as they wrote them (toasts and fonts aside).
+  { ignores: ['node_modules/', 'coverage/', '**/.screensweep/', 'screensweep-demo/', 'test/fixtures/review9/'] },
   js.configs.recommended,
   {
     files: ['**/*.js'],

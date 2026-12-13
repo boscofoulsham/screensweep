@@ -1,8 +1,0 @@
-{"routes":["/","/transactions","/transfer","/transfer/review","/card","/statements"],
- "flows":[
-  {"name":"segmented","steps":[{"goto":"/"},{"tap":"Cards"},{"expect":"Virtual card"},{"tap":"Accounts"},{"expect":"Everyday account"}]},
-  {"name":"show balances","steps":[{"goto":"/"},{"tap":"Show balances"},{"expect":"£2,481.20"},{"tap":"Hide balances"},{"expect":{"text":"£2,481.20","visible":false}}]},
-  {"name":"send money","steps":[{"goto":"/transfer"},{"tap":"Continue"},{"expect":"Enter an amount"},{"type":{"target":"Amount","text":"25.50"}},{"tap":"Continue","navigates":true},{"expect":"Review transfer"},{"tap":"Edit","navigates":true},{"expect":"Send money"},{"tap":"Continue","navigates":true},{"tap":"Send £25.50"},{"expect":"Sent £25.50 to Ana Ribeiro"}]},
-  {"name":"freeze card","steps":[{"goto":"/card"},{"tap":{"role":"switch","name":"Freeze card"}},{"expect":"Card frozen"},{"tap":{"role":"switch","name":"Freeze card"}},{"expect":{"text":"Card frozen","visible":false}}]},
-  {"name":"tabs","steps":[{"goto":"/"},{"tap":"Activity","navigates":true},{"expect":"Monday 1 December"},{"tap":"Home","navigates":true},{"expect":"Good evening, Priya"},{"tap":"Statements","navigates":true},{"expect":"November 2026"},{"tap":{"label":"Back"},"navigates":true},{"expect":"Good evening, Priya"}]}
- ]}

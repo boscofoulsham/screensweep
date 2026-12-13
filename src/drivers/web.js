@@ -4,7 +4,7 @@
 //   https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-setFontSizes
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, pageNow, readTimeline, readIdentity, readChanges, fontsReady, rankTargets, countShown, lastInput, readStep, useCandidate } from '../inpage.js';
+import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, remeasure, readTimeline, readIdentity, fontsReady, tapCandidates, matchState, rememberTap, readStep } from '../inpage.js';
 import { UsageError, sleep } from '../util.js';
 
 const CHROME_CANDIDATES = [
@@ -80,10 +80,8 @@ export function textMatches(target, s) {
 
 // Errors that only mean "the page changed under us" (navigation, a re-render that dropped a handle).
 const STALE = /disposed|not attached|Execution context was destroyed|Target page, context or browser has been closed|Cannot find context|navigat/i;
-const compareScores = (a, b) => {
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
-  return 0;
-};
+const RANK = { now: 0, scroll: 1 };
+const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 
 export class WebDriver {
   constructor(browser, config) {
@@ -181,13 +179,13 @@ export class WebDriver {
       const domQuiet = await page.evaluate(domQuietFor, quiet).catch(() => true);
       const t = page.__ss;
       const netQuiet = t.inflight.size === 0 && Date.now() - t.lastNet >= quiet;
-      const b = await page.evaluate(busyState).catch(() => ({ busy: null, spinner: null }));
-      busy = b.busy;
+      const b = await page.evaluate(busyState).catch(() => ({ busy: null, spinner: null, animating: false }));
+      busy = b.busy || (b.animating ? 'a running CSS animation or transition' : null);
       const spinnerOk = !b.spinner || Date.now() - start >= spinnerTimeout;
       // Every state gets the same minimum time after navigation, so a CSS-only placeholder that
       // causes no DOM churn is not captured in one state and missed in another.
       const longEnough = Date.now() - from >= minWait;
-      if (domQuiet && netQuiet && !b.busy && spinnerOk && longEnough) return { settled: true, busy: null };
+      if (domQuiet && netQuiet && !b.busy && !b.animating && spinnerOk && longEnough) return { settled: true, busy: null };
       await sleep(40);
     }
     return { settled: false, busy };
@@ -209,26 +207,9 @@ export class WebDriver {
     return res ? res.status() : null;
   }
 
-  async now(page) {
-    return page.evaluate(pageNow);
-  }
-
   /** One round trip for a flow step's bookkeeping (see readStep in inpage.js). */
   async stepState(page, opts = {}) {
     return page.evaluate(readStep, opts);
-  }
-
-  /** When the current document's load event finished (page clock), or null. */
-  async loadTime(page) {
-    return page.evaluate(() => {
-      const n = performance.getEntriesByType('navigation')[0];
-      return n && n.loadEventEnd > 0 ? Math.round(performance.timeOrigin + n.loadEventEnd) : null;
-    });
-  }
-
-  /** When the page last received real input (page clock), or 0. */
-  async inputTime(page) {
-    return page.evaluate(lastInput);
   }
 
   async timeline(page) {
@@ -239,159 +220,145 @@ export class WebDriver {
     return page.evaluate(readIdentity);
   }
 
-  /** {changes, docId, path}: a count of DOM changes other than inline styles (see timelineInit). */
-  async changes(page) {
-    return page.evaluate(readChanges);
-  }
-
-  /** What covers a target now (after Playwright scrolled it into view), from the in-page hit test. */
-  async coverOf(loc) {
-    const r = await loc.evaluateAll(rankTargets).catch(() => []);
-    return r.find((x) => x && x.coveredBy)?.coveredBy ?? null;
-  }
-
   async snapshot(page) {
     return page.evaluate(collectSnapshot);
   }
 
+  /** What moved since the last snapshot (see remeasure in inpage.js). */
+  async remeasure(page) {
+    return page.evaluate(remeasure).catch(() => null);
+  }
+
+  /** The whole page, for the screen's checks, crops and the visual baseline. */
   async screenshot(page) {
     return page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' });
   }
 
+  /** The screen as it is now, for evidence in notes. Animations are left running: this must not change the page. */
+  async viewShot(page) {
+    return page.screenshot({ fullPage: false, caret: 'hide' }).catch(() => null);
+  }
+
   /**
-   * Resolve a flow target to a Playwright locator, or null.
-   * Every match is ranked in the page (rankTargets): matches inside `inert`, `aria-hidden` or `hidden`
-   * subtrees are skipped; then the best is one on screen and on top at its centre, then one reachable by
-   * scrolling, then a covered one, then one parked off-screen to the side. Ties go to the more exact
-   * candidate (exact text before substring), then to a control over plain text, then to document order.
-   * `page.__ss.lastLocate` keeps what was found out about the chosen match (what covers it, if anything).
+   * The Playwright locators a target can match, in order of preference: testID, role (+ name), label,
+   * placeholder, selector, a field name (label, placeholder or testID), then text: exact text first, then the
+   * target's `match` (default: whole words, case-sensitive; "substring": anywhere, any case; "exact": only the
+   * first set).
    */
-  async locate(page, target, { prep = false } = {}) {
-    const candidates = [];
-    if (target.testID) candidates.push(page.getByTestId(target.testID));
-    if (target.role) candidates.push(page.getByRole(target.role, target.name ? { name: target.name, exact: target.exact ?? false } : {}));
-    if (target.label) candidates.push(page.getByLabel(target.label, { exact: target.exact ?? false }));
-    if (target.placeholder) candidates.push(page.getByPlaceholder(target.placeholder, { exact: target.exact ?? false }));
-    if (target.selector) candidates.push(page.locator(target.selector));
-    if (target.field) {
-      candidates.push(page.getByLabel(target.field), page.getByPlaceholder(target.field), page.getByTestId(target.field));
-    }
-    let exactAt = -1;
+  candidates(page, target) {
+    const sets = [];
+    if (target.testID) sets.push(page.getByTestId(target.testID));
+    if (target.role) sets.push(page.getByRole(target.role, target.name ? { name: target.name, exact: target.exact ?? false } : {}));
+    if (target.label) sets.push(page.getByLabel(target.label, { exact: target.exact ?? false }));
+    if (target.placeholder) sets.push(page.getByPlaceholder(target.placeholder, { exact: target.exact ?? false }));
+    if (target.selector) sets.push(page.locator(target.selector));
+    if (target.field) sets.push(page.getByLabel(target.field), page.getByPlaceholder(target.field), page.getByTestId(target.field));
     if (target.text) {
-      if (target.exact !== false) {
-        exactAt = candidates.length;
-        candidates.push(page.getByText(target.text, { exact: true }));
-      }
-      if (target.exact !== true) candidates.push(page.getByText(target.text));
+      const mode = target.match || 'word';
+      sets.push(page.getByText(target.text, { exact: true }));
+      if (mode === 'word') sets.push(page.getByText(wordRegExp(target.text)));
+      if (mode === 'substring') sets.push(page.getByText(target.text));
     }
-    let best = null;
+    return sets;
+  }
+
+  /**
+   * Pick the element a tap (or type) goes to, now. The first set of candidates (see candidates()) with a match a
+   * person can see wins; within it, a match on the screen now beats one reachable by scrolling, a control beats
+   * plain text, then document order. Matches inside inert, hidden or aria-hidden content never count.
+   * Returns {handle} or {handle: null, hidden, present}.
+   */
+  async pick(page, target) {
     let hidden = 0;
-    let last = -1;
-    for (let ci = 0; ci < candidates.length; ci++) {
-      const v = candidates[ci].filter({ visible: true });
-      let ranked;
+    let present = 0;
+    for (const set of this.candidates(page, target)) {
+      let handles;
       try {
-        ranked = await v.evaluateAll(rankTargets, prep ? ci : null);
-        last = ci;
+        handles = await set.elementHandles();
       } catch (e) {
         if (!STALE.test(e.message)) throw e;
-        continue; // the page navigated while we looked: try again on the next poll
+        continue;
       }
+      if (!handles.length) continue;
+      let ranked;
+      try {
+        ranked = await page.evaluate(tapCandidates, handles);
+      } catch (e) {
+        if (!STALE.test(e.message)) throw e;
+        continue;
+      }
+      present += ranked.length;
+      let best = null;
       for (const r of ranked) {
-        if (r.skip) {
-          hidden++;
-          continue;
-        }
-        // An exact text match anywhere it can be reached (on the screen, or by scrolling, a horizontal tab strip
-        // included) beats a partial match on the screen ("All" is not the "Walls" tab); only a match parked
-        // off the screen (tier 3) ranks after the others.
-        const score = target.text ? [r.tier === 3 ? 1 : 0, ci, r.tier, r.interactive ? 0 : 1, r.index] : [r.tier, ci, r.interactive ? 0 : 1, r.index];
-        if (!best || compareScores(score, best.score) < 0) best = { score, loc: v.nth(r.index), info: r, ci };
+        if (r.state === 'hidden') hidden++;
+        if (!(r.state in RANK)) continue;
+        const score = [RANK[r.state], r.interactive ? 0 : 1, r.index];
+        if (!best || compare(score, best.score) < 0) best = { score, r };
       }
-      // An exact match that can be reached is the one: no need to look for partial ones.
-      if (ci === exactAt && best && best.info.tier !== 3) break;
+      if (best) {
+        for (const h of handles) if (h !== handles[best.r.index]) h.dispose().catch(() => {});
+        return { handle: handles[best.r.index] };
+      }
+      for (const h of handles) h.dispose().catch(() => {});
     }
-    if (page.__ss) page.__ss.lastLocate = best ? best.info : { hidden };
-    if (prep && best) {
-      // rankTargets remembered the best match of each set it looked at; the last one looked at is the tapped one
-      // unless the best came from an earlier set (rare: a target with several kinds of selector).
-      if (best.ci !== last) await page.evaluate(useCandidate, best.ci).catch(() => {});
-      best.loc.__prep = best.info.prep || null;
-    }
-    return best ? best.loc : null;
+    return { handle: null, hidden, present };
   }
 
-  async waitForTarget(page, target, timeout, opts) {
+  /** Wait up to `timeout` ms for pick() to find something (polling every 100 ms). */
+  async waitForTarget(page, target, timeout) {
     const end = Date.now() + timeout;
     for (;;) {
-      const loc = await this.locate(page, target, opts);
-      if (loc || Date.now() > end) return loc;
-      await sleep(40);
+      const r = await this.pick(page, target);
+      if (r.handle || Date.now() >= end) return r;
+      await sleep(100);
     }
   }
 
   /**
-   * For `expect`: is the target visible? Text targets match by `target.match`:
-   * "word" (default: case-sensitive, whole words, anywhere in an element's text), "exact" (the
-   * element's whole text, whitespace normalised) or "substring" (case-insensitive, anywhere).
-   * Text inside the control the flow last tapped does not count if that control already showed it
-   * before the tap (a "Set vegetarian" button must not satisfy an expect for "vegetarian"); text the
-   * control gained because of the tap ("Follow" → "Following", "✓ Correct" in the chosen answer) counts.
+   * Tap an element found by pick(), with Playwright's own checks (visible, stable, enabled, receives the tap),
+   * within `timeout` ms. Remembers the control and its text first (see matchState in inpage.js).
    */
-  async isVisible(page, target) {
-    return (await this.visibility(page, target)).visible;
+  async tap(page, handle, timeout) {
+    const r = await page.evaluate(rememberTap, handle).catch(() => ({ texts: [], native: false }));
+    page.__ss.lastTappedBefore = r.texts;
+    page.__ss.lastTappedText = r.texts[0] || '';
+    page.__ss.lastTappedNative = r.native;
+    await handle.tap({ timeout: Math.max(1, timeout) });
   }
 
   /**
-   * {visible, onlyTapped}: `onlyTapped` is true when the text is not visible only because every match is
-   * inside the just-tapped control, which showed that text before the tap (see isVisible).
+   * For `expect`: {visible, onlyTapped, present}. Visible: some match of the target can be seen by a person now
+   * (window.__ss.lib.seeable is 'now' or 'scroll'; README "What visible means"). Text inside the control the
+   * flow last tapped does not count when that control already showed the text before the tap; `onlyTapped` says
+   * that was the only place it was. `present`: matches in the page at all, seen or not.
    */
   async visibility(page, target) {
-    if (!target.text) {
-      const loc = await this.locate(page, target);
-      if (!loc) return { visible: false, onlyTapped: false };
-      const r = await loc.evaluateAll(countShown, null).catch((e) => {
-        if (!STALE.test(e.message)) throw e;
-        return { all: 0, present: 0 };
-      });
-      return { visible: r.all > 0, onlyTapped: false, offScreen: r.all === 0 && r.present > 0 };
-    }
-    const mode = target.match || 'word';
-    let loc;
-    if (mode === 'exact') loc = page.getByText(target.text, { exact: true });
-    else if (mode === 'substring') loc = page.getByText(target.text);
-    else loc = page.getByText(wordRegExp(target.text));
+    let sets = this.candidates(page, target);
+    // Text targets: the target's own match mode only (an exact match is also a word match).
+    if (target.text && !target.testID && !target.role && !target.label && !target.placeholder && !target.selector) sets = sets.slice(-1);
     const before = page.__ss.lastTappedBefore || [];
-    // The tapped control is remembered inside the page (a new document forgets it by itself).
-    let r;
-    try {
-      r = await loc.filter({ visible: true }).evaluateAll(countShown, before.some((t) => textMatches(target, t)));
-    } catch (e) {
-      // The page navigated while we looked: not visible yet (the next poll looks again).
-      if (!STALE.test(e.message)) throw e;
-      return { visible: false, onlyTapped: false, offScreen: false };
+    const tapped = Boolean(target.text) && before.some((t) => textMatches(target, t));
+    let shown = 0;
+    let inside = 0;
+    let present = 0;
+    let why = null;
+    for (const set of sets) {
+      try {
+        const r = await set.evaluateAll(matchState, tapped);
+        shown += r.shown;
+        inside += r.inside;
+        present += r.present;
+        why = why || r.why;
+      } catch (e) {
+        if (!STALE.test(e.message)) throw e;
+      }
+      if (shown) break;
     }
-    const n = r.all - r.inside;
-    // `offScreen`: rendered in the page, but not on the screen (parked off it, clipped away, covered).
-    return { visible: n > 0, onlyTapped: n === 0 && r.inside > 0, offScreen: r.all === 0 && r.present > 0 };
+    return { visible: shown > 0, onlyTapped: shown === 0 && inside > 0, present, why };
   }
 
-  /**
-   * Remember the control a flow is about to tap and the text it shows before the tap (see isVisible).
-   * `lastTappedText` is its label, so the timeline can treat the label changing as button feedback.
-   */
-  /**
-   * Tap a target found with locate(…, {prep: true}). When it was on the screen, still, enabled and on top at its
-   * centre (checked by rankTargets in the same call, which also remembered it for visibility()), the tap is sent
-   * straight there; otherwise Playwright's tap waits for it to be actionable (scrolling it into view first).
-   */
-  async tap(page, loc, timeout) {
-    const info = loc.__prep || null;
-    page.__ss.lastTappedBefore = info ? info.texts : [];
-    page.__ss.lastTappedText = info ? info.texts[0] || '' : '';
-    page.__ss.lastTappedNative = info ? info.native : false;
-    if (info && info.ok) await page.touchscreen.tap(info.x, info.y);
-    else await loc.tap({ timeout });
+  async isVisible(page, target) {
+    return (await this.visibility(page, target)).visible;
   }
 
   async close() {

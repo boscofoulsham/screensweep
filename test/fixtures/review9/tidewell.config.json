@@ -1,0 +1,9 @@
+{"routes":["/","/history","/cards","/settings","/booking"],
+ "flows":[
+  {"name":"restored history","steps":[{"goto":"/history"},{"expect":"January swim 1: 22 lengths"},{"expect":"May swim 3: 26 lengths"},{"expect":"June swim 5: 30 lengths"}]},
+  {"name":"collapsing header","steps":[{"goto":"/"},{"expect":"Good morning, Ash"},{"expect":"Pool session 18"}]},
+  {"name":"email receipts","steps":[{"goto":"/settings"},{"tap":{"label":"Email receipts"}},{"expect":"Saved","transient":true},{"expect":"Email receipts: on"}]},
+  {"name":"late slot","steps":[{"goto":"/booking"},{"tap":"18:00"},{"expect":"That slot just went. Pick another time."},{"expect":"No booking yet"}]},
+  {"name":"early slot","steps":[{"goto":"/booking"},{"tap":"07:00"},{"expect":"Booked for 07:00"},{"tap":"Confirm booking"}]},
+  {"name":"remove card undo","steps":[{"goto":"/cards"},{"tap":{"label":"Remove Club card"}},{"expect":"Card removed"},{"tap":"Undo"},{"expect":{"label":"Remove Club card"}}]}
+ ]}

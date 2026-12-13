@@ -1,8 +1,0 @@
-{"routes":["/","/spot/s1","/spot/s2","/log","/log/new","/settings","/about"],
- "flows":[
-  {"name":"expand spots","steps":[{"goto":"/"},{"tap":{"label":"Show more spots"}},{"expect":"Kelpie Cove"},{"tap":"Kelpie Cove","navigates":true},{"expect":"Water quality: good"}]},
-  {"name":"drawer to settings","steps":[{"goto":"/"},{"expect":{"text":"About these spots","visible":false}},{"tap":{"label":"Open menu"}},{"tap":"Settings","navigates":true},{"expect":"Units"},{"tap":{"label":"Back"},"navigates":true},{"expect":"Nearby spots"}]},
-  {"name":"quality report","steps":[{"goto":"/spot/s2"},{"tap":"Water quality report"},{"expect":"Sampled by volunteers on Saturday morning at low water."},{"tap":"Close"},{"expect":{"text":"Bacteria","visible":false}},{"expect":"Water quality: good"}]},
-  {"name":"log a swim","steps":[{"goto":"/log"},{"tap":{"label":"Log a swim"},"navigates":true},{"type":{"target":"Minutes in the water","text":"25"}},{"type":{"target":"Notes","text":"Calm and clear"}},{"tap":"Save swim"},{"expect":{"text":"Swim saved","transient":true}},{"expect":"25 min · Calm and clear"}]},
-  {"name":"tides","steps":[{"goto":"/spot/s1"},{"expect":"Sun 14:05"},{"expect":"Entry is by the slipway."}]}
- ]}

@@ -1,0 +1,8 @@
+{"routes":["/","/chat/c1","/chat/c2","/chat/c3","/calls","/settings"],
+ "flows":[
+  {"name":"oldest in inverted list","steps":[{"goto":"/chat/c1"},{"expect":"Message 40: see you at the boathouse"},{"expect":"Welcome to the rowing thread, everyone"}]},
+  {"name":"oldest in reversed column","steps":[{"goto":"/chat/c2"},{"expect":"Latest: trailer booked"},{"expect":"First note: kit list attached"}]},
+  {"name":"chat search","steps":[{"goto":"/chat/c3"},{"expect":"Newest: regatta entries close Friday"},{"expect":{"text":"Search this chat","visible":false}},{"tap":{"label":"Search messages"}},{"expect":"Search this chat"},{"tap":"Close search"},{"expect":{"text":"Search this chat","visible":false}}]},
+  {"name":"filter strip exact","steps":[{"goto":"/"},{"tap":"Muted"},{"expect":"No muted chats"},{"tap":"Read"},{"expect":"Read chats: 12"},{"tap":"Drafts"},{"expect":"Drafts: 1"}]},
+  {"name":"archive undo","steps":[{"goto":"/"},{"tap":{"label":"Archive chat with Ossian Vale"}},{"expect":"Chat archived"},{"tap":"Undo"},{"expect":{"label":"Archive chat with Ossian Vale"}}]}
+ ]}

@@ -1,5 +1,0 @@
-{"routes":["/","/activity","/streak","/workout"],
- "flows":[
-  {"name":"pause workout","steps":[{"goto":"/workout"},{"tap":"Pause"},{"expect":"Resume"},{"tap":"Resume"},{"expect":"Pause"}]},
-  {"name":"tabs","steps":[{"goto":"/"},{"tap":"Trends","navigates":true},{"expect":"Active minutes"},{"tap":"Streak","navigates":true},{"expect":"day streak"},{"tap":"Today","navigates":true},{"expect":"Heart rate zones"}]}
- ]}

@@ -1,7 +1,0 @@
-{"routes":["/feed","/deals","/orders","/address","/settings","/cart","/inbox","/checkout","/filters","/help","/order/42","/promo"],
- "flows":[
-  {"name":"order updates toggle","steps":[{"goto":"/settings"},{"tap":{"label":"Order updates"}},{"expect":"Order updates: On"}]},
-  {"name":"delivery then checkout","steps":[{"goto":"/cart"},{"tap":"Delivery options"},{"tap":"Standard (2–3 days)"},{"expect":"Standard delivery: £3.49"},{"tap":"Checkout"},{"expect":"Order placed"}]},
-  {"name":"mark all read","steps":[{"goto":"/inbox"},{"expect":"3 unread messages"},{"tap":"Mark all as read"},{"expect":"No unread messages"}]},
-  {"name":"order deep link back","steps":[{"goto":"/order/42"},{"expect":"Order #42"},{"tap":"Back to orders","navigates":true},{"expect":"Your orders"}]}
- ]}

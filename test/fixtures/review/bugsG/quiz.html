@@ -1,8 +1,0 @@
-<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon href="data:,"><title>Quiz</title><link rel=stylesheet href=/base.css></head><body><header class=top><h1>Quiz</h1></header>
-<style>.ans{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:48px;margin:8px 0;padding:0 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--fg);font:inherit}</style>
-<main><p>What is the capital of France?</p>
-<button class="ans" data-a="Lyon">Lyon</button>
-<button class="ans" data-a="Paris">Paris <span data-testid="tick" aria-label="correct">✓</span></button>
-<button class="ans" data-a="Nice">Nice</button>
-<p id="res" aria-live="polite"></p></main>
-<script>document.querySelectorAll('.ans').forEach(b=>b.onclick=()=>{document.getElementById('res').textContent=b.dataset.a==='Paris'?'Correct!':'Not quite'});</script></body></html>

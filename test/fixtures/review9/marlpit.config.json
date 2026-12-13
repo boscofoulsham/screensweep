@@ -1,0 +1,9 @@
+{"routes":["/","/plants","/basket"],
+ "flows":[
+  {"name":"gift ideas next","steps":[{"goto":"/"},{"expect":"Gift card £20"},{"expect":{"text":"Plant journal","visible":false}},{"tap":"Next gift ideas"},{"tap":"Next gift ideas"},{"expect":"Plant journal"}]},
+  {"name":"bestsellers next","steps":[{"goto":"/"},{"expect":{"text":"Jade plant","visible":false}},{"tap":{"label":"Next bestsellers"}},{"tap":{"label":"Next bestsellers"}},{"expect":"Jade plant"}]},
+  {"name":"ferns chip","steps":[{"goto":"/plants"},{"tap":"Ferns"},{"expect":"Showing: Ferns & mosses"},{"tap":"Sale"},{"expect":"Showing: Sale"},{"tap":"All"},{"expect":"Showing: All"}]},
+  {"name":"notify rollback","steps":[{"goto":"/"},{"tap":"Notify me"},{"expect":"This plant is no longer stocked, so we cannot notify you."},{"expect":{"text":"We'll email you","visible":false}}]},
+  {"name":"qty rollback","steps":[{"goto":"/basket"},{"tap":{"label":"Add one Fern trio"}},{"expect":"Only 2 left in stock"},{"expect":"Qty 2"}]},
+  {"name":"remove undo","steps":[{"goto":"/basket"},{"tap":{"label":"Remove Snake plant"}},{"expect":"Removed Snake plant"},{"tap":"Undo"},{"expect":{"label":"Remove Snake plant"}}]}
+ ]}

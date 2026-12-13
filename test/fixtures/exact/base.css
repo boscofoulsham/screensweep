@@ -1,0 +1,6 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #ffffff; color: #111111; font-family: "DejaVu Sans", Arial, sans-serif; font-size: 16px; line-height: 22px; }
+body { padding: 16px; }
+h1 { font-size: 22px; line-height: 28px; margin: 0 0 12px; }
+p { margin: 8px 0; }
+button { font: inherit; min-height: 44px; min-width: 44px; padding: 8px 14px; border: 1px solid #888; border-radius: 8px; background: #f2f2f2; color: #111; }

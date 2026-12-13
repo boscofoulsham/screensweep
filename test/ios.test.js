@@ -106,8 +106,13 @@ test('image flicker (A→B→A across captures) and visual diff against a baseli
   writePng(path.join(out, 'baseline', 'index__light-small-default-text.png'), png([0, 128, 0]));
   const driver = new IosDriver({ exec, platform: 'darwin' });
   const r = await sweepIos({ config, routes: ['/'], states: buildStates({ filter: ['light/small/default-text'] }), outDir: out, driver, wait: async () => {} });
-  assert.deepEqual(r.issues.map((i) => i.check).sort(), ['flicker', 'visual-diff']);
-  assert.match(r.issues.find((i) => i.check === 'flicker').message, /frames 1 → 2 → 3/);
+  // visual-diff is an exact check (an issue); image flicker needs judging (a note with the three frames).
+  assert.deepEqual(r.issues.map((i) => i.check), ['visual-diff']);
+  assert.equal(r.notes.length, 1);
+  assert.equal(r.notes[0].kind, 'flicker');
+  assert.match(r.notes[0].observed, /frames 1 → 2 → 3/);
+  assert.equal(r.notes[0].severity, undefined);
+  assert.ok(fs.existsSync(r.notes[0].evidence.during));
   assert.equal(imageFlicker([png([1, 1, 1]), png([1, 1, 1])]).length, 0);
 });
 

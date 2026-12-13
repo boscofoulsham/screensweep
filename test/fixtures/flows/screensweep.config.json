@@ -1,0 +1,186 @@
+{
+  "routes": [
+    "/"
+  ],
+  "stepTimeout": 2000,
+  "flicker": {
+    "maxFlashMs": 5000
+  },
+  "flows": [
+    {
+      "name": "inverted list",
+      "steps": [
+        {
+          "goto": "/chat.html"
+        },
+        {
+          "expect": "Message 40: outing times for the week"
+        },
+        {
+          "expect": "Welcome to the rowing thread, everyone"
+        },
+        {
+          "expect": "First note in the log"
+        },
+        {
+          "expect": "Log line 21"
+        }
+      ]
+    },
+    {
+      "name": "panels",
+      "steps": [
+        {
+          "goto": "/panels.html"
+        },
+        {
+          "expect": {
+            "text": "Find in this chat",
+            "visible": false
+          }
+        },
+        {
+          "expect": "January"
+        },
+        {
+          "expect": "April swim 6: 20 lengths"
+        },
+        {
+          "tap": "Search messages"
+        },
+        {
+          "expect": "Search this chat"
+        }
+      ]
+    },
+    {
+      "name": "exact chip",
+      "steps": [
+        {
+          "goto": "/taps.html"
+        },
+        {
+          "tap": "Read"
+        },
+        {
+          "expect": "Showing: Read"
+        }
+      ]
+    },
+    {
+      "name": "toast undo",
+      "steps": [
+        {
+          "goto": "/taps.html"
+        },
+        {
+          "tap": "Remove Bean poles"
+        },
+        {
+          "expect": "Removed Bean poles"
+        },
+        {
+          "tap": "Undo"
+        },
+        {
+          "expect": "Remove Bean poles"
+        }
+      ]
+    },
+    {
+      "name": "covered tap",
+      "steps": [
+        {
+          "goto": "/taps.html"
+        },
+        {
+          "tap": "Archive"
+        }
+      ]
+    },
+    {
+      "name": "missing tap",
+      "steps": [
+        {
+          "goto": "/taps.html"
+        },
+        {
+          "tap": "Delete everything"
+        }
+      ]
+    },
+    {
+      "name": "goes nowhere",
+      "steps": [
+        {
+          "goto": "/taps.html"
+        },
+        {
+          "tap": "Next page",
+          "navigates": true
+        }
+      ]
+    },
+    {
+      "name": "silent rollback",
+      "steps": [
+        {
+          "goto": "/timing.html"
+        },
+        {
+          "tap": "I'm going"
+        },
+        {
+          "wait": 6000
+        }
+      ]
+    },
+    {
+      "name": "rollback with alert",
+      "steps": [
+        {
+          "goto": "/timing.html"
+        },
+        {
+          "tap": "Book 18:00"
+        },
+        {
+          "wait": 6000
+        },
+        {
+          "expect": "That slot just went. Pick another time."
+        }
+      ]
+    },
+    {
+      "name": "offer flash",
+      "steps": [
+        {
+          "goto": "/timing.html"
+        },
+        {
+          "tap": "Show offer"
+        },
+        {
+          "expect": "Offer: two for one on seed packets",
+          "transient": true
+        }
+      ]
+    },
+    {
+      "name": "draft watch",
+      "steps": [
+        {
+          "goto": "/timing.html"
+        },
+        {
+          "tap": "Keep draft"
+        },
+        {
+          "expect": "Draft kept",
+          "watch": 15000
+        }
+      ]
+    }
+  ]
+}

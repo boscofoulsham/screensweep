@@ -1,0 +1,8 @@
+{"routes":["/","/plan","/log","/stats"],
+ "flows":[
+  {"name":"week 1 chip","steps":[{"goto":"/plan"},{"expect":"Week 12: recovery"},{"tap":"Week 1"},{"expect":"Week 1: base building"},{"tap":"Week 11"},{"expect":"Week 11: race week"}]},
+  {"name":"more quick workouts","steps":[{"goto":"/"},{"expect":{"text":"Long walk","visible":false}},{"tap":{"label":"More quick workouts"}},{"expect":"Long walk"}]},
+  {"name":"delete set undo","steps":[{"goto":"/log"},{"tap":{"label":"Delete Bench 5 × 5"}},{"expect":"Set deleted"},{"tap":"Undo"},{"expect":"Bench 5 × 5"}]},
+  {"name":"log set","steps":[{"goto":"/log"},{"tap":{"label":"Log a set"}},{"expect":"Deadlift 3 × 5"},{"expect":"Sets today: 4"}]},
+  {"name":"month tab","steps":[{"goto":"/stats"},{"tap":"Month"},{"expect":"Monthly distance: 42 km"},{"expect":{"text":"Weekly distance: 18 km","visible":false}},{"tap":"Year"},{"expect":"Yearly distance: 512 km"}]}
+ ]}

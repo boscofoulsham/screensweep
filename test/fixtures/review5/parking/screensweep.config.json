@@ -1,6 +1,0 @@
-{"routes":["/","/pay","/sessions","/vehicles","/carpark/3"],
- "flows":[
-  {"name":"pay with validation","steps":[{"goto":"/"},{"tap":"Park here","navigates":true},{"expect":"Test Road Multi-storey"},{"tap":"Start parking"},{"expect":"Enter a registration like AB12 CDE"},{"type":{"target":"Vehicle registration","text":"ab12cde"}},{"tap":{"label":"More time"}},{"expect":"2 hours"},{"expect":"£4.80"},{"tap":"Start parking","navigates":true},{"expect":"AB12 CDE"},{"expect":{"text":"Parking started for AB12 CDE","transient":true}}]},
-  {"name":"car park from carousel","steps":[{"goto":"/"},{"tap":"Harbourside Surface Car Park","navigates":true},{"expect":"Tariffs"},{"tap":{"label":"Back"},"navigates":true},{"expect":"Nearby car parks"}]},
-  {"name":"extend session","steps":[{"goto":"/sessions"},{"tap":"Extend"},{"expect":"Extend KX71 ROA"},{"tap":"Add 30 minutes"},{"expect":"Extended by 30 min"}]}
- ]}

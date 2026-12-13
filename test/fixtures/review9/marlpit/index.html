@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marlpit</title><link rel="icon" href="data:,">
+<style>
+:root{--bg:#fbfaf6;--fg:#1a1d17;--muted:#4d5447;--card:#eef0e8;--line:#d8dccf;--accent:#2f5d2a;--on:#fff}
+@media (prefers-color-scheme: dark){:root{--bg:#121410;--fg:#eef1ea;--muted:#b6bdae;--card:#1f241c;--line:#323a2d;--accent:#a6d49a;--on:#0f1a0c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/21px system-ui,sans-serif;padding:56px 0 64px}
+header{position:fixed;top:0;left:0;right:0;height:56px;display:flex;align-items:center;padding:0 16px;background:var(--bg);border-bottom:1px solid var(--line);z-index:20}
+header h1{font-size:19px;margin:0;flex:1}
+nav{position:fixed;bottom:0;left:0;right:0;height:64px;display:flex;background:var(--bg);border-top:1px solid var(--line);z-index:20}
+nav a{flex:1;display:flex;align-items:center;justify-content:center;color:inherit;text-decoration:none;font-size:13px}
+nav a[aria-current=page]{font-weight:700;color:var(--accent)}
+section{padding:12px 16px}
+h2{font-size:17px;margin:0 0 8px}
+button{font:inherit;min-height:44px;min-width:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:0 14px;cursor:pointer}
+button.primary{background:var(--accent);color:var(--on);border-color:var(--accent)}
+.cview{overflow:hidden;margin:0 16px}
+.ctrack{display:flex;flex-direction:column;flex-wrap:wrap;height:180px;gap:8px;align-content:flex-start;transition:transform .25s}
+.ctrack .s{width:44%;height:86px;background:var(--card);border-radius:12px;padding:8px 10px}
+.gview{overflow:hidden;margin:0 16px}
+.gtrack{display:grid;grid-template-rows:repeat(2,auto);grid-auto-flow:column;grid-auto-columns:46%;gap:8px}
+.gtrack .s{background:var(--card);border-radius:12px;padding:8px 10px;min-height:70px}
+.strip{position:sticky;top:56px;z-index:5;background:var(--bg);display:flex;gap:6px;overflow-x:auto;padding:6px 16px;border-bottom:1px solid var(--line);scrollbar-width:none}
+.strip button{flex-shrink:0;border-radius:22px}
+.strip button[aria-pressed=true]{background:var(--accent);color:var(--on)}
+.feat{overflow:hidden;margin:0 16px}
+.ftrack{display:flex;gap:8px;transition:transform .25s}
+.ftrack .s{flex:0 0 100%;background:var(--card);border-radius:12px;padding:16px;min-height:90px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.grid div{background:var(--card);border-radius:10px;padding:10px;min-height:60px}
+.row{display:flex;align-items:center;gap:10px;min-height:56px;border-bottom:1px solid var(--line)}
+.grow{flex:1;min-width:0}
+.err{color:#8a1f0e}
+@media (prefers-color-scheme: dark){.err{color:#ffb4a0}}
+.toast{position:fixed;top:64px;left:16px;right:16px;display:flex;align-items:center;gap:8px;padding:4px 8px 4px 16px;border-radius:12px;background:#20251d;color:#f3f5f0;z-index:30;transform:translateY(-200%);transition:transform .2s}
+.toast.in{transform:none}
+.toast button{background:transparent;border:0;color:#b9e3ad;font-weight:700}
+@media (prefers-color-scheme: dark){.toast{background:#e8ece4;color:#111}.toast button{color:#24521d}}
+</style></head>
+<body><header><h1 id="ttl">Marlpit</h1></header><main id="root"></main>
+<nav><a href="/" data-go="/" id="n1">Home</a><a href="/plants" data-go="/plants" id="n2">Plants</a><a href="/basket" data-go="/basket" id="n3">Basket (2)</a></nav>
+<script src="/router.js"></script>
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const cur = (id) => { document.querySelectorAll('nav a').forEach((a) => a.removeAttribute('aria-current')); $(id).setAttribute('aria-current', 'page'); };
+let tt = null;
+function toast(text, undo) {
+  let t = $('.toast'); if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+  t.innerHTML = `<span class="grow">${text}</span><button>Undo</button>`;
+  const hide = () => t.classList.remove('in'); t.querySelector('button').onclick = () => { hide(); undo(); };
+  requestAnimationFrame(() => t.classList.add('in')); clearTimeout(tt); tt = setTimeout(hide, 30000);
+}
+App.on('/', (root) => {
+  cur('#n1'); $('#ttl').textContent = 'Marlpit';
+  const best = ['Snake plant', 'Peace lily', 'Spider plant', 'Rubber plant', 'Prayer plant', 'Parlour palm', 'Jade plant', 'String of hearts'];
+  const gifts = ['Gift card £20', 'Mister bottle', 'Brass trowel', 'Linen apron', 'Seed tin set', 'Pot feet trio', 'Plant journal', 'Twine dispenser'];
+  let cols = 0, gi = 0;
+  root.innerHTML = `<section><h2>Bestsellers</h2></section><div class="cview"><div class="ctrack" id="ct">${best.map((b, i) => `<div class="s"><strong>${b}</strong><div>£${12 + i}.00</div></div>`).join('')}</div></div>
+  <section style="display:flex;gap:8px"><button aria-label="Previous bestsellers" id="cp">‹</button><button aria-label="Next bestsellers" id="cn">›</button></section>
+  <section><h2>Gift ideas</h2></section><div class="gview" id="gv"><div class="gtrack">${gifts.map((g) => `<div class="s"><strong>${g}</strong></div>`).join('')}</div></div>
+  <section><button aria-label="Next gift ideas" id="gn">Next gift ideas</button></section>
+  <section><h2>Out of stock</h2><div class="row"><span class="grow">Bird of paradise</span><span id="nm" class="muted"></span><button id="notify">Notify me</button></div><div id="na" role="alert" class="err"></div></section>
+  <section><div class="grid">${['Watering', 'Repotting', 'Light', 'Pests'].map((x) => `<div><strong>${x}</strong><div>Care guide</div></div>`).join('')}</div></section>`;
+  const ct = $('#ct');
+  $('#cn').onclick = () => { cols = Math.min(cols + 1, 2); ct.style.transform = `translateX(calc(${-cols} * (44% + 8px)))`; };
+  $('#cp').onclick = () => { cols = Math.max(cols - 1, 0); ct.style.transform = cols ? `translateX(calc(${-cols} * (44% + 8px)))` : ''; };
+  const gv = $('#gv');
+  $('#gn').onclick = () => { gi = Math.min(gi + 2, 4); gv.scrollLeft = gi * (gv.clientWidth * 0.46 + 8); };
+  $('#notify').onclick = () => {
+    $('#nm').textContent = "We'll email you"; $('#notify').textContent = 'Notify me ✓';
+    App.later(() => { $('#nm').textContent = ''; $('#notify').textContent = 'Notify me'; $('#na').textContent = 'This plant is no longer stocked, so we cannot notify you.'; }, 800);
+  };
+});
+App.on('/plants', (root) => {
+  cur('#n2'); $('#ttl').textContent = 'Plants';
+  const chips = ['All', 'Ferns & mosses', 'Succulents', 'Trailing', 'Pet safe', 'Large', 'Sale'];
+  const feat = ['Monstera', 'Calathea', 'Ferns', 'Pothos'];
+  let fi = 0, chip = 'All';
+  root.innerHTML = `<div class="strip" id="st">${chips.map((c) => `<button aria-pressed="${c === chip}" data-c="${c}">${c}</button>`).join('')}</div>
+  <section><p id="sh">Showing: All</p><h2>Featured</h2></section><div class="feat"><div class="ftrack" id="ft">${feat.map((f) => `<div class="s"><strong>${f}</strong><div>Plant of the week</div></div>`).join('')}</div></div>
+  <section style="display:flex;gap:8px"><button aria-label="Next featured" id="fn">›</button></section>
+  <section><p>Winter sale ends Sunday.</p><div class="grid">${Array.from({ length: 16 }, (_, i) => `<div><strong>Plant ${i + 1}</strong><div>£${8 + i}.50</div></div>`).join('')}</div></section>`;
+  root.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => { root.querySelectorAll('[data-c]').forEach((x) => x.setAttribute('aria-pressed', 'false')); b.setAttribute('aria-pressed', 'true'); $('#sh').textContent = 'Showing: ' + b.dataset.c; });
+  $('#fn').onclick = () => { fi = (fi + 1) % feat.length; $('#ft').style.transform = `translateX(calc(${-fi} * (100% + 8px)))`; };
+});
+App.on('/basket', (root) => {
+  cur('#n3'); $('#ttl').textContent = 'Basket';
+  let items = [{ n: 'Snake plant', q: 1 }, { n: 'Fern trio', q: 2 }];
+  const draw = () => {
+    root.innerHTML = `<section>${items.map((it, i) => `<div class="row"><span class="grow">${it.n}</span><span id="q${i}">Qty ${it.q}</span><button aria-label="Add one ${it.n}" data-add="${i}">+</button><button aria-label="Remove ${it.n}" data-rm="${i}">Remove</button></div><div class="err" id="e${i}"></div>`).join('')}<p>Total: £${items.reduce((s, it) => s + it.q * 9, 0)}.00</p><button class="primary">Checkout</button></section>`;
+    root.querySelectorAll('[data-add]').forEach((b) => b.onclick = () => {
+      const i = +b.dataset.add; const it = items[i]; $('#q' + i).textContent = 'Qty ' + (it.q + 1);
+      if (it.n === 'Fern trio') App.later(() => { $('#q' + i).textContent = 'Qty ' + it.q; $('#e' + i).textContent = 'Only 2 left in stock'; }, 800); else { it.q++; App.later(draw, 300); }
+    });
+    root.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => { const i = +b.dataset.rm; const it = items[i]; items.splice(i, 1); draw(); toast('Removed ' + it.n, () => { items.splice(i, 0, it); draw(); }); });
+  };
+  draw();
+});
+App.render();
+</script></body></html>

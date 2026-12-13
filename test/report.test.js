@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildReport, renderMarkdown, renderSummary, writeReport, loadKnown, failing } from '../src/report.js';
-import { fingerprint, ignored, confirmIssues } from '../src/sweep.js';
+import { fingerprint, ignored, tapFailure, seenIdentity, priorTexts, onScreenTexts } from '../src/sweep.js';
 import { makeColours } from '../src/util.js';
 import { tmpDir } from './helpers.js';
 
@@ -36,19 +36,60 @@ test('known issues do not fail the run; new ones at the threshold do', () => {
   assert.equal(failing(r.issues, 'low').length, 3);
 });
 
-test('markdown groups by screen and by the states an issue appears in', () => {
+const note = (over) => {
+  const n = { kind: 'flicker', screen: '/', path: '/', state: 'light/small/default-text', step: null, observed: '"A" was replaced by "B" for 300 ms, then came back.', selector: null, text: 'A | B', key: 'flicker|A↔B', evidence: {}, ...over };
+  return { ...n, fingerprint: fingerprint(n) };
+};
+
+test('markdown: issues grouped by screen and states, then notes by kind with their evidence and no severity', () => {
   const both = ['light/small/default-text', 'dark/small/default-text'].map((state) => issue({ state }));
   const darkOnly = issue({ state: 'dark/small/default-text', screen: '/a', path: '/a', key: 'd', message: 'Dark only', crop: '/tmp/out/shots/1.png' });
-  const r = buildReport({ meta, result: { issues: [...both, darkOnly], screens: [], notes: ['a note'], durationMs: 5 }, known: new Set(), failOn: 'medium' });
+  const notes = [
+    note({}),
+    note({ state: 'dark/small/default-text' }),
+    note({ kind: 'revert', screen: 'flow:save', path: '/s', step: 'flow "save" step 3 (tap "Save")', observed: 'After the action the screen showed "B" for 900 ms, then "A" (what it showed before) came back.', key: 'revert|B→A', sequence: [{ ms: 0, showing: ['A'] }, { ms: 120, showing: ['B'] }, { ms: 1020, showing: ['A'] }], evidence: { before: '/tmp/out/notes/1-before.png', after: '/tmp/out/notes/2-after.png' } }),
+  ];
+  const r = buildReport({ meta, result: { issues: [...both, darkOnly], screens: [], notes, messages: ['a message'], durationMs: 5 }, known: new Set(), failOn: 'medium' });
+  assert.equal(r.reportVersion, 2);
+  assert.equal(r.summary.notes, 2, 'the same note in two states counts once');
+  assert.deepEqual(r.summary.notesByKind, { revert: 1, flicker: 1 });
+  assert.equal(r.notes[0].kind, 'revert', 'notes are listed in the order of AGENTS.md');
   const md = renderMarkdown({ ...r, skippedRoutes: [{ pattern: '/u/[id]', file: 'u/[id].tsx', reason: 'needs id' }] }, '/tmp/out');
-  assert.match(md, /## \/\n\n### All 2 states\n\n- \*\*\[medium\] contrast\*\*: Low contrast/);
-  assert.match(md, /## \/a\n\n### dark\/small\/default-text/);
+  assert.match(md, /\*\*2 notes to look at\*\* \(revert 1, flicker 1\)\. Notes are things screensweep saw but cannot judge; they have no severity and never change the exit code/);
+  assert.match(md, /## Issues\n\nThese are exact checks/);
+  assert.match(md, /### \/\n\n#### All 2 states\n\n- \*\*\[medium\] contrast\*\*: Low contrast/);
+  assert.match(md, /### \/a\n\n#### dark\/small\/default-text/);
   assert.match(md, /Screenshot: shots\/1\.png/);
   assert.match(md, /Suggested fix: Darken it/);
   assert.match(md, /## Skipped routes/);
-  assert.match(md, /## Notes\n\n- a note/);
+  assert.match(md, /## Notes\n\n.*AGENTS\.md \(`npx screensweep guide` prints it\)/);
+  assert.match(md, /### revert\n\n- \*\*flow:save\*\* \(\/s\), light\/small\/default-text: After the action the screen showed "B" for 900 ms/);
+  assert.match(md, / {2}- Step: flow "save" step 3 \(tap "Save"\)/);
+  assert.match(md, / {2}- On screen: 0 ms: "A"; 120 ms: "B"; 1020 ms: "A"/);
+  assert.match(md, / {2}- Evidence: before: notes\/1-before\.png · after: notes\/2-after\.png/);
+  assert.match(md, /### flicker\n\n- \*\*\/\*\*, all 2 states: "A" was replaced by "B"/);
+  assert.match(md, /## Messages\n\n- a message/);
+  const notesPart = md.slice(md.indexOf('## Notes'));
+  assert.doesNotMatch(notesPart, /\[(high|medium|low)\]|Suggested fix/, 'notes carry no severity and no fix');
   const clean = renderMarkdown(buildReport({ meta, result: { issues: [], screens: [], notes: [], durationMs: 5 }, known: new Set(), failOn: 'medium' }), '/tmp/out');
   assert.match(clean, /No issues found/);
+  assert.match(clean, /No notes\./);
+});
+
+test('notes never change the exit code, at any threshold', () => {
+  const notes = ['revert', 'flicker', 'clipped', 'unreachable'].map((kind) => note({ kind, key: kind }));
+  for (const failOn of ['high', 'medium', 'low']) {
+    const r = buildReport({ meta, result: { issues: [], screens: [], notes, durationMs: 1 }, known: new Set(), failOn });
+    assert.equal(r.summary.exitCode, 0);
+    assert.equal(r.summary.failing, 0);
+    assert.equal(r.summary.notes, 4);
+  }
+  const r = buildReport({ meta, result: { issues: [], screens: [], notes, durationMs: 1 }, known: new Set(), failOn: 'high' });
+  const out = renderSummary(r, { md: 'r.md', json: 'r.json' }, makeColours({ isTTY: false }, {}));
+  assert.match(out, /4 notes to look at \(no severity; notes never change the exit code\): revert 1, flicker 1, clipped 1, unreachable 1\./);
+  assert.match(out, /\[note\] {3}\/ {2}revert: /);
+  assert.match(out, /Judge each note with AGENTS\.md/);
+  assert.match(out, /Exit 0: no new issues at high or above\./);
 });
 
 test('summary has no colour codes when not a TTY or NO_COLOR is set', () => {
@@ -84,6 +125,11 @@ test('ignore rules match by check, route glob, state, selector and text', () => 
   assert.equal(ignored(i, [{ selector: '.hint', text: 'name is' }]), true);
   assert.equal(ignored(i, [{ text: 'nope' }]), false);
   assert.equal(ignored({ ...i, selector: null }, [{ selector: '.hint' }]), false);
+  // Notes match by kind, and their observed text counts as the message.
+  const n = note({ kind: 'clipped', path: '/', selector: '#track', observed: '"Slide 3" is hidden entirely by `#track`' });
+  assert.equal(ignored(n, [{ check: 'clipped', route: '/' }]), true);
+  assert.equal(ignored(n, [{ check: 'flicker' }]), false);
+  assert.equal(ignored(n, [{ text: 'Slide 3' }]), true);
 });
 
 test('report names the route source file from Expo Router discovery, and pluralises counts', () => {
@@ -96,18 +142,32 @@ test('report names the route source file from Expo Router discovery, and plurali
   });
   assert.equal(r.issues[0].sourceFile, 'app/(tabs)/settings.tsx');
   assert.equal(r.screens[0].sourceFile, 'app/(tabs)/settings.tsx');
-  assert.match(renderMarkdown(r, '/tmp'), /## \/settings · source: `app\/\(tabs\)\/settings\.tsx`/);
+  assert.match(renderMarkdown(r, '/tmp'), /### \/settings · source: `app\/\(tabs\)\/settings\.tsx`/);
   const summary = renderSummary(r, { md: 'r.md', json: 'r.json' }, makeColours({ isTTY: false }, {}));
   assert.match(summary, /\(1 route × 1 state\)/);
 });
 
-test('timing issues seen only once are downgraded to low; confirmed and other issues are untouched', () => {
-  const flick = { check: 'flicker', severity: 'medium', key: 'f1', message: 'Screen flickers.' };
-  const rev = { check: 'revert', severity: 'high', key: 'r1', message: 'Reverted.' };
-  const ovl = { check: 'overlap', severity: 'high', key: 'o1', message: 'Overlap.' };
-  const out = confirmIssues([flick, rev, ovl], new Set(['revert|r1']), 'running the flow a second time');
-  assert.equal(out[0].severity, 'low');
-  assert.match(out[0].message, /Seen once: not reproduced on running the flow a second time/);
-  assert.equal(out[1].severity, 'high');
-  assert.equal(out[2], ovl);
+test('a tap that did not land says why, from Playwright\'s own error', () => {
+  const t = (msg) => tapFailure(new Error(msg), '"Undo"', 3000).message;
+  assert.equal(t('elementHandle.tap: Timeout 3000ms exceeded.\nCall log:\n  - <div class="veil"></div> intercepts pointer events\n'), '"Undo" was found, but the tap did not land within 3000 ms: <div class="veil"> was on top of it and would have taken the tap');
+  assert.equal(t('elementHandle.tap: Element is not attached to the DOM'), '"Undo" was found, but the tap did not land within 3000 ms: it went away before the tap landed');
+  assert.equal(t('Timeout 3000ms exceeded.\n  - <html lang="en"></html> intercepts pointer events'), '"Undo" was found, but the tap did not land within 3000 ms: it went away before the tap landed');
+  assert.equal(t('Timeout 3000ms exceeded.\n  - element is not stable'), '"Undo" was found, but the tap did not land within 3000 ms: it kept moving');
+  assert.equal(t('Timeout 3000ms exceeded.\n  - element is not visible'), '"Undo" was found, but the tap did not land within 3000 ms: it stopped being visible before the tap landed');
+  assert.equal(t('Timeout 3000ms exceeded.\n  - element is not enabled'), '"Undo" was found, but the tap did not land within 3000 ms: it is disabled');
+  assert.equal(t('elementHandle.tap: Something else'), '"Undo" was found, but the tap did not land within 3000 ms: Playwright: Something else');
+  assert.equal(tapFailure(new Error('x'), '"Undo"', 3000).abort, true);
+});
+
+test('screen identity and timeline helpers', () => {
+  const a = seenIdentity({ path: '/a', texts: ['Hello', 'Item 1'], onScreen: ['Hello'], layout: ['0,0,10,2'] });
+  assert.equal(a, seenIdentity({ path: '/a', texts: ['x'], onScreen: ['Hello'], layout: ['0,0,10,2'] }), 'only on-screen text counts');
+  assert.notEqual(a, seenIdentity({ path: '/a', onScreen: ['Hello'], layout: ['0,1,10,2'] }), 'a layout that moved is a new screen');
+  const log = [
+    { t: 1, url: '/a', texts: ['Typing…'] },
+    { t: 2, url: '/a', texts: ['Online'] },
+    { t: 5, url: '/a', texts: ['Saved'] },
+  ];
+  assert.deepEqual([...priorTexts(log, 3)].sort(), ['Online', 'Typing…']);
+  assert.deepEqual(onScreenTexts({ texts: ['in', 'below'], boxes: [[0, 0, 10, 10], [0, 700, 10, 10]], vw: 375, vh: 667 }), ['in']);
 });

@@ -1,1 +1,0 @@
-{"routes": ["/add"], "flows": [{"name": "undo add", "steps": [{"goto": "/add"}, {"type": {"target": "Amount", "text": "3"}}, {"type": {"target": "What was it for?", "text": "Oat milk"}}, {"tap": "Save expense"}, {"expect": "Oat milk"}, {"tap": "Undo"}, {"expect": {"text": "Oat milk", "visible": false}}]}]}

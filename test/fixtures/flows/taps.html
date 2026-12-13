@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="base.css">
+<style>
+  .strip { display: flex; gap: 8px; overflow-x: auto; white-space: nowrap; }
+  .strip button { flex: none; }
+  .wrap { position: relative; display: inline-block; }
+  .dot { position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; background: #b3261e; border-radius: 6px; }
+  .toast { position: fixed; left: 16px; right: 16px; bottom: 16px; background: #1c2329; color: #fff; padding: 10px; display: none; }
+  .toast button { background: #2d3a44; color: #fff; border-color: #2d3a44; }
+</style></head>
+<body>
+  <p><button id="all">Mark all read</button> <span id="showing">Showing: All</span></p>
+  <div class="strip"><button>Unread</button><button>Groups</button><button>Mentions</button><button>Pinned</button><button>Drafts</button><button>Muted</button><button>Read</button></div>
+  <p class="wrap"><button id="covered">Archive</button><span class="dot"></span></p>
+  <p><button id="nothing">Next page</button></p>
+  <p id="row">Bean poles <button id="remove">Remove Bean poles</button></p>
+  <div class="toast" role="status" id="toast"><span>Removed Bean poles</span> <button id="undo">Undo</button></div>
+  <script>
+    document.querySelectorAll('.strip button').forEach((b) => (b.onclick = () => (document.getElementById('showing').textContent = `Showing: ${b.textContent}`)));
+    document.getElementById('all').onclick = () => (document.getElementById('showing').textContent = 'Showing: all marked read');
+    document.getElementById('remove').onclick = () => {
+      document.getElementById('row').style.display = 'none';
+      document.getElementById('toast').style.display = 'block';
+      // A long toast (30 s), so the flow never races it.
+      setTimeout(() => (document.getElementById('toast').style.display = 'none'), 30000);
+    };
+    document.getElementById('undo').onclick = () => {
+      document.getElementById('row').style.display = '';
+      document.getElementById('toast').style.display = 'none';
+    };
+  </script>
+</body></html>

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brackenly</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/rn.css">
+<style>
+.wstrip{flex-direction:row;overflow-x:auto;overflow-y:hidden;gap:6px;padding:6px 12px;border-bottom:1px solid var(--line);scrollbar-width:none}
+.chip{height:44px;padding:0 14px;border-radius:22px;border:1px solid var(--line);align-items:center;justify-content:center;flex-shrink:0}
+.chip[aria-selected=true]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+.cview{overflow:hidden;margin:0 16px}
+.ctrack{display:grid !important;grid-template-rows:repeat(2,auto);grid-auto-flow:column;grid-auto-columns:45%;gap:8px;transition:transform .25s}
+.ctrack > div{background:var(--card);border-radius:12px;padding:10px;min-height:64px;gap:2px}
+.pager{overflow:hidden;flex:1 1 0%}
+.track{flex-direction:row;transition:transform .25s}
+.page{width:100vw;padding:16px;gap:10px}
+.grid3{display:grid !important;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.grid3 > div{background:var(--card);border-radius:10px;padding:10px}
+.seg{flex-direction:row;gap:8px;padding:8px 16px}
+.cta{position:sticky;bottom:0;z-index:3;background:var(--bg);border-top:1px solid var(--line);padding:10px 16px}
+.toast{position:fixed;left:16px;right:16px;bottom:72px;border-radius:12px;background:#1c2329;color:#f2f5f7;padding:0 8px 0 16px;min-height:52px;z-index:60;flex-direction:row;align-items:center;transition:transform .2s;transform:translateY(200%)}
+.toast.in{transform:none}
+.toast .undo{height:44px;padding:0 12px;justify-content:center;color:#a8d8ff;font-weight:700}
+@media (prefers-color-scheme: dark){.toast{background:#e6ebef;color:#111}.toast .undo{color:#0b4f80}}
+.fab{position:absolute;right:16px;bottom:16px;width:56px;height:56px;border-radius:28px;background:var(--accent);color:var(--onaccent);align-items:center;justify-content:center;z-index:4;font-size:26px}
+</style></head>
+<body><div id="root"></div>
+<script src="/router.js"></script>
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const tabs = (c) => `<div class="tabs"><a class="tab" data-go="/" ${c === 1 ? 'aria-current="page"' : ''}><span>Home</span></a><a class="tab" data-go="/plan" ${c === 2 ? 'aria-current="page"' : ''}><span>Plan</span></a><a class="tab" data-go="/log" ${c === 3 ? 'aria-current="page"' : ''}><span>Log</span></a><a class="tab" data-go="/stats" ${c === 4 ? 'aria-current="page"' : ''}><span>Stats</span></a></div>`;
+let tt = null;
+function toast(text, undo, ms) {
+  let t = $('.toast'); if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'alert'); document.body.appendChild(t); }
+  t.innerHTML = `<span class="grow">${text}</span><div class="undo" role="button" tabindex="0">Undo</div>`;
+  const hide = () => t.classList.remove('in'); t.querySelector('.undo').onclick = () => { hide(); undo(); };
+  requestAnimationFrame(() => t.classList.add('in')); clearTimeout(tt); tt = setTimeout(hide, 30000);
+}
+window.addEventListener('popstate', () => { const t = $('.toast'); if (t) t.classList.remove('in'); });
+App.on('/', (root) => {
+  const q = ['Hill sprints', 'Easy spin', 'Core circuit', 'Mobility flow', 'Tempo run', 'Rowing intervals', 'Stair climb', 'Long walk'];
+  let k = 0;
+  root.innerHTML = `<div class="hdr"><span class="title">Brackenly</span></div><div class="body"><div class="scroll"><div class="pad"><span class="h2">Quick workouts</span></div>
+  <div class="cview"><div class="ctrack" id="ct">${q.map((x, i) => `<div><span style="font-weight:700">${x}</span><span class="small muted">${10 + i * 5} min</span></div>`).join('')}</div></div>
+  <div class="pad" style="flex-direction:row"><div class="ghost" role="button" tabindex="0" aria-label="More quick workouts" id="mq">More</div></div>
+  <div class="pad"><span>Streak: 4 weeks</span></div></div></div>${tabs(1)}`;
+  $('#mq').onclick = () => { k = Math.min(k + 2, 2); $('#ct').style.transform = `translateX(calc(${-k} * (45% + 8px)))`; };
+});
+App.on('/plan', (root) => {
+  const W = Array.from({ length: 12 }, (_, i) => `Week ${i + 1}`);
+  const TXT = (w) => ({ 'Week 1': 'Week 1: base building', 'Week 10': 'Week 10: taper starts', 'Week 11': 'Week 11: race week', 'Week 12': 'Week 12: recovery' }[w] || `${w}: steady volume`);
+  let cur = 'Week 12';
+  const draw = (sl) => {
+    root.innerHTML = `<div class="hdr"><span class="title">Plan</span></div><div class="wstrip" id="ws" role="tablist">${W.map((w) => `<div class="chip" role="tab" tabindex="0" aria-selected="${w === cur}" data-w="${w}"><span>${w}</span></div>`).join('')}</div>
+    <div class="body"><div class="scroll"><div class="pad"><span class="h2" id="wt">${TXT(cur)}</span>${Array.from({ length: 10 }, (_, i) => `<div class="row"><span>Session ${i + 1}</span></div>`).join('')}</div><div class="cta"><div class="btn" role="button" tabindex="0">Start session</div></div></div></div>${tabs(2)}`;
+    const ws = $('#ws'); ws.scrollLeft = sl === undefined ? ws.scrollWidth : sl;
+    root.querySelectorAll('[data-w]').forEach((b) => b.onclick = () => { cur = b.dataset.w; const s = $('#ws').scrollLeft; draw(s); $(`[data-w="${cur}"]`).scrollIntoView({ inline: 'nearest', block: 'nearest' }); });
+  };
+  draw();
+});
+App.on('/log', (root) => {
+  let sets = ['Squat 5 × 5', 'Bench 5 × 5', 'Row 5 × 5'];
+  const draw = () => {
+    root.innerHTML = `<div class="hdr"><span class="title">Log</span></div><div class="body"><div class="scroll" style="padding-bottom:88px"><div class="pad"><span class="small muted" id="sy">Synced 3 min ago</span>${sets.map((s) => `<div class="row"><span class="grow">${s}</span><div class="ghost" role="button" tabindex="0" aria-label="Delete ${s}" data-d="${s}">Delete</div></div>`).join('')}<span id="lg">Sets today: ${sets.length}</span></div></div><div class="fab" role="button" tabindex="0" aria-label="Log a set" id="fab">+</div></div>${tabs(3)}`;
+    root.querySelectorAll('[data-d]').forEach((b) => b.onclick = () => { const s = b.dataset.d; const k = sets.indexOf(s); sets = sets.filter((x) => x !== s); draw(); toast('Set deleted', () => { sets.splice(k, 0, s); draw(); }, 4000); });
+    $('#fab').onclick = () => { sets.push('Deadlift 3 × 5'); draw(); App.later(() => { $('#sy').textContent = 'Synced just now'; }, 600); };
+  };
+  draw();
+});
+App.on('/stats', (root) => {
+  root.innerHTML = `<div class="hdr"><span class="title">Stats</span></div>
+  <div class="seg" role="tablist"><div class="ghost" role="tab" tabindex="0" aria-selected="true" id="tw">Week</div><div class="ghost" role="tab" tabindex="0" id="tm">Month</div><div class="ghost" role="tab" tabindex="0" id="ty">Year</div></div>
+  <div class="pager"><div class="track" id="tr"><div class="page"><span class="h2">Weekly distance: 18 km</span></div>
+  <div class="page"><span class="h2">Monthly distance: 42 km</span><div class="grid3">${['Mon 6', 'Tue 4', 'Wed 8', 'Thu 5', 'Fri 9', 'Sat 10'].map((x) => `<div><span>${x}</span></div>`).join('')}</div></div>
+  <div class="page"><span class="h2">Yearly distance: 512 km</span></div></div></div>${tabs(4)}`;
+  const go = (k) => { $('#tr').style.transform = k ? `translateX(${-k * 100}vw)` : ''; ['#tw', '#tm', '#ty'].forEach((s, i) => $(s).setAttribute('aria-selected', String(i === k))); };
+  $('#tw').onclick = () => go(0); $('#tm').onclick = () => go(1); $('#ty').onclick = () => go(2);
+});
+App.render();
+</script></body></html>

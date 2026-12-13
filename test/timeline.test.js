@@ -8,9 +8,11 @@ const ignore = compileIgnore(['^(Loading|Saving)\\b']);
 test('A→B→A on load is a flicker, with both states named', () => {
   const issues = analyseFlicker([T(0), T(10, 'Friends', 'You + Sam'), T(300, 'Friends', 'Invite Sam'), T(650, 'Friends', 'You + Sam')], { kind: 'load' });
   assert.equal(issues.length, 1);
-  assert.equal(issues[0].severity, 'medium', 'a heuristic: at most medium');
-  assert.match(issues[0].message, /"You \+ Sam" was replaced by "Invite Sam" for 350 ms, then came back/);
-  assert.deepEqual(issues[0].states, { a: ['You + Sam'], b: ['Invite Sam'] });
+  assert.match(issues[0].observed, /"You \+ Sam" was replaced by "Invite Sam" for 350 ms, then came back/);
+  assert.deepEqual(issues[0].sequence, [{ ms: 0, showing: [] }, { ms: 10, showing: ['You + Sam'] }, { ms: 300, showing: ['Invite Sam'] }, { ms: 650, showing: ['You + Sam'] }]);
+  assert.equal(issues[0].kind, 'flicker');
+  assert.equal(issues[0].severity, undefined, 'a note: no severity');
+  assert.equal(issues[0].fix, undefined, 'a note: no fix');
 });
 
 test('numbers that bounce back count as flicker (raw digits are compared)', () => {
@@ -22,8 +24,7 @@ test('appears then disappears is reported, unless it lasted longer than maxFlash
   const states = [T(0, 'Today'), T(300, 'Today', 'Your streak: 5 days'), T(900, 'Today')];
   const issues = analyseFlicker(states, { kind: 'load', maxFlashMs: 1000 });
   assert.equal(issues.length, 1);
-  assert.equal(issues[0].severity, 'medium');
-  assert.match(issues[0].message, /appeared for 600 ms and then disappeared/);
+  assert.match(issues[0].observed, /appeared for 600 ms and then disappeared/);
   assert.equal(analyseFlicker(states, { kind: 'load', maxFlashMs: 500 }).length, 0);
 });
 
@@ -64,9 +65,12 @@ test('after an action, the old value coming back for good is a revert, phrased t
   const states = [T(0, 'Diet: Omnivore', 'Set vegetarian'), T(10, 'Diet: Vegetarian', 'Set vegetarian'), T(1200, 'Diet: Omnivore', 'Set vegetarian')];
   const issues = analyseFlicker(states, { kind: 'action', maxFlashMs: 1000, feedback: ['Set vegetarian'] });
   assert.equal(issues.length, 1);
-  assert.equal(issues[0].check, 'revert');
-  assert.match(issues[0].message, /showed "Diet: Vegetarian" for 1190 ms, then went back to "Diet: Omnivore" \(what it showed before\)/);
-  assert.match(issues[0].fix, /source of truth/);
+  assert.equal(issues[0].kind, 'revert');
+  assert.equal(issues[0].observed, 'After the action the screen showed "Diet: Vegetarian" for 1190 ms, then "Diet: Omnivore" (what it showed before) came back.');
+  assert.equal(issues[0].fix, undefined, 'no fix: it may be an optimistic update rolled back on purpose');
+  assert.deepEqual(issues[0].sequence, [{ ms: 0, showing: ['Diet: Omnivore'] }, { ms: 10, showing: ['Diet: Vegetarian'] }, { ms: 1200, showing: ['Diet: Omnivore'] }]);
+  // Shorter than flicker.revertAfterMs: a flash, so a flicker note instead.
+  assert.equal(analyseFlicker([T(0, 'A'), T(10, 'B'), T(300, 'A')], { kind: 'action', revertAfterMs: 500 })[0].kind, 'flicker');
 });
 
 test('one event is reported once, not as both A→B→A and B→A→B', () => {
@@ -74,7 +78,7 @@ test('one event is reported once, not as both A→B→A and B→A→B', () => {
   const states = [T(0, 'Join group'), T(10, 'You are a member'), T(400, 'Join group'), T(700, 'You are a member')];
   const issues = analyseFlicker(states, { kind: 'action', maxFlashMs: 1000 });
   assert.equal(issues.length, 1);
-  assert.match(issues[0].message, /"You are a member" was replaced by "Join group" for 300 ms, then came back/);
+  assert.match(issues[0].observed, /"You are a member" was replaced by "Join group" for 300 ms, then came back/);
 });
 
 // ---- Round 2 review regressions ----
@@ -103,7 +107,7 @@ test('a placeholder replaced in place by new text is progressive rendering, not 
 test('L3: strings that appear and disappear together are one issue', () => {
   const issues = analyseFlicker([T(0, 'Feed'), T(300, 'Feed', 'You have 2 new matches', 'Kim and Alex want to run with you'), T(800, 'Feed')], { kind: 'load' });
   assert.equal(issues.length, 1);
-  assert.match(issues[0].message, /"You have 2 new matches", "Kim and Alex want to run with you" appeared for 500 ms/);
+  assert.match(issues[0].observed, /"You have 2 new matches", "Kim and Alex want to run with you" appeared for 500 ms/);
 });
 
 test('content check: text that differs between light and dark mode in every pair is reported once', () => {
@@ -114,8 +118,7 @@ test('content check: text that differs between light and dark mode in every pair
   }
   const issues = contentByScheme(screens);
   assert.equal(issues.length, 1);
-  assert.equal(issues[0].severity, 'medium');
-  assert.match(issues[0].message, /In dark mode this screen shows "Sam's friends" where light mode shows "Priya's friends"/);
+  assert.match(issues[0].observed, /In dark mode this screen shows "Sam's friends" where light mode shows "Priya's friends"/);
   // A difference in only some pairs (random or timed content) is not reported, nor is text about the theme.
   screens[1] = sc('dark/small/default-text', 'Friends', "Priya's friends", 'Kim Lee');
   assert.deepEqual(contentByScheme(screens), []);
@@ -133,16 +136,16 @@ test('L6: a status line the screen keeps cycling through by itself is not a reve
   // Without that history the same window is a revert (a new value that was undone).
   const issues = analyseFlicker(entries, { kind: 'action', end: 1500, prior: new Set(['Running club', 'Sam is typing…']) });
   assert.equal(issues.length, 1);
-  assert.equal(issues[0].check, 'revert');
+  assert.equal(issues[0].kind, 'revert');
 });
 
 test('L6: an idle window (an expect or wait not following an action on this page) never reports a revert', () => {
   const entries = [T(0, 'Saved: 07700 900456'), T(100, 'Saved: 07700 900123'), T(1300, 'Saved: 07700 900456')];
-  assert.equal(analyseFlicker(entries, { kind: 'action', end: 1500 })[0].check, 'revert');
+  assert.equal(analyseFlicker(entries, { kind: 'action', end: 1500 })[0].kind, 'revert');
   assert.deepEqual(analyseFlicker(entries, { kind: 'idle', end: 1500 }), []);
   // A brief swap is still a flicker when idle.
   const brief = [T(0, 'Balance £1,204.50'), T(100, 'Balance £1,240.50'), T(400, 'Balance £1,204.50')];
-  assert.equal(analyseFlicker(brief, { kind: 'idle', end: 1500 })[0].check, 'flicker');
+  assert.equal(analyseFlicker(brief, { kind: 'idle', end: 1500 })[0].kind, 'flicker');
 });
 
 // ---- round 5 ----

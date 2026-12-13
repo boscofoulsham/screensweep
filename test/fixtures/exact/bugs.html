@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="base.css">
+<style>
+  .name { width: 150px; white-space: nowrap; overflow: hidden; font-size: 20px; line-height: 26px; }
+  .pill { display: inline-block; height: 24px; overflow: hidden; width: 120px; background: #eee; }
+  .label { width: 90px; white-space: nowrap; }
+  .row { display: flex; gap: 8px; }
+  .row > div { flex: none; width: 125px; height: 40px; background: #eef; }
+  .pale { color: #c4c4c4; }
+  .tiny { width: 20px; height: 20px; min-width: 0; min-height: 0; padding: 0; }
+</style></head>
+<body>
+  <h1>Planted bugs</h1>
+  <div class="name" id="name">Alexandra Montgomery-Smith of Example Street</div>
+  <p><span class="pill" id="pill">Notifications paused for today and tomorrow</span></p>
+  <div class="label" id="label">Membership renewal reminder</div>
+  <div class="row" id="stats"><div>One</div><div>Two</div><div>Three</div></div>
+  <p class="pale" id="pale">Last synced two minutes ago</p>
+  <button class="tiny" aria-label="Dismiss tip">×</button>
+</body></html>

@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bugs9</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/rn.css">
+<style>
+.toast{position:fixed;left:16px;right:16px;bottom:72px;border-radius:12px;background:#1c2329;color:#f2f5f7;padding:0 8px 0 16px;min-height:52px;z-index:60;flex-direction:row;align-items:center;transition:transform .2s;transform:translateY(260%)}
+.toast.in{transform:translateY(0)}
+.toast .undo{height:44px;padding:0 12px;justify-content:center;color:#a8d8ff;font-weight:700}
+.toast.pale{background:#c6cbd0;color:#b4b9be}
+.toast.pale .undo{color:#b0b5ba}
+.spanel{position:absolute;top:0;left:0;right:0;height:64px;padding:8px 16px;background:var(--bg);border-bottom:1px solid var(--line);transform:translateY(-100%);z-index:3}
+.spanel.open{transform:none}
+.msg{padding:8px 16px}
+.mrow{flex-direction:row;overflow-x:auto;overflow-y:hidden;gap:8px;padding:8px 12px;scrollbar-width:none}
+.chip{height:44px;padding:0 14px;border-radius:22px;border:1px solid var(--line);align-items:center;justify-content:center;flex-shrink:0}
+.selbar{position:sticky;bottom:0;z-index:3;background:var(--accent);color:var(--onaccent);height:56px;padding:0 16px;flex-direction:row;align-items:center;transform:translateY(110%);transition:transform .2s}
+.selbar.on{transform:none}
+.pager{overflow:hidden;flex:1 1 0%}
+.track{flex-direction:row;transition:transform .25s}
+.page{width:100vw;padding:16px;gap:10px}
+.mgrid{display:grid !important;grid-template-columns:repeat(3,140px);gap:8px}
+.mgrid > div{background:var(--card);border-radius:10px;padding:10px;min-height:44px}
+.seg{flex-direction:row;gap:8px;padding:8px 16px}
+.cview{overflow:hidden;margin:0 16px}
+.ctrack{display:grid !important;grid-template-rows:repeat(2,auto);grid-auto-flow:column;grid-auto-columns:44%;gap:8px;transition:transform .25s}
+.cslide{background:var(--card);border-radius:12px;padding:10px;gap:2px;min-height:70px}
+.cslide .t{white-space:nowrap;overflow:hidden;font-weight:700}
+.banner{height:20px;overflow:hidden;white-space:nowrap;padding:0 16px;background:#fff3c4;color:#3d3000}
+.counter{width:150px;white-space:nowrap;overflow:hidden}
+textarea{height:90px !important;padding:8px 12px !important}
+</style></head>
+<body><div id="root"></div>
+<script src="/router.js"></script>
+<script>
+const FIXED = false;
+const $ = (s, r = document) => r.querySelector(s);
+function shell(root, title, body) {
+  root.innerHTML = `<div class="hdr"><span class="title">${title}</span></div><div class="body"><div class="scroll" id="sc">${body}</div></div>
+  <div class="tabs"><a class="tab" data-go="/"><span>Home</span></a><a class="tab" data-go="/basket"><span>Basket</span></a><a class="tab" data-go="/profile"><span>Profile</span></a></div>`;
+}
+let toastTimer = null;
+function toast(text, { undo, ms = 4000, pale = false } = {}) {
+  let t = $('.toast');
+  if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+  t.className = 'toast' + (pale ? ' pale' : '');
+  t.innerHTML = `<span class="grow">${text}</span>` + (undo ? `<div class="undo" role="button" tabindex="0">Undo</div>` : '');
+  if (undo) t.querySelector('.undo').onclick = () => { hide(); undo(); };
+  requestAnimationFrame(() => t.classList.add('in'));
+  clearTimeout(toastTimer);
+  const hide = () => { t.classList.remove('in'); };
+  toastTimer = setTimeout(hide, 30000);
+}
+window.addEventListener('popstate', () => { const t = $('.toast'); if (t) t.classList.remove('in'); });
+
+App.on('/', (root) => shell(root, 'Home', `<div class="pad"><span class="h2">Plotline</span><span>Shared allotment planner for Example Street gardens.</span>
+  <a class="row" data-go="/inbox"><span>Inbox</span></a><a class="row" data-go="/notes"><span>Notes</span></a><a class="row" data-go="/tasks"><span>Tasks</span></a></div>`));
+
+// B1: save shows a "Saved" toast; a stale refetch puts the old nickname back 1 s later.
+App.on('/profile', (root) => {
+  shell(root, 'Profile', `<div class="pad"><span id="nick">Nickname: Al</span><label class="small muted" for="nk">Nickname</label><input id="nk" aria-label="Nickname" value="Al"><div class="btn" role="button" tabindex="0" id="save">Save</div></div>`);
+  $('#save').onclick = () => {
+    const v = $('#nk').value; $('#nick').textContent = 'Nickname: ' + v; toast('Saved');
+    if (!FIXED) App.later(() => { $('#nick').textContent = 'Nickname: Al'; }, 1000);
+  };
+});
+
+// B2: toggle reverts 900 ms later; the sync footer updates at the same moment (no error message).
+App.on('/prefs', (root) => {
+  shell(root, 'Preferences', `<div class="pad"><div class="row"><span class="grow" id="wd">Weekly digest: off</span><div class="sw" role="switch" aria-checked="false" aria-label="Weekly digest" tabindex="0" id="sw"><i></i></div></div><span class="small muted" id="sync">Last synced 5 min ago</span></div>`);
+  $('#sw').onclick = () => {
+    const sw = $('#sw'); sw.setAttribute('aria-checked', 'true'); $('#wd').textContent = 'Weekly digest: on';
+    App.later(() => { if (!FIXED) { sw.setAttribute('aria-checked', 'false'); $('#wd').textContent = 'Weekly digest: off'; } $('#sync').textContent = 'Last synced just now'; }, 900);
+  };
+});
+
+// B3: chat scrolled to the newest message; the search panel at the top of the list never comes down.
+App.on('/thread', (root) => {
+  let msgs = ''; for (let i = 1; i <= 30; i++) msgs += `<div class="msg"><span>${i === 30 ? 'Newest: gate code changed' : 'Message ' + i + ' about the water butts'}</span></div>`;
+  root.innerHTML = `<div class="hdr"><span class="title">Plot 7 chat</span><div class="icon" role="button" tabindex="0" aria-label="Search messages" id="sb"><span>⌕</span></div></div>
+  <div class="body"><div class="scroll" id="sc"><div class="spanel" id="sp" ${FIXED ? 'aria-hidden="true" inert' : ''}><input aria-label="Search this chat" placeholder="Search this chat"><span class="small">Search this chat</span></div>${msgs}</div></div>`;
+  const sc = $('#sc'); sc.scrollTop = sc.scrollHeight;
+  $('#sb').onclick = () => {
+    const sp = $('#sp');
+    if (FIXED) { sp.classList.add('open'); sp.removeAttribute('aria-hidden'); sp.inert = false; sc.scrollTop = 0; }
+    else { $('#sb').setAttribute('aria-expanded', 'true'); sp.classList.add('opened'); }
+  };
+});
+
+// B4 (toast text unreadable), B5 (console.error on remove), B6 (clipped banner that stays after Undo).
+App.on('/basket', (root) => {
+  const items = ['Seed potatoes', 'Bean poles', 'Twine'];
+  const draw = () => {
+    shell(root, 'Basket', `<div id="bn"></div><div class="pad">${items.map((n) => `<div class="row"><span class="grow">${n}</span><div class="ghost" role="button" tabindex="0" aria-label="Remove ${n}" data-rm="${n}">Remove</div></div>`).join('')}</div>`);
+    if (window.__banner) $('#bn').innerHTML = `<div class="banner"><span>Basket changed: prices were updated for 3 items in your basket today</span></div>`;
+    root.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => {
+      const n = b.dataset.rm; const k = items.indexOf(n); items.splice(k, 1); window.__banner = true;
+      if (!FIXED) console.error('Failed to sync basket removal: 409');
+      draw();
+      toast('Removed ' + n, { pale: !FIXED, undo: () => { items.splice(k, 0, n); draw(); } });
+    });
+  };
+  window.__banner = false; draw();
+});
+if (FIXED) document.write('<style>.banner{height:auto;white-space:normal;padding:4px 16px}</style>');
+
+// B7: archiving flashes "Inbox empty" for 250 ms.
+App.on('/inbox', (root) => {
+  const people = ['Plover Hale', 'Wren Abbott', 'Tamsin Rook'];
+  const draw = () => {
+    shell(root, 'Inbox', `<div class="pad"><span class="h2" id="cnt">${people.length} unread</span>${people.map((n) => `<div class="row"><span class="grow">${n}</span><div class="ghost" role="button" tabindex="0" aria-label="Archive ${n}'s message" data-a="${n}">Archive</div></div>`).join('')}</div>`);
+    root.querySelectorAll('[data-a]').forEach((b) => b.onclick = () => {
+      const n = b.dataset.a; const k = people.indexOf(n); people.splice(k, 1); draw();
+      toast('Archived', { undo: () => { people.splice(k, 0, n); draw(); } });
+      if (!FIXED) { App.later(() => { $('#cnt').textContent = 'Inbox empty'; }, 300); App.later(() => { $('#cnt').textContent = people.length + ' unread'; }, 550); }
+    });
+  };
+  draw();
+});
+
+// B8: Undo after deleting a note does nothing (stale closure).
+App.on('/notes', (root) => {
+  let notes = ['Kit list', 'Compost rota', 'Seed swap'];
+  const draw = () => {
+    shell(root, 'Notes', `<div class="pad">${notes.map((n) => `<div class="row"><span class="grow">${n}</span><div class="ghost" role="button" tabindex="0" aria-label="Delete note ${n}" data-d="${n}">Delete</div></div>`).join('')}</div>`);
+    root.querySelectorAll('[data-d]').forEach((b) => b.onclick = () => {
+      const before = notes.slice(); notes = notes.filter((x) => x !== b.dataset.d); draw();
+      const snapshot = FIXED ? before : notes.slice();
+      toast('Note deleted', { undo: () => { notes = snapshot; draw(); } });
+    });
+  };
+  draw();
+});
+
+// B15: "Mark done" flips back before the user can tap Undo (stale poll); the toast is still showing.
+App.on('/tasks', (root) => {
+  shell(root, 'Tasks', `<div class="pad"><div class="row"><span class="grow" id="fr">Fence repair: to do</span><div class="ghost" role="button" tabindex="0" aria-label="Mark Fence repair done" id="md">Done</div></div></div>`);
+  $('#md').onclick = () => {
+    $('#fr').textContent = 'Fence repair: done ✓';
+    toast('Marked done', { ms: 5000, undo: () => { $('#fr').textContent = 'Fence repair: to do'; } });
+    if (!FIXED) App.later(() => { $('#fr').textContent = 'Fence repair: to do'; }, 1700);
+  };
+});
+
+// B9: tab view (translated track); the Monthly page's grid of fixed 140px columns is cut at the right.
+App.on('/stats', (root) => {
+  const months = ['January: 38 km', 'February: 41 km', 'March: 51 km', 'April: 47 km', 'May: 55 km', 'June: 60 km'];
+  root.innerHTML = `<div class="hdr"><span class="title">Stats</span></div>
+  <div class="seg" role="tablist"><div class="ghost" role="tab" tabindex="0" id="tw" aria-selected="true">Weekly</div><div class="ghost" role="tab" tabindex="0" id="tm">Monthly</div></div>
+  <div class="pager"><div class="track" id="tr"><div class="page"><span class="h2">Weekly distance</span><span>This week: 12 km</span></div>
+  <div class="page"><span class="h2">Monthly distance</span><div class="mgrid" style="${FIXED ? 'grid-template-columns:repeat(3,minmax(0,1fr))' : ''}">${months.map((m) => `<div><span>${m}</span></div>`).join('')}</div></div></div></div>`;
+  $('#tm').onclick = () => { $('#tr').style.transform = 'translateX(-100vw)'; $('#tm').setAttribute('aria-selected', 'true'); $('#tw').setAttribute('aria-selected', 'false'); };
+  $('#tw').onclick = () => { $('#tr').style.transform = ''; };
+});
+
+// B10: two-row carousel (grid flowing by column); slide titles are cut inside each slide (no ellipsis).
+App.on('/picks', (root) => {
+  const t = ['Smoked paprika and chickpea traybake', 'Leek and potato soup', 'Lemon courgette pasta bake', 'Spiced lentil cottage pie', 'Squash and sage risotto', 'Charred broccoli grain bowl'];
+  shell(root, 'Recipe picks', `<div class="pad"><span class="h2">This week</span></div><div class="cview"><div class="ctrack">${t.map((x, i) => `<div class="cslide"><span class="t" ${FIXED ? 'style="text-overflow:ellipsis"' : ''}>${x}</span><span class="small muted">${20 + i * 5} min</span></div>`).join('')}</div></div>`);
+  if (FIXED) root.querySelectorAll('.t').forEach((e) => { e.style.display = 'block'; });
+});
+
+// B11: meal chips centred in a scroll row: the first chips overflow to the left and cannot be scrolled to.
+App.on('/meals', (root) => {
+  const m = ['Breakfast', 'Brunch', 'Lunch', 'Snacks', 'Dinner', 'Supper', 'Drinks'];
+  shell(root, 'Meals', `<div class="mrow" style="justify-content:${FIXED ? 'flex-start' : 'center'}">${m.map((x) => `<div class="chip" role="button" tabindex="0"><span>${x}</span></div>`).join('')}</div><div class="pad"><span>Pick a meal to see recipes.</span></div>`);
+});
+
+// B12: the sticky selection bar never slides up (wrong class).
+App.on('/select', (root) => {
+  let rows = ''; for (let i = 1; i <= 20; i++) rows += `<div class="row"><div class="sw" role="checkbox" aria-checked="false" tabindex="0" aria-label="Select Receipt ${i}" data-s="${i}"><i></i></div><span>Receipt ${i}</span></div>`;
+  shell(root, 'Receipts', `${rows}<div class="selbar" id="bar"><span id="bt">Delete 0 selected</span></div>`);
+  root.querySelectorAll('[data-s]').forEach((b) => b.onclick = () => {
+    b.setAttribute('aria-checked', 'true'); const n = root.querySelectorAll('[aria-checked=true]').length;
+    $('#bt').textContent = `Delete ${n} selected`; $('#bar').classList.add(FIXED ? 'on' : 'shown');
+  });
+});
+
+// B13: after typing, a counter row appears that is cut off; a status line says "Draft saved".
+App.on('/compose', (root) => {
+  shell(root, 'New post', `<div class="pad"><label class="small muted" for="pt">Post text</label><textarea id="pt" aria-label="Post text"></textarea>
+  <div id="cr"></div><span role="status" class="small muted" id="st"></span><div class="btn" role="button" tabindex="0" id="sv">Save</div></div>`);
+  $('#pt').oninput = () => { $('#st').textContent = 'Draft saved'; $('#cr').innerHTML = `<div class="counter" ${FIXED ? 'style="width:auto;white-space:normal"' : ''}><span>Characters left: ${280 - $('#pt').value.length} of 280 for this post</span></div>`; };
+  $('#sv').onclick = () => App.go('/posts');
+});
+App.on('/posts', (root) => shell(root, 'Posts', `<div class="pad"><span>Post saved</span></div>`));
+
+// B14: RSVP rolled back silently after 900 ms.
+App.on('/rsvp', (root) => {
+  shell(root, 'Work party', `<div class="pad"><span id="g">12 going</span><div class="btn" role="button" tabindex="0" id="go">I'm going</div></div>`);
+  $('#go').onclick = () => { $('#g').textContent = '13 going'; $('#go').textContent = 'Going ✓'; if (!FIXED) App.later(() => { $('#g').textContent = '12 going'; $('#go').textContent = "I'm going"; }, 900); };
+});
+App.render();
+</script></body></html>

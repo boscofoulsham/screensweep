@@ -1,7 +1,0 @@
-{
-  "burst": { "duration": 3000 },
-  "routes": [],
-  "flows": [
-    { "name": "undo, long burst", "steps": [{ "goto": "/undo-long" }, { "tap": "Save expense" }, { "expect": "Oat milk" }, { "tap": "Undo" }, { "expect": { "text": "Oat milk", "visible": false } }] }
-  ]
-}

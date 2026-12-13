@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="base.css">
+<style>
+  .list { position: relative; height: 260px; overflow-y: auto; border: 1px solid #ccc; }
+  .list p { margin: 0; padding: 10px 8px; }
+  .panel { position: absolute; top: 0; left: 0; right: 0; transform: translateY(-100%); background: #fff; padding: 8px; }
+  .panel.open { transform: none; }
+  /* Section headers that stick to the top, all siblings: each one stacks over the one before. */
+  .sect { position: sticky; top: 0; background: #fff; padding: 6px 8px; border-bottom: 1px solid #ddd; }
+</style></head>
+<body>
+  <button id="search">Search messages</button>
+  <div class="list" id="broken"><div class="panel" id="bp">Search this chat</div></div>
+  <div class="list" id="proper"><div class="panel" id="pp" aria-hidden="true" inert>Find in this chat</div></div>
+  <div class="list" id="history"></div>
+  <script>
+    for (const id of ['broken', 'proper']) {
+      const l = document.getElementById(id);
+      l.insertAdjacentHTML('beforeend', Array.from({ length: 20 }, (_, i) => `<p>${id === 'broken' ? 'Message' : 'Reply'} ${i + 1} about the allotment</p>`).join(''));
+      l.scrollTop = l.scrollHeight;
+    }
+    // The bug: the button adds a class the CSS does not know, so the panel never opens.
+    document.getElementById('search').onclick = () => document.getElementById('bp').classList.add('opened');
+    const h = document.getElementById('history');
+    h.innerHTML = ['January', 'February', 'March', 'April'].map((m) => `<div class="sect">${m}</div>` + Array.from({ length: 6 }, (_, i) => `<p>${m} swim ${i + 1}: 20 lengths</p>`).join('')).join('');
+    h.scrollTop = 700;
+  </script>
+</body></html>

@@ -1,7 +1,0 @@
-{"routes":["/probe/abs","/probe/pager"],
- "flows":[
-  {"name":"P1 revert during next tap","steps":[{"goto":"/profile"},{"type":{"target":"New nickname","text":"Wren"}},{"tap":"Save"},{"expect":"Nickname: Wren"},{"tap":"Edit bio"},{"expect":"Bio editor opened"}]},
-  {"name":"P2 abs panel above scroll view","steps":[{"goto":"/probe/abs"},{"expect":{"text":"Quick filters","visible":false}},{"tap":"Filter"},{"expect":"Quick filters"}]},
-  {"name":"P3 pager next does nothing","steps":[{"goto":"/probe/pager"},{"tap":"Next"},{"expect":"Swap tools"},{"expect":"Page 2 of 3"}]},
-  {"name":"P4 sticky bar hidden before","steps":[{"goto":"/inbox"},{"expect":{"text":"Recent searches","visible":false}}]}
- ]}

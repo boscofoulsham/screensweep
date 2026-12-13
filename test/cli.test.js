@@ -14,7 +14,9 @@ test('--help and --version work on every command', async () => {
   r = await runCli(['--help']);
   assert.equal(r.code, 0);
   assert.match(r.stdout, /Commands:\n {2}demo/);
-  for (const cmd of ['run', 'baseline', 'report', 'init', 'demo']) {
+  assert.match(r.stdout, /guide {7}Print the guide for coding agents \(AGENTS\.md\)/);
+  assert.match(r.stdout, /Notes never change the exit code\./);
+  for (const cmd of ['run', 'baseline', 'report', 'init', 'demo', 'guide']) {
     r = await runCli([cmd, '--help']);
     assert.equal(r.code, 0, cmd);
     assert.match(r.stdout, new RegExp(`Usage: screensweep ${cmd}`));
@@ -136,6 +138,15 @@ test('run against a URL: discovers routes, honours --routes/--states, and exits 
   const rep = await runCli(['report', '--json'], { cwd });
   assert.equal(rep.code, 0);
   assert.equal(JSON.parse(rep.stdout).failOn, 'none');
+});
+
+test('screensweep guide prints AGENTS.md exactly, and the agent skill points to it', async () => {
+  const r = await runCli(['guide']);
+  assert.equal(r.code, 0);
+  assert.equal(r.stdout, fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8').replace(/\n$/, '') + '\n');
+  assert.ok(pkg.files.includes('AGENTS.md'), 'AGENTS.md ships in the package');
+  assert.match(skillMarkdown(), /npx screensweep guide/);
+  assert.match(skillMarkdown(), /\*\*Notes\*\* are things screensweep saw but cannot judge/);
 });
 
 test('main() returns codes in-process too (used by the bin)', async () => {

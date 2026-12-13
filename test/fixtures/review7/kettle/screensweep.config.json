@@ -1,8 +1,0 @@
-{"routes":["/","/recipe/r1","/recipe/r2"],
- "flows":[
-  {"name":"cookies","steps":[{"goto":"/"},{"expect":"We use cookies to remember your saved recipes."},{"tap":"Essential only"},{"expect":{"text":"We use cookies to remember your saved recipes.","visible":false}},{"expect":"Mushroom ragù"}]},
-  {"name":"save recipe","steps":[{"goto":"/recipe/r2"},{"tap":"Got it"},{"tap":"Save"},{"expect":{"text":"Saved to your cookbook","transient":true}},{"expect":{"text":"Saved","match":"exact"}}]},
-  {"name":"share menu","steps":[{"goto":"/recipe/r1"},{"tap":"Got it"},{"tap":{"label":"More options"}},{"tap":"Copy link"},{"expect":{"text":"Link copied","transient":true}}]},
-  {"name":"search","steps":[{"goto":"/"},{"type":{"target":"Search recipes","text":"leek"}},{"expect":"Leek and potato soup"},{"expect":{"text":"Smoky bean chilli","visible":false}}]},
-  {"name":"method","steps":[{"goto":"/recipe/r1"},{"expect":"Step 6: Blend until smooth and season."}]}
- ]}

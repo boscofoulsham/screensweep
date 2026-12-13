@@ -1,0 +1,223 @@
+{
+ "routes": [
+  "/",
+  "/profile",
+  "/prefs",
+  "/thread",
+  "/basket",
+  "/inbox",
+  "/notes",
+  "/tasks",
+  "/stats",
+  "/picks",
+  "/meals",
+  "/select",
+  "/compose",
+  "/rsvp"
+ ],
+ "flows": [
+  {
+   "name": "B1 nickname",
+   "steps": [
+    {
+     "goto": "/profile"
+    },
+    {
+     "type": {
+      "target": "Nickname",
+      "text": "Bo"
+     }
+    },
+    {
+     "tap": "Save"
+    },
+    {
+     "expect": "Saved"
+    }
+   ]
+  },
+  {
+   "name": "B2 digest",
+   "steps": [
+    {
+     "goto": "/prefs"
+    },
+    {
+     "tap": {
+      "label": "Weekly digest"
+     }
+    },
+    {
+     "wait": 2000
+    }
+   ]
+  },
+  {
+   "name": "B3 chat search",
+   "steps": [
+    {
+     "goto": "/thread"
+    },
+    {
+     "expect": "Newest: gate code changed"
+    },
+    {
+     "tap": {
+      "label": "Search messages"
+     }
+    },
+    {
+     "expect": "Search this chat"
+    }
+   ]
+  },
+  {
+   "name": "B4-6 basket remove undo",
+   "steps": [
+    {
+     "goto": "/basket"
+    },
+    {
+     "tap": {
+      "label": "Remove Bean poles"
+     }
+    },
+    {
+     "expect": "Removed Bean poles"
+    },
+    {
+     "tap": "Undo"
+    },
+    {
+     "expect": {
+      "label": "Remove Bean poles"
+     }
+    }
+   ]
+  },
+  {
+   "name": "B7 archive undo",
+   "steps": [
+    {
+     "goto": "/inbox"
+    },
+    {
+     "tap": {
+      "label": "Archive Plover Hale's message"
+     }
+    },
+    {
+     "expect": "Archived"
+    },
+    {
+     "tap": "Undo"
+    },
+    {
+     "expect": {
+      "label": "Archive Plover Hale's message"
+     }
+    }
+   ]
+  },
+  {
+   "name": "B8 note undo",
+   "steps": [
+    {
+     "goto": "/notes"
+    },
+    {
+     "tap": {
+      "label": "Delete note Kit list"
+     }
+    },
+    {
+     "expect": "Note deleted"
+    },
+    {
+     "tap": "Undo"
+    },
+    {
+     "expect": "Kit list"
+    }
+   ]
+  },
+  {
+   "name": "B9 monthly",
+   "steps": [
+    {
+     "goto": "/stats"
+    },
+    {
+     "tap": "Monthly"
+    },
+    {
+     "expect": "January: 38 km"
+    }
+   ]
+  },
+  {
+   "name": "B11 breakfast",
+   "steps": [
+    {
+     "goto": "/meals"
+    },
+    {
+     "expect": "Breakfast"
+    }
+   ]
+  },
+  {
+   "name": "B12 select",
+   "steps": [
+    {
+     "goto": "/select"
+    },
+    {
+     "tap": {
+      "label": "Select Receipt 3"
+     }
+    },
+    {
+     "expect": "Delete 1 selected"
+    }
+   ]
+  },
+  {
+   "name": "B13 compose",
+   "steps": [
+    {
+     "goto": "/compose"
+    },
+    {
+     "type": {
+      "target": "Post text",
+      "text": "Morning dig on the far beds"
+     }
+    },
+    {
+     "expect": "Draft saved"
+    },
+    {
+     "tap": "Save"
+    },
+    {
+     "expect": "Post saved"
+    }
+   ]
+  },
+  {
+   "name": "B14 rsvp",
+   "steps": [
+    {
+     "goto": "/rsvp"
+    },
+    {
+     "tap": "I'm going"
+    },
+    {
+     "wait": 2000
+    }
+   ]
+  }
+ ]
+}

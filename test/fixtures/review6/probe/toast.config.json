@@ -1,6 +1,0 @@
-{"routes":["/toast-status"],"flows":[
- {"name":"status transient","steps":[{"goto":"/toast-status"},{"tap":"Copy invite code"},{"expect":{"text":"Invite code copied","transient":true}}]},
- {"name":"plain transient","steps":[{"goto":"/toast-plain"},{"tap":"Copy invite code"},{"expect":{"text":"Invite code copied","transient":true}}]},
- {"name":"status plain expect","steps":[{"goto":"/toast-status"},{"tap":"Copy invite code"},{"expect":"Invite code copied"}]},
- {"name":"plain plain expect","steps":[{"goto":"/toast-plain"},{"tap":"Copy invite code"},{"expect":"Invite code copied"}]}
-]}
