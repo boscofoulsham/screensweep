@@ -12,13 +12,14 @@ The report has two parts, and they are handled differently.
 1. Fix the issues first. Re-run until the exit code is 0 (or until what is left is something the person has to decide, such as a visual change against the baseline).
 2. Then go through the notes, one kind at a time, in the order of this guide. For each note:
    - read the `observed` sentence, the step and the element;
-   - open its evidence (paths are relative to `report.md`): `before`, `during` and `after` are crops around the element for `revert` and `flicker`, with a red box; `crop` is the element on the screen for the other notes; `screenshot` is the whole screen. `during` is only there when a screenshot was taken while the text showed; if it is missing, use the `On screen` sequence, which gives the times;
+   - open its evidence (paths are relative to `report.md`): `before`, `during` and `after` are crops around the element for `revert` and `flicker`, with a red box; `crop` is the element on the screen for the other notes; `marker`, when the element is off the screen, is the whole screen with a red arrow at the edge pointing to where it is; `screenshot` is the whole screen. `during` is only there when a screenshot was taken while the text showed; if it is missing, use the `On screen` sequence, which gives the times;
    - read the code of that screen;
    - decide: **a bug** (fix it), **intended** (leave it), or **unsure** (ask the person).
 3. Never decide "intended" just because it is convenient. Decide it from the code: a rollback is intended when the code rolls back on purpose and tells the user; a slide is intended when it is part of a carousel the user can move.
 4. When you are unsure, do not guess. Collect your questions and ask the person in one message. Quote the note and say what you found in the code, for example: "On /tasks, 'Fence repair: done ✓' flips back to 'to do' 1.7 s after Mark done, and nothing on screen says why. I cannot find code that undoes it on purpose. Is a sync expected to reject this, or is it a bug?"
 5. When a note is judged intended and will keep coming back, you may add an `ignore` rule to `screensweep.config.json` for that note only (by `check` set to the note kind, `route`, and `text` or `selector`), and tell the person you did. Do not ignore whole kinds.
-6. At the end, tell the person what you fixed, what you judged intended and why, and what you are asking.
+6. Read "Messages" at the end of the report too. If a browser dialog opened (`alert`, `confirm`, `prompt`), screensweep answered OK; what followed is the OK path.
+7. At the end, tell the person what you fixed, what you judged intended and why, and what you are asking.
 
 A note seen in only some states (say, large text only) is a strong hint: something about that state (longer text, a smaller screen) triggers it. `revert` and `flicker` notes can differ from run to run; one that appears once is still worth reading. The same note on several screens or states is listed once with all of them.
 
@@ -48,7 +49,7 @@ In the code, `book()` sets the booking optimistically, the request fails with 40
 
 **How to judge.**
 
-- **A bug** when the user briefly sees something wrong or contradictory: a default or stale value rendered before the real one ("Invite Sam" before "You + Sam"), an empty state before the data ("Inbox empty" for 250 ms while items exist), a card that appears and is removed by a second render, a button label that jumps.
+- **A bug** when the user briefly sees something wrong or contradictory: a default or stale value rendered before the real one ("Invite Sam" before "You + Sam"), an empty state before the data ("Inbox empty" or "No messages yet" for 250 ms while items exist: render nothing or a loading state until the data is there), a card that appears and is removed by a second render, a button label that jumps.
 - **Intended** when it is a deliberate transient state: a loading or progress message, a skeleton swapped for content, a "Copied!" or "Saved" confirmation that comes and goes, a value that animates on purpose.
 
 **Worked example 3: a real flicker vs loading.**
@@ -70,12 +71,14 @@ Note B: flow `monthly`, step `tap "Monthly"`: *"March: 51 km" (and 1 more text) 
 
 ### unreachable
 
-**What it means.** Text or a control is rendered (not `display: none`, not `visibility: hidden`, not transparent) and not inside `inert`, `hidden` or `aria-hidden="true"` content, but a person cannot see it: it is not on top on the screen, and scrolling the way a person can does not bring it into view. Content behind an open dialog, sheet or drawer, and content under a toast, is not reported. The note says where the box is, what is on top of its middle, what places it (a transform or a position) and how far its scroll view is scrolled.
+**What it means.** Text or a control is rendered (not `display: none`, not `visibility: hidden`, not transparent) and not inside `inert`, `hidden` or `aria-hidden="true"` content, but a person cannot see it: something hides it or it is off the screen, and scrolling did not change that. Content behind an open dialog, sheet or drawer, a visually hidden link, and a header that comes back with one scroll are not reported. The note says where the box is, what is on top of it (now, or once it is scrolled as far into view as it goes), what places it (a transform or a position) and how far its scroll view is scrolled. When the cover is a live region, the note names it with its text: *"Turnstone" is under "Teal released Undo" (…, a live region: a toast or a banner)*.
 
 **How to judge.**
 
-- **Intended** when it is something closed on purpose: a toast or snackbar parked below the screen after it hid, a bottom sheet resting off screen until opened, a drawer slid away. These are fine, but they should be hidden properly while closed (`aria-hidden="true"` and `inert`, or `display: none` after the animation), so screen readers and keyboard users do not reach them; you may add that, and the note goes away.
-- **A bug** when the user needs it and cannot get to it: a header or search panel lifted above the top of its list by a class that never changes, the last rows of a list under a tab bar with no bottom padding, a panel taller than the screen that does not scroll, content above a list that starts scrolled to the end.
+- **Intended** when it is something closed on purpose: a toast or snackbar parked below the screen after it hid, a bottom sheet resting off screen until opened, a drawer slid away, a "Skip to content" link that slides in on focus. Closed panels should be hidden properly while closed (`aria-hidden="true"` and `inert`, or `display: none` after the animation), so screen readers and keyboard users do not reach them; you may add that, and the note goes away.
+- **Intended** when the cover is a toast that goes away by itself after a few seconds. Check the code for the timer.
+- **A bug** when the cover stays: a cookie or offline banner over the last button, a tab bar over the last rows of a list with no bottom padding.
+- **A bug** when the user needs it and cannot get to it: a header or search panel lifted above the top of its list by a class that never changes, a panel taller than the screen that does not scroll, content above a list that starts scrolled to the end.
 
 **Inverted lists.** A chat list drawn upside down (React Native's `FlatList inverted`, which React Native Web renders with `transform: scaleY(-1)` on the list and each row) is handled by the browser's own scrolling, so its older messages are reachable and are not reported. If you see a note on an inverted list, it is about something else (usually a panel over it); read the transform it names.
 
@@ -109,7 +112,7 @@ Note B: `/inbox`: *The sticky element "Recent searches" (top: 0px, transform mat
 
 ### background
 
-**What it means.** A text's contrast could not be checked exactly: its background includes an image, gradient, filter or blend mode, the screenshot shows a different colour behind it than the styles say (something else is drawn there), or the background behind it is not one colour. In the screenshot, at least one colour behind it falls short of WCAG AA; the note gives that ratio.
+**What it means.** A text's contrast could not be checked exactly: its colours include an image, gradient, filter, blend mode or text shadow, the screenshot shows a different colour behind it than the styles say (something else is drawn there), or the background behind it is not one colour. In the screenshot, at least one colour behind it falls short of WCAG AA; the note gives that ratio. When the note gives no ratio, nothing could be measured (too few pixels, or only emoji and symbols): look at the crop.
 
 **How to judge.** Open the crop. A bug when the text really is hard to read there (light text on a light part of a photo, grey on a coloured bar that sits under it). Intended only when the text is readable over every part of its background; otherwise add a scrim, a text shadow, or move the text onto a solid area.
 
@@ -125,6 +128,12 @@ Note B: `/inbox`: *The sticky element "Recent searches" (top: 0px, transform mat
 
 **How to judge.** A bug when the tap should have done something: the handler is not attached, is attached to another element, returns early, or a stale closure makes it do nothing. Intended for a control that is already in the state the tap asks for (tapping the tab that is already selected), or one that changes something screensweep cannot see (a native share sheet, a clipboard write). Check the handler.
 
+### request
+
+**What it means.** The server answered a request with HTTP 400 or above, or did not answer. The note gives the method, the URL and the answer.
+
+**How to judge.** Look at the `after` screenshot and at the code that sends it. Intended when the flow is about that answer and the user is told: a wrong password (401), a form the server rejects (422), a slot that has gone (409). A bug when nothing on the screen says so, when a file of the app itself is missing (an image, a script), or when the flow expected the request to work.
+
 ### content
 
 **What it means.** The same screen shows different text in dark mode and light mode, on every phone size and text size swept (text about the theme itself is left out).
@@ -139,6 +148,6 @@ Note B: `/inbox`: *The sticky element "Recent searches" (top: 0px, transform mat
 
 ## The exact checks, briefly
 
-The README defines each one exactly. In short: `overflow` (text cut off by its own container, text running past its own box, elements past the screen edge in normal flow), `tap-target` (under 44 px, medium under 24 px), `contrast` (below WCAG AA on a settled screen, when the styles and the screenshot agree), `console-error`, `flow` (a `tap`, `type` or `expect` step that failed, with the reason), `visual-diff` (against the accepted baseline). A failing `flow` step can also mean the flow is out of date: if the app changed on purpose, update the flow, and say so.
+The README defines each one exactly. In short: `overflow` (text cut off by its own container, text running past its own box, elements past the screen edge in normal flow), `tap-target` (under 44 px, medium under 24 px), `contrast` (below WCAG AA on a settled screen, when the styles and the screenshot agree), `console-error` (the app's own `console.error`, or an uncaught error), `flow` (a `tap`, `type` or `expect` step that failed, with the reason), `visual-diff` (against the accepted baseline). A failing `flow` step can also mean the flow is out of date: if the app changed on purpose, update the flow, and say so.
 
 A flow step that times out on a toast's button ("the tap did not land within 3000 ms: it went away before the tap landed") on a slow machine can be the machine, not the app: a tap has one timeout (`stepTimeout`, 3000 ms), and it only starts after the previous step's `burst.duration` and the look at the screen. A toast shown for less time than that timeout can be gone before the tap on a busy machine. Check how long the toast stays before changing the app.

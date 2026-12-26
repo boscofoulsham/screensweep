@@ -117,7 +117,7 @@ Run it from your project root: if there is an Expo Router `app/` or `src/app/` f
 | | Issues | Notes |
 | --- | --- | --- |
 | What | Exact checks: measured, with the definitions below | Things seen that need a judgement about what the app meant |
-| Ids | `overflow` `tap-target` `contrast` `console-error` `flow` `visual-diff` | `revert` `flicker` `clipped` `unreachable` `sticky` `covered` `sideways` `background` `loop` `no-change` `content` `judge` |
+| Ids | `overflow` `tap-target` `contrast` `console-error` `flow` `visual-diff` | `revert` `flicker` `clipped` `unreachable` `sticky` `covered` `sideways` `background` `loop` `no-change` `request` `content` `judge` |
 | Severity and suggested fix | Yes | No |
 | Exit code | Decide it | Never change it |
 | Who acts | Fix them | The coding agent judges each one with [AGENTS.md](AGENTS.md): a bug, intended, or ask the person |
@@ -135,7 +135,7 @@ Text is measured line by line on its words (a space left hanging at the end of a
 | Case | Rule | Severity |
 | --- | --- | --- |
 | Cut off by its container | The nearest box that hides overflow on that axis (`hidden` or `clip`, not a scroll view) cuts a line by more than 1 px, with part of the text inside and part outside. Everything from the text's own box up to that container is in normal flow: no transform, no absolute, fixed or sticky position, and the container has not been scrolled by code. Sideways, the text must also be more than 1 px wider than its own box's content area. Up and down, the letters are measured, not the line box: 18% of the font size is taken off the top and 12% off the bottom (at most a quarter and a fifth of the line). Not counted: `-webkit-line-clamp` (React Native's `numberOfLines`), and sideways `text-overflow: ellipsis` on that container | high; low when less than half the font size is cut off up or down |
-| Runs past its own box | A line runs more than 2 px past the side of its own box (inside the border), and nothing in the row above cuts it. Not counted when that box hides or scrolls its own overflow | medium |
+| Runs past its own box | A line runs more than 2 px past the side of its own box (inside the border), and nothing in the row above cuts it. Not counted when that box hides or scrolls its own overflow. In a view that only scrolls sideways (a code block), counted only when the text runs over something beside its box | medium |
 | Past the edge of the screen | An element's box ends more than 1 px past the left or right edge of the screen, it and everything around it are in normal flow, and no element around it hides or scrolls overflow sideways (the page's own `html` and `body` do not count). Several children of one element are one issue | high |
 
 So an inverted list (`transform: scaleY(-1)`), a carousel or tab track moved by a transform, a carousel moved by `scrollLeft`, and a card peeking out of a row are never `overflow` issues for being cut by the container they move in. Text cut by its container in any of those ways is a `clipped` note.
@@ -146,7 +146,7 @@ Links, buttons, form fields, elements with a control `role` and elements with a 
 
 - **Size:** the box on the screen, or the layout box before transforms when that is larger (a slide drawn at 90%). A checkbox or radio counts its label. React Native Web's `<Switch>`, drawn at 40×20, is judged at the 51×31 of the iOS system switch. A range input with `pointer-events: none` is judged by its thumb.
 - **Severity:** medium under 24×24 (WCAG 2.5.8), low from there to 44. Controls the browser draws itself (unstyled checkbox, radio, range, date, file, colour, select) are at most low.
-- **Left out:** disabled controls, links inside a line of text, controls entirely clipped away or off the side of the screen. WCAG's spacing exception is not applied.
+- **Left out:** disabled controls, links inside a line of text, visually hidden controls (a 1 px or clipped "Skip to content" link), controls entirely clipped away or off the side of the screen. WCAG's spacing exception is not applied.
 - Low ones with the same element, classes, parent and size are one issue with a count.
 
 ### contrast
@@ -154,14 +154,18 @@ Links, buttons, form fields, elements with a control `role` and elements with a 
 WCAG AA: 4.5:1, or 3:1 for text of at least 24 px, or 18.66 px bold.
 
 - **Settled screens only.** A screen that had not settled within `settle.timeout` is not checked, and the report says so under Messages.
-- **Colours** come from the styles: the text colour and every background and opacity around it, composited. The screenshot has to agree: the most common colour behind the letters must be at least 70% of what is there and within 16 (RGB distance) of the styles' colour. If not, or if there is a background image, gradient, filter or blend mode, it is not an issue; it is a `background` note when a colour behind it falls short. When the screenshot shows no usable background (under 8 pixels of it, text outside the picture, text with emoji), the styles' colours are used.
+- **Colours** come from the styles: the text colour and every background and opacity around it, composited.
+- **The screenshot must confirm the background,** or it is not an issue. It is read behind the words, leaving out words with an emoji or a symbol like © (they are drawn in their own colours): the most common colour there must be at least 70% of what is there and within 16 (RGB distance) of the styles' colour.
+- **Otherwise it is at most a `background` note:** when the screenshot shows something else there (a photo, a layer, a gradient), when the styles include a background image, gradient, filter, blend mode, text shadow or text outline, and when there are too few pixels to read.
 - **Severity:** high below 1.5:1, medium below 3:1, low above that and for text of one or two characters.
 - **Left out:** disabled controls, icon glyphs and emoji on their own, screen-reader-only text, rotated text, text under 10% opacity, and text with something drawn over the middle of its first line.
 - One issue per colour pair and screen.
 
 ### console-error
 
-`console.error`, or an uncaught error, while the screen or flow step was showing; or a route that failed to load or returned HTTP 400 or above. High. Chrome's own request for `/favicon.ico` is ignored.
+The app called `console.error`, or an error was not caught, while the screen or flow step was showing; or a route in the sweep failed to load or returned HTTP 400 or above. High.
+
+Lines the browser writes to the console by itself, such as `Failed to load resource: the server responded with a status of 401`, are not the app's and never fail a run. The failed request is a `request` note.
 
 ### flow
 
@@ -173,28 +177,29 @@ Only with a baseline. More than `visualDiff.maxDiffRatio` of the pixels differ f
 
 ## Notes
 
-Each note says what was observed, on which screen and state, at which step (the flow step, or `open /route`), and the element where there is one (`loop`, `content` and `judge` are about a whole screen). Evidence:
+Each note says what was observed, on which screen and state, at which step (the flow step, or `open /route`), and the element where there is one (`loop`, `request`, `content` and `judge` are not about one element). Evidence:
 
 - **`revert` and `flicker`** have crops with a red box around the element: `before` (the screen before the action; not on a page load), `after` (the end of the window), and `during` when a screenshot was taken while the text was showing. They also have the whole `screenshot` at the end, and the sequence of what was on the screen, in ms from the action.
-- **Layout notes** have a `crop` with a red box and the whole `screenshot`; found during a flow, also `before`, the screen before that step.
-- **`no-change` and `loop`** have `before` and `after`.
+- **Layout notes** have a `crop` with a red box and the whole `screenshot`; found during a flow, also `before`, the screen before that step. When the element is off the screen there is no crop but a `marker`: the screen with a red arrow at the edge, pointing to where it is.
+- **`no-change`, `loop` and, in a flow, `request`** have `before` and `after`. `content` has the dark `screenshot` and the `light` one.
 
 | Note | What was seen |
 | --- | --- |
 | `revert` | After a tap or typing, the screen showed new text for at least `flicker.revertAfterMs`, and then the text it showed before came back. Or: an `expect` passed, and up to `burst.duration` later, before the next action, it no longer held |
-| `flicker` | Text was replaced by other text and came back (after an action only if it took at most `flicker.maxFlashMs`; on a page load any duration), or text appeared and was gone within `flicker.maxFlashMs` |
+| `flicker` | Text was replaced by other text and came back (after an action only if it took at most `flicker.maxFlashMs`; on a page load any duration), or text appeared and was gone within `flicker.maxFlashMs`. That includes an empty state ("No messages yet") shown for at least 100 ms before the data replaces it |
 | `clipped` | Text hidden, entirely or in part, by a container that hides its overflow, in a way `overflow` does not count: the note names the transform, position or scroll offset between them |
-| `unreachable` | Text or a control that is rendered but not [visible](#what-visible-means), and not inside `inert`, `hidden` or `aria-hidden="true"`, behind an open dialog or large layer, or under a toast. At most 250 items per screen are tried; the report says when there were more |
-| `sticky` | A `position: sticky` element entirely outside its scroll view, past the edge it sticks to |
+| `unreachable` | Text or a control that is rendered but not [visible](#what-visible-means), and not inside `inert`, `hidden` or `aria-hidden="true"`, visually hidden, or behind an open dialog or large layer. When a live region (a toast, a banner) is what covers it, the note names it. Left out when one scroll brings it back: the page and its scroll views are scrolled by 60% of the screen, down and then up, and anything that moves by itself within a few frames (a header that hides on the way down) is not noted. At most 250 items per screen are tried; the report says when there were more |
+| `sticky` | A `position: sticky` element with text entirely outside its scroll view, past the edge it sticks to |
 | `covered` | Something painted over part of a text's letters. Pinned bars, live regions and layers over half the screen are not counted |
 | `sideways` | The page scrolls sideways because of something placed by a transform or a position |
-| `background` | Contrast that cannot be computed exactly and falls short of WCAG AA against at least one colour in the screenshot |
+| `background` | Contrast that cannot be measured exactly and falls short of WCAG AA against at least one colour in the screenshot. No ratio is given when the pixels could not be read or a filter or blend mode changes the text's own colour |
 | `loop` | In a flow, after a tap or a failed step, the same path and text as earlier in the flow, with another path in between |
-| `no-change` | A tap after which no text, element, attribute or scroll position changed, with no navigation. Not reported for form controls |
+| `no-change` | A tap after which no text, element, attribute or scroll position changed, with no navigation. Not reported for form controls, or when the tap opened a browser dialog or gave a `console-error` |
+| `request` | A request that was answered with HTTP 400 or above, or not at all: its method, URL (without the query string) and answer. Cancelled requests and `/favicon.ico` are left out |
 | `content` | Text that differs between light and dark mode in the same way at every phone and text size. Text about the theme itself is left out |
 | `judge` | Only with `--judge`: something a Claude model thought looked wrong |
 
-**The timing notes** come from a record of the visible text, taken on every DOM change. The window runs from the action to the next action (or the end of the flow), and at least `burst.duration`. It is split where the URL changes. Not looked at: text that is off the screen, text in `role="status"`, `role="alert"`, `role="progressbar"`, `aria-live` and `aria-busy` regions, text matching `flicker.ignoreText`, the tapped control's own label changing and changing back, avatar initials, a value the same screen had already shown before the action, and going blank and coming back. For "appeared and was gone", digits are ignored (clocks, counters), and so is text replaced in place by new text.
+**The timing notes** come from a record of the visible text, taken on every DOM change. The window runs from the action to the next action (or the end of the flow), and at least `burst.duration`. It is split where the URL changes. Not looked at: text that is off the screen, text in `role="status"`, `role="alert"`, `role="progressbar"`, `aria-live` and `aria-busy` regions, text matching `flicker.ignoreText`, the tapped control's own label changing and changing back, avatar initials, a value the same screen had already shown before the action, and going blank and coming back. For "appeared and was gone", digits are ignored (clocks, counters), and so is text replaced in place by new text, unless it reads like an empty state: it starts with "No", "Nothing", "None", "Empty", "You have no" or "There are no", or says something "is empty" (English only).
 
 ## Flows
 
@@ -210,7 +215,7 @@ Flows go in `screensweep.config.json` (see [Configuration](#configuration)). A f
 | `{"wait": 500}` | Wait in ms |
 | `{"expect": "Saved"}` | The text must become [visible](#what-visible-means) within `expectTimeout`, looked at every 100 ms. `"visible": false`: it must become not visible |
 | `{"expect": {"text": "Saved", "match": "exact"}}` | How text matches: `word` (default: case-sensitive whole words, so "Vegetarian" matches "Diet: Vegetarian" but not "Vegetarians"), `exact` (the element's whole text) or `substring` (any case) |
-| `{"expect": "Copied!", "transient": true}` | Also passes if the text was on the screen at any time since the last action and went again |
+| `{"expect": "Copied!", "transient": true}` | Also passes if the text was on the screen, or in a browser dialog, at any time since the last action and went again |
 | `{"expect": "Saved", "watch": 1500}` | Once it passes, the flow waits that many ms and checks once more; if it no longer holds, the step fails |
 | `{"reload": true}` | Reload the page |
 
@@ -220,18 +225,24 @@ Text inside the control that was just tapped does not satisfy an `expect` if tha
 
 ### What visible means
 
-The same rule decides `expect`, which element a `tap` picks, and the `unreachable` note. An element is visible when it is rendered (not `display: none`, `visibility: hidden` or `opacity: 0`, and at least 1×1 px) and is on top on the screen, now or after scrolling the way a person can:
+`expect` asks whether a person can see it, not whether it would take a tap. The same rule decides which element a `tap` looks for, and the `unreachable` note. An element is visible when it is rendered (not `display: none`, `visibility: hidden` or `opacity: 0`, and at least 1×1 px) and shows on the screen, now or after scrolling the way a person can:
 
-- **On top:** at one or more of seven points of its box (cut down by the containers that hide or scroll their overflow), nothing is painted over it. The points are 10, 30, 50, 70 and 90% across the middle, and 20 and 80% down the centre.
+- **Shows:** at one or more of seven points of its box (cut down by the containers that hide or scroll their overflow), nothing that hides it is painted over it. The points are 10, 30, 50, 70 and 90% across the middle, and 20 and 80% down the centre. `pointer-events` makes no difference.
+- **What hides it:** a background colour at 90% opacity or more, counting the opacity of everything around it. Under 60%, or other text, does not.
+- **What cannot be told:** under an image, a gradient, a canvas or a colour at 60 to 90%, which may be see-through. An `expect` never fails on that, whichever way it asks.
 - **Scrolling:** the browser scrolls it into view; anything a person cannot scroll (`overflow: hidden`) is put back. If that does not show it, each scroll view and the page are tried at their start and end, and for a sticky element, the element next to it. Then everything is put back where it was.
 
 The browser does the scrolling, so a list drawn upside down (`FlatList inverted`, `scaleY(-1)`) or laid out in reverse works like any other.
+
+### Browser dialogs
+
+`alert`, `confirm` and `prompt` are always answered OK, at once, and a `prompt` gets its default text. The report's Messages and the terminal say which dialog opened, at which step, and what was answered, and a step that then fails names it. To check a dialog's text, use `transient`: `{"expect": "Delete this list?", "transient": true}`. The Cancel path cannot be tested.
 
 ### Taps and toasts
 
 A `tap` has one timeout, `stepTimeout` (3000 ms). Within it, screensweep looks for the target every 100 ms, then taps it once it is visible, enabled, has stopped moving and nothing is on top of it at its centre. If a re-render replaces the element before the tap is sent, it is looked for again.
 
-Among the matches, exact text wins over a partial match, one on the screen over one that needs scrolling, a control over plain text, then the first in the document. Matches inside `inert`, `hidden` or `aria-hidden="true"` are never tapped.
+Among the matches, exact text wins over a partial match, one on the screen over one that needs scrolling, one that takes taps over one with `pointer-events: none`, a control over plain text, then the first in the document. Matches inside `inert`, `hidden` or `aria-hidden="true"` are never tapped.
 
 A tap that fails says one of:
 
@@ -377,13 +388,13 @@ The viewport and device pixel ratio stay the same. 1.35 is roughly iOS's largest
              selector|null, text|null, key, isNew, crop?, diff?, baseline?, sourceFile? }],
   notes: [{ id, fingerprint, kind, observed, screen, path, state, step|null,
             selector?, text|null, key, sequence?: [{ms, showing: string[]}],
-            evidence: {before?, during?, after?, crop?, screenshot?}, sourceFile? }],
+            evidence: {before?, during?, after?, crop?, marker?, screenshot?, light?}, sourceFile? }],
   messages: string[]
 }
 ```
 
 - `summary.notes` counts a note once per screen, however many states it was seen in; `notes` has one entry per state.
-- `messages` are about the run itself, such as a screen that did not settle.
+- `messages` are about the run itself: a screen that did not settle, a browser dialog that was answered. The terminal prints the first five.
 - `screen` is the route, or `flow:<name>` / `flow:<name> step N`. `sourceFile` is the Expo Router file a route came from.
 - `visibleText` is the text on the screen when it was checked. If you sweep a signed-in account it can contain personal data: treat `report.json` like a screenshot.
 - `fingerprint` is a hash of the id, path, state and `key`; `baseline` stores the issues' fingerprints as known. File paths are absolute.
@@ -422,13 +433,14 @@ No telemetry. The only network calls are to your app, and to the Anthropic API w
 ## Limits
 
 - **The web driver checks the web build of your app.** For Expo that is React Native Web: close to the native layout but not identical (fonts, safe areas, native-only components). It is a fast proxy, not a replacement for looking at the phone.
-- **An exact check can still fail something you meant.** It is exact about the geometry, not about intent. The main cases: a "Read more" preview cut at a fixed height in normal flow (`overflow`, high; use `-webkit-line-clamp`, or an `ignore` rule), text that runs past its own box inside a sideways scroll view (`overflow`, medium), and small controls you accept (`tap-target`).
-- **Exact checks miss what they do not define.** Text cut by a container that is moved by a transform, position or scroll offset is only a `clipped` note, even when it is a real bug (a grid too wide for its tab page). Clipped or covered images and icons are not seen at all.
+- **An exact check can still fail something you meant.** It is exact about the geometry, not about intent. The main cases: a "Read more" preview cut at a fixed height in normal flow (`overflow`, high; use `-webkit-line-clamp`, or an `ignore` rule), and small controls you accept (`tap-target`).
+- **Exact checks miss what they do not define.** Text cut by a container that is moved by a transform, position or scroll offset is only a `clipped` note, even when it is a real bug (a grid too wide for its tab page). Clipped or covered images and icons are not seen at all. An `expect` passes on text under an image or a gradient, even an opaque one.
 - **Notes are only as good as the judging.** Every carousel and tab view with hidden text gives a `clipped` note, and every rollback a `revert` note, also when they are right. Nothing in a note blocks a build. If your CI must fail on a value that reverts, write an `expect` with `watch`.
 - **A change after the next action is not attributed.** A value that reverts after the flow has moved on is only noted if it happens before the next action. Use `watch`, or a `wait`.
 - **Timing varies with the machine.** `revert`, `flicker` and which flow screens count as new can differ from run to run, and `expect` and `tap` can time out on a very busy machine. See [Taps and toasts](#taps-and-toasts) for short toasts. A `during` screenshot of a short flicker can be missing.
 - **Loading detection is a heuristic.** A loading state with no marker that stays still for longer than `settle.quiet` is checked as if it were the final screen. A permanent element that looks like a loading marker makes every visit wait for `settle.timeout`; mark it with `data-screensweep-ignore`.
-- **Scrolling is real.** To decide what is visible, scroll views are scrolled and put back at once. An app that reacts to scroll events may see that. Rows a virtualised list has not rendered are not seen.
+- **An empty state that flashes is recognised by its English words.** Any other text that is replaced in place on load is taken for a placeholder and not noted.
+- **Scrolling is real.** To decide what is visible, scroll views are scrolled and put back at once; when something is off the screen, also for a few frames. An app that reacts to scroll events may see that. Rows a virtualised list has not rendered are not seen.
 - **Where a tap lands** when two visible controls have the same text: the first in the document. Use a `role` and `name`, or a `testID`.
 - **Large pages are capped** at 2000 text elements, 1500 controls and, for elements past the screen edge, the first 6000 elements.
 - **Large text is an approximation** of Dynamic Type (see above). `allowFontScaling={false}` and `maxFontSizeMultiplier` are not reproduced on the web.
