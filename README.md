@@ -155,7 +155,7 @@ WCAG AA: 4.5:1, or 3:1 for text of at least 24 px, or 18.66 px bold.
 
 - **Settled screens only.** A screen that had not settled within `settle.timeout` is not checked, and the report says so under Messages.
 - **Colours** come from the styles: the text colour and every background and opacity around it, composited.
-- **The screenshot must confirm the background,** or it is not an issue. It is read behind the words, leaving out words with an emoji or a symbol like © (they are drawn in their own colours): the most common colour there must be at least 70% of what is there and within 16 (RGB distance) of the styles' colour.
+- **The screenshot must confirm the background,** or it is not an issue. It is read behind the words, leaving out words with an emoji or a symbol like © (they are drawn in their own colours) and lines with a bar or panel over a corner: the most common colour there, without the letters, must be at least 70% of what is there and within 16 (RGB distance) of the styles' colour.
 - **Otherwise it is at most a `background` note:** when the screenshot shows something else there (a photo, a layer, a gradient), when the styles include a background image, gradient, filter, blend mode, text shadow or text outline, and when there are too few pixels to read. Text behind a picture or a gradient gets neither.
 - **Severity:** high below 1.5:1, medium below 3:1, low above that and for text of one or two characters.
 - **Left out:** disabled controls, icon glyphs and emoji on their own, screen-reader-only text, rotated text, text under 10% opacity, and text with something drawn over the middle of its first line.
