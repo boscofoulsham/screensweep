@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="base.css">
+<style>
+  body { padding: 72px 16px 16px; }
+  header { position: fixed; top: 0; left: 0; right: 0; height: 56px; background: #fff; border-bottom: 1px solid #ccc; padding: 16px; z-index: 2; transition: transform 0.2s; }
+  header.up { transform: translateY(-100%); }
+  .row { height: 70px; }
+</style></head>
+<body>
+  <header id="hd">Seed shop</header>
+  <main id="m"></main>
+  <script>
+    document.getElementById('m').innerHTML = Array.from({ length: 24 }, (_, i) => `<div class="row"><button>Add packet ${i + 1}</button></div>`).join('') + '<p id="n">Basket: 0 items</p>';
+    document.querySelectorAll('button').forEach((b) => (b.onclick = () => (document.getElementById('n').textContent = `Added: ${b.textContent.slice(4)}`)));
+    // Slides away on the way down, comes back on the way up, a moment after the scroll.
+    const view = window;
+    const at = () => (view === window ? window.scrollY : view.scrollTop);
+    let last = 0;
+    view.addEventListener('scroll', () => {
+      if (Math.abs(at() - last) < 10) return;
+      document.getElementById('hd').classList.toggle('up', at() > last && at() > 80);
+      last = at();
+    });
+  </script>
+</body></html>

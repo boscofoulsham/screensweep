@@ -14,7 +14,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { runLayoutChecks, consoleIssues } from './checks.js';
 import { analyseFlicker, compileIgnore, windowEntries, screenIdentity, contentByScheme } from './timeline.js';
-import { readPng, writePng, cropWithBox, diffPngs, diffBounds } from './visual.js';
+import { readPng, writePng, cropWithBox, inPicture, markOffscreen, diffPngs, diffBounds } from './visual.js';
 import { describeStep, describeTarget } from './config.js';
 import { textMatches } from './drivers/web.js';
 import { slug, sleep, truncate } from './util.js';
@@ -142,22 +142,26 @@ export class Sweep {
         if (!(this.issues[dup].screen.startsWith('flow:') && !screen.startsWith('flow:'))) continue;
         this.issues.splice(dup, 1);
       }
-      if (png && issue.rect && issue.rect.w > 0 && issue.rect.h > 0) {
-        const file = this.fileName('shots', p, state.key, issue.check);
-        try {
-          writePng(file, cropWithBox(png, issue.rect, { scale }));
-          full.crop = file;
-        } catch {
-          /* rect outside the image: no crop */
-        }
+      const pic = png && this.picture(png, issue.rect, scale);
+      if (pic) {
+        full.crop = this.fileName('shots', p, state.key, issue.check);
+        writePng(full.crop, pic.png);
       }
       delete full.rect;
       this.issues.push(full);
     }
   }
 
+  /** A picture that shows where `rect` is: {crop: true, png} cut around it, or the screen with an arrow. Null without a size. */
+  picture(png, rect, scale) {
+    if (!rect || !(rect.w >= 1 && rect.h >= 1)) return null;
+    const crop = inPicture(png, rect, scale);
+    return { crop, png: crop ? cropWithBox(png, rect, { scale }) : markOffscreen(png, rect, { scale }) };
+  }
+
   /**
-   * Record notes. Layout notes get a crop of the screen's screenshot with a box (`png`) and, on a flow screen, the
+   * Record notes. Layout notes get a picture made from the screen's screenshot (`png`): `crop`, cut around the element
+   * with a box, or `marker`, the screen with an arrow to where the element is off it. On a flow screen also the
    * whole screen before the step (`before`). Timing notes carry `shots` (the screen before, during and after): each is cropped to
    * the note's `rect` with a box, or kept whole when the note is not about one element.
    */
@@ -167,21 +171,20 @@ export class Sweep {
       const full = { ...n, screen, path: p, state: state.id, step };
       if (ignored(full, this.config.ignore)) continue;
       full.fingerprint = fingerprint(full);
-      if (this.notes.some((x) => x.fingerprint === full.fingerprint)) continue;
-      const evidence = {};
+      const pic = png && this.picture(png, n.rect, scale);
+      // The same thing again is left out, unless it was off the screen before and can be seen now (a tab's page).
+      const dup = this.notes.find((x) => x.fingerprint === full.fingerprint);
+      if (dup && !(dup.evidence.marker && pic?.crop && !this.notes.some((x) => x.fingerprint === full.fingerprint && x.evidence.crop))) continue;
+      const evidence = { ...n.evidence };
       if (screenshot) evidence.screenshot = screenshot;
       if (before) {
         evidence.before = this.fileName('evidence', p, state.key, n.kind, 'before');
         fs.writeFileSync(evidence.before, before);
       }
-      if (png && n.rect && n.rect.w > 0 && n.rect.h > 0) {
-        const file = this.fileName('evidence', p, state.key, n.kind);
-        try {
-          writePng(file, cropWithBox(png, n.rect, { scale }));
-          evidence.crop = file;
-        } catch {
-          /* outside the screenshot */
-        }
+      if (pic) {
+        const k = pic.crop ? 'crop' : 'marker';
+        evidence[k] = this.fileName('evidence', p, state.key, n.kind);
+        writePng(evidence[k], pic.png);
       }
       for (const [k, value] of Object.entries(shots || {})) {
         // `during`: a screenshot taken wholly while the text in question was showing, if there is one.
@@ -238,7 +241,7 @@ export class Sweep {
   cropShot(buf, rect) {
     const png = readPng(buf);
     const scale = this.config.deviceScaleFactor;
-    if (!(rect.w > 0 && rect.h > 0) || rect.x + rect.w <= 0 || rect.y + rect.h <= 0 || rect.x * scale >= png.width || rect.y * scale >= png.height) return null;
+    if (!inPicture(png, rect, scale)) return null;
     return cropWithBox(png, rect, { scale, pad: 48 });
   }
 
@@ -246,13 +249,17 @@ export class Sweep {
    * Look at the screen now: the in-page snapshot, the full-page screenshot, then what moved meanwhile (so it
    * can be left out) and the visible text. The checks run after all jobs (analyse()).
    */
-  async inspectScreen(page, state, { screen, route, extraIssues = [], visualDiff = false, settled = true }) {
+  async inspectScreen(page, state, { screen, route, extraIssues = [], extraNotes = [], visualDiff = false, settled = true }) {
     const snap = await this.driver.snapshot(page);
     const buf = await this.driver.screenshot(page);
     const moved = await this.driver.remeasure(page);
     const parts = await this.driver.identityParts(page).catch(() => ({ texts: [] }));
+    if (snap.unreachable.length) {
+      const back = await this.driver.offAfterScroll(page);
+      snap.unreachable = snap.unreachable.filter((u, i) => !back.includes(i));
+    }
     const file = path.join(this.dirs().current, `${slug(screen)}__${state.key}.png`);
-    return { snap, buf, moved, file, extraIssues, visualDiff, settled, screen, path: route ?? snap.path, state, texts: parts.texts };
+    return { snap, buf, moved, file, extraIssues, extraNotes, visualDiff, settled, screen, path: route ?? snap.path, state, texts: parts.texts };
   }
 
   /** Run the checks on a captured screen (no browser calls). */
@@ -267,7 +274,7 @@ export class Sweep {
       if (vd) all.push(vd);
     }
     if (cap.snap.untested) this.messages.push(`${cap.screen} [${cap.state.id}]: ${cap.snap.untested} items were not tested for the unreachable note (at most 250 are scrolled into view per screen)`);
-    return { ...cap, png, issues: all, notes };
+    return { ...cap, png, issues: all, notes: [...cap.extraNotes, ...notes] };
   }
 
   commitScreen(r) {
@@ -321,7 +328,7 @@ export class Sweep {
 
   async visitRoute(page, state, route, withBurst) {
     const d = this.driver;
-    d.takeEvents(page);
+    for (const k of ['events', 'requests', 'dialogs']) d.take(page, k);
     const start = Date.now();
     let status = null;
     let loadError = null;
@@ -341,7 +348,8 @@ export class Sweep {
       if (left > 0) await sleep(left);
     }
     const extra = [];
-    const events = d.takeEvents(page);
+    this.tellDialogs(d.take(page, 'dialogs'), `${route} [${state.id}]`);
+    const events = d.take(page, 'events');
     if (loadError || (status && status >= 400)) events.unshift({ type: 'load', text: loadError ? `Page failed to load: ${loadError}` : `Page returned HTTP ${status}` });
     if (this.on('console-error')) extra.push(...consoleIssues(events));
     if (withBurst) {
@@ -353,10 +361,15 @@ export class Sweep {
         this.pending.push({ notes: found, ctx: { screen: route, path: route, state, step: `open ${route} (while it loaded)`, shots: { during: shotsTaken, after } } });
       }
     }
-    const cap = await this.inspectScreen(page, state, { screen: route, route, extraIssues: extra, visualDiff: true, settled: st.settled });
+    const cap = await this.inspectScreen(page, state, { screen: route, route, extraIssues: extra, extraNotes: requestNotes(d.take(page, 'requests').filter((r) => !r.page)), visualDiff: true, settled: st.settled });
     this.captured.push(cap);
     const parts = await d.identityParts(page);
     this.identitySet(state).add(seenIdentity(parts));
+  }
+
+  /** Under Messages: each browser dialog that opened, and that it was answered OK. */
+  tellDialogs(list, where) {
+    for (const x of list) this.messages.push(`${where}: the app opened ${describeDialog(x)}`);
   }
 
   identitySet(state) {
@@ -405,6 +418,7 @@ export class Sweep {
     const looked = new Set();
     let open = null; // the window of the last action: {i, mark, docId, path, load, before, during, feedback, prior}
     let prevShot = null; // the screen after the previous step
+    let dialogs = []; // browser dialogs opened since the last action: {i, type, text, value}
     const fallback = (p) => ({ path: p, texts: [], onScreen: [], layout: [], docId: null, now: Date.now(), changes: null, log: [] });
 
     // Timing notes for the window of an action, from the action to now (the next action, or the end of the flow).
@@ -441,7 +455,8 @@ export class Sweep {
         }
         const mark = before.now;
         const beforeId = screenIdentity(before.path, before.texts);
-        d.takeEvents(page);
+        d.take(page, 'events');
+        if (acting) dialogs = [];
         let failure = null;
         let during = null;
         let shots = null;
@@ -464,7 +479,7 @@ export class Sweep {
               await sleep(step.ms);
               break;
             case 'expect':
-              failure = await this.expectStep(page, step, open ? open.mark : mark, watched, i);
+              failure = await this.expectStep(page, step, open ? open.mark : mark, watched, i, dialogs);
               break;
           }
           if (acting) {
@@ -486,7 +501,12 @@ export class Sweep {
         const afterId = screenIdentity(after.path, after.texts);
         const afterShot = await d.viewShot(page);
         for (const w of watched) w.shot ??= afterShot;
-        const events = d.takeEvents(page);
+        const events = d.take(page, 'events');
+        const opened = d.take(page, 'dialogs').map((x) => ({ i, ...x }));
+        this.tellDialogs(opened, `${stepName(i)} [${state.id}]`);
+        dialogs.push(...opened);
+        const failed = requestNotes(d.take(page, 'requests'));
+        if (failed.length) this.pending.push({ notes: failed, ctx: { screen: screenKey, path: after.path, state, step: stepName(i), shots: { before: prevShot, after: afterShot } } });
         if (acting) {
           open = {
             i,
@@ -508,7 +528,8 @@ export class Sweep {
         if (!acting) await this.checkWatched(page, watched, { flow, state, screenKey, label, i, before: false, window: open, shot: afterShot });
 
         // A tap after which nothing in the page changed at all (no text, element or attribute) and that went nowhere.
-        if (step.kind === 'tap' && (!failure || failure.navigates) && !page.__ss.lastTappedNative && before.changes !== null && after.changes === before.changes && after.docId === before.docId && after.path === before.path) {
+        // Not when it opened a browser dialog, or when an error it threw or logged is already an issue.
+        if (step.kind === 'tap' && !opened.length && !events.length && (!failure || failure.navigates) && !page.__ss.lastTappedNative && before.changes !== null && after.changes === before.changes && after.docId === before.docId && after.path === before.path) {
           this.pending.push({
             notes: [{ kind: 'no-change', observed: `After tapping ${describeTarget(step.target)} nothing in the page changed: no text, element, attribute or inline style, and it did not navigate.`, text: step.target.text ?? null, ...(page.__ss.lastTappedAt ?? {}), key: `no-change|${flow.name}|${i}` }],
             ctx: { screen: screenKey, path: after.path, state, step: stepName(i), shots: { before: prevShot, after: afterShot } },
@@ -529,7 +550,7 @@ export class Sweep {
           stepIssues.push({
             check: 'flow',
             severity: 'high',
-            message: `${stepName(i)} failed: ${failure.message.replace(/[.\s]+$/, '')}.${failure.abort && i < flow.steps.length - 1 ? ' The rest of the flow was skipped.' : ''}`,
+            message: `${stepName(i)} failed: ${failure.message.replace(/[.\s]+$/, '')}.${dialogs.length ? ` Since the last action the app opened ${dialogs.map(describeDialog).join(', and ')}.` : ''}${failure.abort && i < flow.steps.length - 1 ? ' The rest of the flow was skipped.' : ''}`,
             selector: null,
             text: step.target?.text ?? null,
             rect: null,
@@ -582,7 +603,7 @@ export class Sweep {
       const item = watched[k];
       if (!final && item.until < now) continue;
       const vis = await this.driver.visibility(page, item.step.target).catch(() => null);
-      if (!vis || vis.visible === item.step.visible || vis.onlyTapped) continue;
+      if (!vis || vis.visible === item.step.visible || vis.unsure || vis.onlyTapped) continue;
       watched.splice(k, 1);
       const path = (await this.driver.identityParts(page).catch(() => ({ path: item.path }))).path;
       if (path !== item.path) continue;
@@ -641,20 +662,24 @@ export class Sweep {
   /**
    * expect: polls every 100 ms for expectTimeout ms until the target's visibility is as expected (README "What
    * visible means"). `transient` also passes if the text was on the screen at any moment since the last action
-   * (from the timeline). `watch` holds the flow that long and checks again. Returns a FlowError or null.
+   * (from the timeline), or in a browser dialog. An expect never fails on what cannot be told (`unsure`: at best
+   * under a picture or a half-transparent layer). `watch` holds the flow that long and checks again. Returns a FlowError or null.
    */
-  async expectStep(page, step, since, watched, i) {
+  async expectStep(page, step, since, watched, i, dialogs = []) {
     const c = this.config;
     const d = this.driver;
     const end = Date.now() + c.expectTimeout;
     let vis;
     for (;;) {
       vis = await d.visibility(page, step.target);
-      if (vis.visible === step.visible) break;
+      if (vis.visible === step.visible && !vis.unsure) break;
       if (Date.now() >= end) break;
       await sleep(100);
     }
-    let ok = vis.visible === step.visible;
+    let ok = vis.visible === step.visible || vis.unsure;
+    if (!ok && step.transient && step.visible && step.target.text) {
+      ok = dialogs.some((x) => textMatches(step.target, x.text));
+    }
     if (!ok && step.transient && step.visible && step.target.text) {
       const tl = await d.timeline(page).catch(() => ({ log: [] }));
       ok = windowEntries(tl.log, since).some((e) => e.t >= since && [...onScreenTexts(e), ...(e.live || [])].some((t) => textMatches(step.target, t)));
@@ -666,7 +691,7 @@ export class Sweep {
       }
       const offScreen = step.visible && vis.present > 0;
       return new FlowError(
-        `expected ${what} to be ${step.visible ? 'visible' : 'hidden'}, but it ${step.visible ? 'never became visible' : 'is visible'} (waited ${c.expectTimeout} ms)${offScreen ? `; it is in the page (${vis.present} match${vis.present === 1 ? '' : 'es'}) but a person cannot see it: not on top on the screen, and scrolling the way a person can does not bring it into view${vis.why ? `; ${vis.why}` : ''}` : ''}`,
+        `expected ${what} to be ${step.visible ? 'visible' : 'hidden'}, but it ${step.visible ? 'never became visible' : 'is visible'} (waited ${c.expectTimeout} ms)${offScreen ? `; it is in the page (${vis.present} match${vis.present === 1 ? '' : 'es'}) but a person cannot see it: not on top on the screen, and scrolling did not bring it into view${vis.why ? `; ${vis.why}` : ''}` : ''}`,
         false,
         offScreen ? `${what} is rendered but not visible: check its position, size, the transform or class that should bring it into view, and anything drawn over it.` : null,
       );
@@ -677,7 +702,7 @@ export class Sweep {
     if (step.watch != null) {
       await sleep(step.watch);
       const again = await d.visibility(page, step.target);
-      if (again.visible !== step.visible && !again.onlyTapped) {
+      if (again.visible !== step.visible && !again.unsure && !again.onlyTapped) {
         return new FlowError(`${what} was ${step.visible ? 'visible' : 'hidden'} at first, but ${step.visible ? 'no longer visible' : 'visible'} ${step.watch} ms later (watch)`, false);
       }
       return null;
@@ -732,7 +757,7 @@ export class Sweep {
       const ordered = [...this.screens].sort((a, b) => a.screen.localeCompare(b.screen) || a.state.localeCompare(b.state));
       for (const n of contentByScheme(ordered)) {
         const { screen, path: p, state: stateId, ...rest } = n;
-        this.addNotes([rest], { screen, path: p, state: this.states.find((x) => x.id === stateId) });
+        this.addNotes([rest], { screen, path: p, state: this.states.find((x) => x.id === stateId), step: `open ${p}` });
       }
     }
     return {
@@ -748,8 +773,30 @@ export class Sweep {
 
 function whyNot(r) {
   if (r.hidden && r.hidden === r.present) return ': the only matches are inside inert, hidden or aria-hidden content (such as an inactive tab screen), which a person cannot tap';
-  if (r.present) return `: it is in the page (${r.present} match${r.present === 1 ? '' : 'es'}) but a person cannot see it (not on top on the screen, and scrolling the way a person can does not bring it into view)`;
+  if (r.present) return `: it is in the page (${r.present} match${r.present === 1 ? '' : 'es'}) but a person cannot see it (not on top on the screen, and scrolling did not bring it into view${r.why ? `; ${r.why}` : ''})`;
   return '';
+}
+
+/** request note: failed requests, one per method, URL and answer. */
+export function requestNotes(list) {
+  const seen = new Map();
+  for (const r of list) {
+    const key = `request|${r.method} ${r.url.replace(/^https?:\/\/[^/]+/, '')}|${r.answer}`;
+    if (seen.has(key)) seen.get(key).times++;
+    else seen.set(key, { ...r, key, times: 1 });
+  }
+  return [...seen.values()].map((r) => ({
+    kind: 'request',
+    observed: `${r.method} ${r.url} ${/^HTTP/.test(r.answer) ? `was answered with ${r.answer}` : `failed (${r.answer})`}${r.times > 1 ? `, ${r.times} times` : ''}.`,
+    text: null,
+    key: r.key,
+  }));
+}
+
+/** 'a confirm dialog, "Delete this list?"; screensweep answered OK'. */
+export function describeDialog({ type, text, value }) {
+  const what = type === 'beforeunload' ? 'a "leave this page?" dialog' : `${type === 'alert' ? 'an' : 'a'} ${type} dialog, "${truncate(String(text).replace(/\s+/g, ' ').trim(), 120)}"`;
+  return `${what}; screensweep answered OK${type === 'prompt' ? ` with ${value ? `its default text, "${truncate(value, 60)}"` : 'no text'}` : ''}`;
 }
 
 /**

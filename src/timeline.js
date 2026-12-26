@@ -9,7 +9,13 @@
 //            while idle, only if the replacement lasted at most flicker.maxFlashMs), or a text appeared and was
 //            gone again within flicker.maxFlashMs. Digits are ignored for "appeared then gone", so clocks and
 //            counters do not count.
+//            Text replaced in place by new text is left out (a placeholder filled in), unless it reads like an
+//            empty state ("No messages yet"): that is shown as fact and is wrong a moment later.
 import { truncate } from './util.js';
+
+/** Text that says there is nothing to show. English only. */
+export const EMPTY_STATE = /^(no|nothing|none)\b(?!\.)|^(you have|there are|there is) no\b|\b(is|are) empty\b|^empty\b/i;
+const EMPTY_MIN_MS = 100; // shorter than this, nobody can read it
 
 export const normDigits = (s) => s.replace(/\d/g, '#');
 
@@ -49,7 +55,7 @@ export function analyseFlicker(entries, opts = {}) {
     // After a navigation the new screen is loading: judged like a page load.
     const kind = i === 0 ? opts.kind : 'load';
     const end = i === segments.length - 1 ? opts.end : segments[i + 1][0].t;
-    out.push(...analyseSegment(seg, { ...opts, kind, end, prior: i === 0 ? opts.prior : null, start: i === 0 ? opts.start : null }));
+    out.push(...analyseSegment(seg, { ...opts, kind, end, prior: i === 0 ? opts.prior : null, start: i === 0 ? opts.start : null, carried: i === 0 ? [] : segments[i - 1][segments[i - 1].length - 1].texts }));
   });
   return out;
 }
@@ -60,7 +66,7 @@ function boxesOverlap(a, b) {
 
 const quote = (list, n = 40) => list.map((s) => `"${truncate(s, n)}"`).join(', ');
 
-function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000, end = null, feedback = [], revertAfterMs = 500, prior = null, where = {}, start = null } = {}) {
+function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000, end = null, feedback = [], revertAfterMs = 500, prior = null, where = {}, start = null, carried = [] } = {}) {
   // `feedback`: the label of the control just tapped. Its own text changing and changing back
   // ("Copy" → "Copied!" → "Copy") is button feedback.
   const fb = new Set(feedback.map((f) => String(f).replace(/\s+/g, ' ').trim()).filter(Boolean));
@@ -80,7 +86,7 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
   });
   for (const s of states) s.norm = new Set([...s.raw].map(normDigits));
   const notes = [];
-  if (states.length < 3) return notes;
+  if (states.length < 2) return notes;
   // Times in the sequence count from the start of the window (the action), not from the entry before it.
   const t0 = Math.max(states[0].t, start ?? 0);
   const endT = end ?? states[states.length - 1].t;
@@ -178,9 +184,12 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
   const last = states[states.length - 1].norm;
   const seenOnNorm = new Set([...seenOn].map(normDigits));
   const allNorm = new Set(states.flatMap((s) => [...s.norm]).filter((x) => seenOnNorm.has(x)));
+  const carriedNorm = new Set(carried.map(normDigits));
   const flashes = new Map();
   for (const str of allNorm) {
-    if (first.has(str) || last.has(str) || reported.has(str)) continue;
+    // On a load the first entry can already be the empty state, unless it is left over from the screen before.
+    const empty = EMPTY_STATE.test(str);
+    if (last.has(str) || reported.has(str) || (first.has(str) && !(kind === 'load' && empty && !carriedNorm.has(str)))) continue;
     const startIdx = states.findIndex((s) => s.norm.has(str));
     let endIdx = startIdx;
     while (endIdx < states.length && states[endIdx].norm.has(str)) endIdx++;
@@ -188,7 +197,8 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
     if (dur > maxFlashMs) continue;
     const raw = [...states[startIdx].raw].find((s) => normDigits(s) === str) ?? str;
     // Replaced in place by new text (a placeholder swapped for the real title): progressive rendering.
-    if (endIdx < states.length) {
+    if (empty && dur < EMPTY_MIN_MS) continue;
+    if (endIdx < states.length && !empty) {
       const goneBox = states[endIdx - 1].box.get(raw);
       const prev = states[endIdx - 1].raw;
       if ([...states[endIdx].raw].some((t) => !prev.has(t) && boxesOverlap(goneBox, states[endIdx].box.get(t)))) continue;
@@ -261,6 +271,7 @@ export function contentByScheme(screens) {
       screen: route,
       path: states.values().next().value.path,
       state: darkState,
+      evidence: { screenshot: states.get(darkState)?.screenshot, light: states.get(darkState.replace(/^dark/, 'light'))?.screenshot },
       observed: `In dark mode this screen shows ${qq(example.onlyD)} where light mode shows ${qq(example.onlyL)} (the same on every phone size and text size swept).`,
       selector: null,
       text: truncate([...example.onlyD, ...example.onlyL].join(' | '), 80),

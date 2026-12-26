@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="base.css">
+</head>
+<body>
+  <h1>Inbox</h1>
+  <div id="box"><p>No messages yet</p></div>
+  <div id="log"><p>Fetching the harbour log</p></div>
+  <script>
+    // The empty state is shown as fact until the data is there; the log says it is being fetched.
+    setTimeout(() => {
+      document.getElementById('box').innerHTML = '<p>Rota for March</p>';
+      document.getElementById('log').innerHTML = '<p>Fog lifted at nine</p>';
+    }, 400);
+  </script>
+</body></html>

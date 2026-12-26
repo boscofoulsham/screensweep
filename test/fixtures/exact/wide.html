@@ -2,5 +2,8 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="base.css">
 <style>
   .drawer { position: absolute; top: 0; left: 100%; width: 280px; height: 100px; background: #eee; transform: translateX(10px); }
+  /* A carousel on the same page: its slides are past the screen edge, but inside a box that hides them. */
+  .rail { display: flex; overflow: hidden; }
+  .rail > div { flex: none; width: 300px; }
 </style></head>
-<body><p>A page with a drawer parked off its right edge.</p><div class="drawer">Menu</div></body></html>
+<body><p>A page with a drawer parked off its right edge.</p><div class="rail"><div>Slide one</div><div>Slide two</div><div>Slide three</div></div><div class="drawer">Menu</div></body></html>

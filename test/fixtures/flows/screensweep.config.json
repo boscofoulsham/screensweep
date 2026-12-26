@@ -46,6 +46,12 @@
           "expect": "April swim 6: 20 lengths"
         },
         {
+          "expect": {
+            "text": "Small print about oars",
+            "visible": false
+          }
+        },
+        {
           "tap": "Search messages"
         },
         {
@@ -179,6 +185,182 @@
         {
           "expect": "Draft kept",
           "watch": 15000
+        }
+      ]
+    },
+    {
+      "name": "shown not tappable",
+      "steps": [
+        {
+          "goto": "/shown.html"
+        },
+        {
+          "expect": "Email address"
+        },
+        {
+          "expect": {
+            "text": "Seal cove ticket",
+            "visible": false
+          }
+        },
+        {
+          "tap": "Keep walking"
+        },
+        {
+          "expect": "Kept"
+        },
+        {
+          "expect": "Walk saved"
+        }
+      ]
+    },
+    {
+      "name": "behind a dialog",
+      "steps": [
+        {
+          "goto": "/shown.html"
+        },
+        {
+          "tap": "Leave the walk"
+        },
+        {
+          "expect": "Leave now?"
+        },
+        {
+          "expect": "Harbour walks"
+        }
+      ]
+    },
+    {
+      "name": "tap under a lid",
+      "steps": [
+        {
+          "goto": "/shown.html"
+        },
+        {
+          "tap": "Seal cove ticket"
+        }
+      ]
+    },
+    {
+      "name": "browser dialogs",
+      "steps": [
+        {
+          "goto": "/dialogs.html"
+        },
+        {
+          "tap": "Delete list"
+        },
+        {
+          "expect": "List deleted"
+        },
+        {
+          "tap": "Rename list"
+        },
+        {
+          "expect": "Renamed to Allotment list"
+        },
+        {
+          "tap": "Show tip"
+        },
+        {
+          "expect": "Hold a row to move it",
+          "transient": true
+        },
+        {
+          "expect": "Tip shown"
+        }
+      ]
+    },
+    {
+      "name": "handled 404",
+      "steps": [
+        {
+          "goto": "/requests.html"
+        },
+        {
+          "tap": "Sign in"
+        },
+        {
+          "expect": "That email and password do not match"
+        }
+      ]
+    },
+    {
+      "name": "logged 404",
+      "steps": [
+        {
+          "goto": "/requests.html"
+        },
+        {
+          "tap": "Sync now"
+        }
+      ]
+    },
+    {
+      "name": "thrown",
+      "steps": [
+        {
+          "goto": "/requests.html"
+        },
+        {
+          "tap": "Open fittings"
+        }
+      ]
+    },
+    {
+      "name": "under a toast",
+      "steps": [
+        {
+          "goto": "/undertoast.html"
+        },
+        {
+          "tap": "Release Teal"
+        },
+        {
+          "expect": "Teal released"
+        }
+      ]
+    },
+    {
+      "name": "hiding header, page",
+      "steps": [
+        {
+          "goto": "/header-page.html"
+        },
+        {
+          "tap": "Add packet 20"
+        },
+        {
+          "expect": "Added: packet 20"
+        },
+        {
+          "expect": "Seed shop"
+        }
+      ]
+    },
+    {
+      "name": "hiding header, list",
+      "steps": [
+        {
+          "goto": "/header-list.html"
+        },
+        {
+          "tap": "Add packet 20"
+        },
+        {
+          "expect": "Added: packet 20"
+        }
+      ]
+    },
+    {
+      "name": "empty state",
+      "steps": [
+        {
+          "goto": "/inbox.html"
+        },
+        {
+          "expect": "Rota for March"
         }
       ]
     }

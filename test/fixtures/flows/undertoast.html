@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="base.css">
+<style>
+  html, body { height: 100%; overflow: hidden; padding: 0; }
+  .list { position: absolute; inset: 0; overflow-y: auto; }
+  .row { height: 60px; padding: 18px; border-bottom: 1px solid #ddd; }
+  .toast { position: fixed; left: 0; right: 0; bottom: 0; height: 90px; background: #1c2329; color: #fff; padding: 20px; }
+</style></head>
+<body>
+  <div class="list" id="list"></div>
+  <script>
+    document.getElementById('list').innerHTML = `<div class="row"><button id="go">Release Teal</button> <span id="b">Berth taken</span></div>` + Array.from({ length: 14 }, (_, i) => `<div class="row">Mooring ${i + 1}</div>`).join('');
+    document.getElementById('go').onclick = () => {
+      document.getElementById('b').textContent = 'Berth free';
+      const t = document.createElement('div');
+      t.className = 'toast';
+      t.setAttribute('role', 'status');
+      t.textContent = 'Teal released';
+      document.body.appendChild(t);
+      setTimeout(() => t.remove(), 30000);
+    };
+  </script>
+</body></html>

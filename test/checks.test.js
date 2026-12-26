@@ -156,6 +156,12 @@ test('overflow: text running past its own box with nothing cutting it is a mediu
   assert.equal(r.issues.length, 0);
 });
 
+test('overflow: in a view that only scrolls sideways, text past its own box counts only when it runs over something', () => {
+  const t = { rects: [R(10, 10, 600, 20)], blockBox: R(10, 10, 300, 20), clipX: clip(R(0, 0, 340, 60), { scroll: true }) };
+  assert.equal(checkOverflow(snap({ texts: [text({ ...t, beside: false })] })).issues.length, 0);
+  assert.equal(checkOverflow(snap({ texts: [text({ ...t, beside: true })] })).issues.length, 1);
+});
+
 test('overflow: anything that moved while it was measured, or is rotated, is left out', () => {
   const t = { rects: [R(10, 10, 300, 20)], blockBox: R(10, 10, 150, 20), blockPad: R(10, 10, 150, 20), clipX: clip(R(10, 10, 150, 20)) };
   assert.equal(checkOverflow(snap({ texts: [text({ ...t, moving: true })] })).issues.length, 0);
@@ -192,7 +198,7 @@ test('tap-target: below 24px is medium (WCAG 2.5.8), below 44px low, with the do
   assert.equal(r[0].severity, 'low');
   assert.match(r[0].message, /100×30px; Apple's guideline is 44×44/);
   assert.equal(checkTapTargets(snap({ interactives: [control({ rect: R(0, 0, 44, 44) })] })).length, 0);
-  for (const over of [{ inline: true }, { disabled: true }, { clippedAway: true }, { sideOff: true }, { moving: true }]) {
+  for (const over of [{ inline: true }, { disabled: true }, { srOnly: true }, { clippedAway: true }, { sideOff: true }, { moving: true }]) {
     assert.equal(checkTapTargets(snap({ interactives: [control({ rect: R(0, 0, 10, 10), ...over })] })).length, 0, JSON.stringify(over));
   }
   assert.equal(checkTapTargets(snap({ interactives: [control({ rect: R(0, 0, 13, 13), uaControl: true })] }))[0].severity, 'low', 'browser-drawn controls are a WCAG exception');
@@ -234,6 +240,9 @@ function pngWith(bg, fg, box, other = null) {
   return png;
 }
 
+// The contrast check on one text, with a screenshot that shows what the styles say (or `bg`).
+const seen = (t, bg = [255, 255, 255]) => checkContrast(snap({ texts: [t] }), { png: pngWith(bg, t.fg, t.rects[0]) });
+
 test('paintedColours: opacity applies to everything inside an element, as a group', () => {
   const plain = paintedColours([{ bg: [0, 0, 0, 0], opacity: 1 }], [0, 0, 0, 1], [255, 255, 255, 1]);
   assert.deepEqual(plain.fg.map(Math.round), [0, 0, 0, 1]);
@@ -253,13 +262,13 @@ test('contrast: styles and screenshot agree, so the ratio is exact; severity fol
   assert.equal(issues.length, 1);
   assert.equal(issues[0].severity, 'medium');
   assert.equal(issues[0].message, 'Text "Last synced" has contrast 1.74:1 (#c4c4c4 on #ffffff); WCAG AA needs 4.5:1.');
-  const invisible = checkContrast(snap({ texts: [text({ fg: [240, 240, 240, 1] })] })).issues[0];
+  const invisible = seen(text({ fg: [240, 240, 240, 1] })).issues[0];
   assert.equal(invisible.severity, 'high');
   assert.match(invisible.message, /below 1\.5:1 it is practically invisible/);
-  assert.equal(checkContrast(snap({ texts: [text({ fg: [118, 118, 118, 1] })] })).issues.length, 0, '#767676 on white is 4.54:1');
-  assert.equal(checkContrast(snap({ texts: [text({ fg: [150, 150, 150, 1], fontSize: 24 })] })).issues.length, 1, 'large text needs 3:1');
-  assert.equal(checkContrast(snap({ texts: [text({ fg: [130, 130, 130, 1], fontSize: 24 })] })).issues.length, 0);
-  assert.equal(checkContrast(snap({ texts: [text({ text: '42', fg: [200, 200, 200, 1] })] })).issues[0].severity, 'low', 'one or two characters');
+  assert.equal(seen(text({ fg: [118, 118, 118, 1] })).issues.length, 0, '#767676 on white is 4.54:1');
+  assert.equal(seen(text({ fg: [150, 150, 150, 1], fontSize: 24 })).issues.length, 1, 'large text needs 3:1');
+  assert.equal(seen(text({ fg: [130, 130, 130, 1], fontSize: 24 })).issues.length, 0);
+  assert.equal(seen(text({ text: '42', fg: [200, 200, 200, 1] })).issues[0].severity, 'low', 'one or two characters');
 });
 
 test('contrast: when the screenshot disagrees with the styles, or the background is not one colour, it is a background note', () => {
@@ -269,7 +278,7 @@ test('contrast: when the screenshot disagrees with the styles, or the background
   assert.equal(r.issues.length, 0);
   assert.equal(r.notes.length, 1);
   assert.equal(r.notes[0].kind, 'background');
-  assert.match(r.notes[0].observed, /^"Lane 8" in #14181c: the styles give #ffffff behind it but the screenshot shows #1f5f8b \(something else is drawn there\)\. Against #1f5f8b in the screenshot it measures 2\.\d\d:1; WCAG AA needs 4\.5:1\.$/);
+  assert.match(r.notes[0].observed, /^"Lane 8" in #14181c: the styles give #ffffff behind it but the screenshot shows #1f5f8b \(something else is drawn there\)\. Against #1f5f8b in the screenshot that is 2\.\d\d:1; WCAG AA needs 4\.5:1\.$/);
   // Two colours behind it (half the box on a dark panel).
   r = checkContrast(snap({ texts: [t] }), { png: pngWith([255, 255, 255], [20, 24, 28], R(10, 10, 100, 20), { x: 60, w: 300, c: [200, 60, 60] }) });
   assert.equal(r.issues.length, 0);
@@ -277,18 +286,46 @@ test('contrast: when the screenshot disagrees with the styles, or the background
   // A gradient in the styles: the pixels alone are not enough for a verdict.
   r = checkContrast(snap({ texts: [text({ ...t, unknowable: 'a background image or gradient', fg: [200, 200, 200, 1] })] }), { png: pngWith([255, 255, 255], [200, 200, 200], R(10, 10, 100, 20)) });
   assert.equal(r.issues.length, 0);
-  assert.match(r.notes[0].observed, /its background includes a background image or gradient/);
+  assert.match(r.notes[0].observed, /its colours include a background image or gradient/);
   // Nothing falls short: no note.
   r = checkContrast(snap({ texts: [t] }), { png: pngWith([250, 250, 250], [20, 24, 28], R(10, 10, 100, 20)) });
   assert.equal(r.issues.length + r.notes.length, 0);
 });
 
+test('contrast: without a clean reading of the pixels there is never an issue, and a note then gives no ratio', () => {
+  const pale = { text: 'Morning 🌱', fg: [255, 255, 255, 1], rects: [R(10, 10, 100, 20)] };
+  // White on what the styles call white, but the screenshot shows a dark photo: readable, so nothing at all.
+  let r = seen(text(pale), [28, 74, 46]);
+  assert.deepEqual([r.issues, r.notes], [[], []]);
+  // Only the words without an emoji are read (`clean`): the emoji's own colours are not the background's.
+  const png = pngWith([28, 74, 46], [255, 255, 255], R(10, 10, 100, 20), { x: 70, w: 40, c: [250, 240, 200] });
+  r = checkContrast(snap({ texts: [text({ ...pale, clean: [R(10, 10, 60, 20)] })] }), { png });
+  assert.deepEqual([r.issues, r.notes], [[], []]);
+  // No word to read, and no screenshot: a note without a ratio, or nothing.
+  r = checkContrast(snap({ texts: [text({ ...pale, clean: [] })] }), { png });
+  assert.equal(r.issues.length, 0);
+  assert.equal(r.notes.length, 1);
+  assert.match(r.notes[0].observed, /^"Morning 🌱": the styles give #ffffff on #ffffff, which falls short of WCAG AA, but its pixels in the screenshot could not be read .* so its contrast was not measured\.$/);
+  assert.equal(checkContrast(snap({ texts: [text({ ...pale, clean: [], fg: [17, 17, 17, 1] })] }), { png }).notes.length, 0, 'the styles are fine');
+  assert.equal(checkContrast(snap({ texts: [text({ ...pale, clean: [], rects: [R(10, 700, 100, 20)] })] }), { png }).notes.length, 0, 'off the picture');
+  assert.equal(checkContrast(snap({ texts: [text(pale)] })).issues.length, 0, 'no screenshot');
+  // A filter changes the text's own colour: no ratio either.
+  r = checkContrast(snap({ texts: [text({ ...pale, unknowable: 'a filter' })] }), { png: pngWith([250, 250, 250], [180, 180, 180], R(10, 10, 100, 20)) });
+  assert.equal(r.issues.length, 0);
+  assert.ok(r.notes.every((n) => !/:1/.test(n.observed)), JSON.stringify(r.notes));
+  // Text almost the colour of its background is still measured: every pixel is close to the text's colour.
+  r = seen(text({ text: 'Removed Bean poles', fg: [180, 185, 190, 1], layers: [{ bg: [198, 203, 208, 1], opacity: 1 }] }), [198, 203, 208]);
+  assert.equal(r.issues[0].severity, 'high');
+  assert.match(r.issues[0].message, /has contrast 1\.21:1 \(#b4b9be on #c6cbd0\)/);
+});
+
 test('contrast: covered, moving, disabled, icon and invisible text is not judged; one issue per colour pair', () => {
   const low = { fg: [200, 200, 200, 1] };
   for (const over of [{ occluded: true }, { moving: true }, { disabled: true }, { icon: true }, { srOnly: true }, { vis: [] }, { fg: [200, 200, 200, 0.05] }]) {
-    assert.equal(checkContrast(snap({ texts: [text({ ...low, ...over })] })).issues.length, 0, JSON.stringify(over));
+    const r = seen(text({ ...low, ...over }));
+    assert.equal(r.issues.length + r.notes.length, 0, JSON.stringify(over));
   }
-  const r = checkContrast(snap({ texts: [text({ ...low, text: 'One' }), text({ ...low, el: 5, text: 'Two words' })] }));
+  const r = checkContrast(snap({ texts: [text({ ...low, text: 'One' }), text({ ...low, el: 5, text: 'Two words' })] }), { png: pngWith([255, 255, 255], low.fg, R(10, 10, 100, 20)) });
   assert.equal(r.issues.length, 1);
   assert.match(r.issues[0].message, /\(2 text runs share this colour pair\)/);
   assert.equal(contrastRatio([118, 118, 118], [255, 255, 255]).toFixed(2), '4.54');
@@ -321,9 +358,15 @@ test('layout notes: unreachable grouped by cause, covered by layer, sticky and s
   const notes = layoutNotes(s);
   const by = (k) => notes.filter((n) => n.kind === k);
   assert.equal(by('unreachable').length, 2);
-  assert.equal(by('unreachable')[0].observed, '"Search this chat" (and 1 more item) is rendered but not visible, and scrolling the way a person can does not bring it into view: its box is at x 0, y -56 (375×56px) on a 375×667 screen; it is inside `#track`, placed by transform matrix(1, 0, 0, 1, 0, -56); its scroll view `#clip` is scrolled to 900px down and 0px across.');
+  assert.equal(by('unreachable')[0].observed, '"Search this chat" (and 1 more item) is rendered but not visible, and scrolling did not bring it into view: its box is at x 0, y -56 (375×56px) on a 375×667 screen; it is inside `#track`, placed by transform matrix(1, 0, 0, 1, 0, -56); its scroll view `#clip` is scrolled to 900px down and 0px across.');
   assert.match(by('unreachable')[1].observed, /^"Footer" is rendered but not visible.*the page itself cannot be scrolled \(its overflow is hidden\)/);
   assert.equal(by('unreachable')[1].key, 'unreachable|page');
+  // Under a live region: the note names it.
+  const [toast] = layoutNotes(snap({ elements: ['#page', '#row', '#toast'].map((x) => ({ selector: x, tag: 'div', text: x === '#toast' ? 'Teal released Undo' : '' })), unreachable: [{ el: 1, kind: 'text', label: 'Turnstone', rect: R(0, 726, 375, 20), cover: 2, live: true, scrolled: true, placed: null, scroller: null }] }));
+  assert.equal(toast.observed, '"Turnstone" is under "Teal released Undo" (`#toast`, a live region: a toast or a banner), and scrolling did not bring it clear: its box is at x 0, y 726 (375×20px) on a 375×667 screen.');
+  // Under anything else once scrolled into view.
+  const [bar] = layoutNotes(snap({ unreachable: [{ el: 2, kind: 'text', label: 'Last row', rect: R(0, 900, 375, 20), cover: 5, live: false, scrolled: true, placed: null, scroller: null }] }));
+  assert.match(bar.observed, /^"Last row" is rendered but not visible.*; scrolled as far into view as it goes, `#other` is on top\.$/);
   assert.equal(by('covered').length, 1);
   assert.equal(by('covered')[0].observed, '`#other` is drawn over part of "Alexandra Montgomery-Smith" (and 1 more text) (at 40% of the points tested along its lines).');
   assert.equal(by('sticky')[0].observed, 'The sticky element "Delete 1 selected" (top: auto, bottom: 0px, transform matrix(1, 0, 0, 1, 0, 61.6)) is not in view where it sticks. It sits at y 616 to 672, outside the visible box of `#clip` (y 56 to 610), which is scrolled to 0 of 764px.');
@@ -338,16 +381,17 @@ test('runLayoutChecks: each exact check and note can be switched off; data-scree
   const cut = text({ rects: [R(10, 10, 300, 20)], blockBox: R(10, 10, 150, 20), blockPad: R(10, 10, 150, 20), clipX: clip(R(10, 10, 150, 20)), fg: [200, 200, 200, 1] });
   const s = snap({ texts: [cut], interactives: [control({ rect: R(0, 0, 10, 10) })], stuck: [{ el: 1, label: 'Bar', rect: R(0, 700, 10, 10), transform: null, edges: { top: 'auto', bottom: '0px' }, scroller: null }] });
   const c = defaults();
-  let r = runLayoutChecks(s, c);
+  const png = pngWith([255, 255, 255], cut.fg, R(10, 10, 300, 20));
+  let r = runLayoutChecks(s, c, { png });
   assert.deepEqual(r.issues.map((i) => i.check).sort(), ['contrast', 'overflow', 'tap-target']);
   assert.deepEqual(r.notes.map((n) => n.kind), ['sticky']);
   c.checks = { ...c.checks, overflow: false, contrast: false, sticky: false };
   r = runLayoutChecks(s, c);
   assert.deepEqual(r.issues.map((i) => i.check), ['tap-target']);
   assert.equal(r.notes.length, 0);
-  r = runLayoutChecks(snap({ texts: [{ ...cut, ignore: ['overflow'] }] }), defaults());
+  r = runLayoutChecks(snap({ texts: [{ ...cut, ignore: ['overflow'] }] }), defaults(), { png });
   assert.deepEqual(r.issues.map((i) => i.check), ['contrast']);
-  r = runLayoutChecks(snap({ texts: [{ ...cut, ignore: [] }] }), defaults());
+  r = runLayoutChecks(snap({ texts: [{ ...cut, ignore: [] }] }), defaults(), { png });
   assert.equal(r.issues.length, 0);
   r = runLayoutChecks(snap({ stuck: [{ el: 1, label: 'Bar', rect: R(0, 700, 10, 10), transform: null, edges: { top: 'auto', bottom: '0px' }, scroller: null, ignore: ['sticky'] }] }), defaults());
   assert.equal(r.notes.length, 0);

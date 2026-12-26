@@ -6,6 +6,7 @@
 // app meant (a carousel, a parked panel, a badge over a name) becomes a note instead: what was seen, where, with
 // no severity and no fix (see src/notes.js and AGENTS.md).
 import { contrastRatio, blend, isLargeText, toHex, luminance } from './color.js';
+import { inPicture } from './visual.js';
 import { truncate } from './util.js';
 
 export function intersect(a, b) {
@@ -74,8 +75,8 @@ export const keeps = (x, id) => !x.ignore || !(x.ignore.length === 0 || x.ignore
  *   carousel is not "cut"). Up and down, the ink is used (the Range rect trimmed by inkRect). Not counted:
  *   text-overflow: ellipsis on the clipping box, -webkit-line-clamp, 1 px boxes and clip / clip-path (the
  *   visually-hidden pattern). Severity high; low when less than half the font size is cut off up or down.
- * - spill: a text's line runs more than 2 px past its own block's padding box sideways and nothing cuts it off.
- *   Severity medium.
+ * - spill: a text's line runs more than 2 px past its own block's padding box sideways and nothing cuts it off. In a
+ *   view that only scrolls sideways, only when it runs over something beside that block. Severity medium.
  * - wide: an element placed by normal flow all the way up (no transform, no absolute, fixed or sticky position
  *   on it or any ancestor), not inside anything that hides or scrolls overflow sideways, whose box runs more
  *   than 1 px past the left or right edge of the screen. Severity high.
@@ -124,7 +125,7 @@ export function checkOverflow(snap) {
     const spill = Math.max(e.x1 - (pad.x + pad.w), pad.x - e.x0);
     // Text running past its own box when that box hides or scrolls its own overflow is the box's business.
     const ownClip = cx && (cx.el === t.block || cx.tiny);
-    if (!cut && !ownClip && spill > 2 && !spills.has(t.block)) spills.set(t.block, { t, over: spill, edge: e.x1 - (pad.x + pad.w) >= pad.x - e.x0 ? 'right' : 'left' });
+    if (!cut && !ownClip && t.beside !== false && spill > 2 && !spills.has(t.block)) spills.set(t.block, { t, over: spill, edge: e.x1 - (pad.x + pad.w) >= pad.x - e.x0 ? 'right' : 'left' });
   }
   for (const c of cuts.values()) {
     const { t, clip, axis, over } = c;
@@ -232,7 +233,7 @@ export function checkTapTargets(snap, { min = 44, wcagMin = 24 } = {}) {
   // low: below Apple's 44pt guideline (tapTarget.min).
   const issues = [];
   for (const i of snap.interactives) {
-    if (i.disabled || i.inline || i.clippedAway || i.sideOff || i.moving) continue;
+    if (i.disabled || i.inline || i.srOnly || i.clippedAway || i.sideOff || i.moving) continue;
     // The box on the screen, or the layout box (before transforms) when that is larger: a slide drawn at 90% has
     // full-size buttons once it is the front one.
     const size = i.layout && Math.min(i.layout.w, i.layout.h) > Math.min(i.rect.w, i.rect.h) ? i.layout : i.rect;
@@ -353,7 +354,9 @@ function distToSegment(p, a, b) {
  * What is painted behind a run of text, read from the screenshot: the pixels in the text's line boxes,
  * binned to 16 levels per channel, without the bins within 48 of the text colour (the glyphs) and the
  * anti-aliasing on the line between text colour and background. `bg` is the most common remaining colour;
- * `uniform` is false when it is less than 70% of what remains. Null with fewer than 12 pixels, or 8 in `bg`.
+ * `uniform` is false when it is less than 70% of what remains. When every pixel is close to the text colour, the text
+ * hardly differs from its background: `bg` is then the most common colour of all. Null with fewer than 12 pixels, or 8
+ * in `bg`.
  * @returns {{bg: number[], others: number[][], uniform: boolean} | null}
  */
 export function sampleBackground(png, rects, fg, scale = 1) {
@@ -383,7 +386,7 @@ export function sampleBackground(png, rects, fg, scale = 1) {
   if (total < 12) return null;
   const list = [...bins.values()].map((b) => ({ n: b.n, c: b.sum.map((v) => v / b.n) })).sort((a, b) => b.n - a.n);
   const notText = list.filter((b) => dist(b.c, fg) > 48);
-  if (!notText.length) return null;
+  if (!notText.length) return list[0].n < 8 ? null : { bg: list[0].c, others: [], uniform: true };
   const dominant = notText[0];
   const solid = notText.filter((b) => b === dominant || distToSegment(b.c, fg, dominant.c) > 24);
   const solidTotal = solid.reduce((a, b) => a + b.n, 0);
@@ -396,12 +399,13 @@ const RANK = { low: 0, medium: 1, high: 2 };
 
 /**
  * contrast (exact): WCAG AA, 4.5:1, or 3:1 for large text (24 px, or 18.66 px bold). The text colour and its
- * background are composited from the styles (paintedColours). The screenshot must agree: the background read
- * from the pixels (sampleBackground) must be one colour and within 16 (RGB distance) of the styles' colour.
- * When it is not, or the styles cannot say (a background image or gradient, a filter, a blend mode), the text is
- * a `background` note instead, if any colour behind it falls short. When the pixels give no background (too
- * few, or all close to the text colour), the styles' colour is used. Not checked: disabled controls, icon glyphs
- * and emoji, visually-hidden text, text that moved while it was measured, text with less than 0.1 opacity.
+ * background are composited from the styles (paintedColours), and the screenshot must confirm the background: read
+ * from the pixels behind the words (sampleBackground; words with an emoji or a symbol like © left out), it must be
+ * one colour and within 16 (RGB distance) of the styles' colour. Without that there is never an issue. If the
+ * screenshot shows something else, or the styles cannot say (a background image or gradient, a filter, a blend mode, a
+ * text shadow), and a colour behind the text falls short, it is a `background` note. If the pixels cannot be read at
+ * all and the styles' colours fall short, it is a `background` note without a ratio. Not checked: disabled controls, icon
+ * glyphs and emoji, visually-hidden text, text that moved while it was measured, text with less than 0.1 opacity.
  * Severity: high below 1.5:1, medium below 3:1, low from 3:1 up and for one or two characters.
  */
 export function checkContrast(snap, { png = null, scale = 1 } = {}) {
@@ -415,25 +419,36 @@ export function checkContrast(snap, { png = null, scale = 1 } = {}) {
     if (painted.alpha < 0.1) continue;
     const large = isLargeText(t.fontSize, t.fontWeight);
     const need = large ? 3 : 4.5;
-    const hasEmoji = /\p{Extended_Pictographic}/u.test(t.text);
-    const sample = png && !hasEmoji ? sampleBackground(png, t.vis, painted.fg, scale) : null;
+    const sample = png ? sampleBackground(png, t.clean ?? t.vis, painted.fg, scale) : null;
     const over = (bg) => {
       const fg = blend([t.fg[0], t.fg[1], t.fg[2], Math.min(1, painted.alpha)], [...bg.slice(0, 3), 1]);
       return contrastRatio(fg, bg);
     };
-    if (t.unknowable || (sample && (!sample.uniform || dist(sample.bg, painted.bg) > 16))) {
-      if (!sample || coveredEls.has(t.el)) continue;
-      const colours = [sample.bg, ...sample.others].map((c) => c.map(Math.round));
-      const worst = colours.map((c) => ({ c, r: over(c) })).reduce((a, b) => (b.r < a.r ? b : a));
-      if (worst.r >= need - 0.005) continue;
-      const why = t.unknowable
-        ? `its background includes ${t.unknowable}, so the styles cannot give its colour`
-        : !sample.uniform
-        ? 'the background behind it in the screenshot is not one colour'
-        : `the styles give ${toHex(painted.bg)} behind it but the screenshot shows ${toHex(sample.bg)} (something else is drawn there)`;
+    if (t.unknowable || !sample || !sample.uniform || dist(sample.bg, painted.bg) > 16) {
+      if (coveredEls.has(t.el)) continue;
+      let observed;
+      if (!sample) {
+        // Off the picture (parked below the screen): nobody sees it now.
+        if (!png || !t.vis.some((r) => inPicture(png, r, scale))) continue;
+        if (contrastRatio(painted.fg, painted.bg) >= need - 0.005) continue;
+        observed = `${q(t.text)}: the styles give ${toHex(painted.fg)} on ${toHex(painted.bg)}, which falls short of WCAG AA, but its pixels in the screenshot could not be read (too few, or only emoji and symbols), so its contrast was not measured.`;
+      } else {
+        const colours = [sample.bg, ...sample.others].map((c) => c.map(Math.round));
+        const worst = colours.map((c) => ({ c, r: over(c) })).reduce((a, b) => (b.r < a.r ? b : a));
+        if (worst.r >= need - 0.005) continue;
+        const why = t.unknowable
+          ? `its colours include ${t.unknowable}, so the styles cannot give them`
+          : !sample.uniform
+          ? 'the background behind it in the screenshot is not one colour'
+          : `the styles give ${toHex(painted.bg)} behind it but the screenshot shows ${toHex(sample.bg)} (something else is drawn there)`;
+        // A filter or a blend mode changes the text's own colour too: there is no ratio to give.
+        observed = /^a (filter|blend)/.test(t.unknowable ?? '')
+          ? `${q(t.text)}: ${why}, and its contrast was not measured. The screenshot shows ${toHex(worst.c)} behind it.`
+          : `${q(t.text)} in ${toHex(painted.fg)}: ${why}. Against ${toHex(worst.c)} in the screenshot that is ${worst.r.toFixed(2)}:1; WCAG AA needs ${need}:1.`;
+      }
       notes.push({
         kind: 'background',
-        observed: `${q(t.text)} in ${toHex(painted.fg)}: ${why}. Against ${toHex(worst.c)} in the screenshot it measures ${worst.r.toFixed(2)}:1; WCAG AA needs ${need}:1.`,
+        observed,
         selector: sel(snap, t.el),
         text: truncate(t.text, 80),
         rect: toRect(extent(t.rects)),
@@ -474,7 +489,8 @@ export function checkContrast(snap, { png = null, scale = 1 } = {}) {
  * Notes from the snapshot that are not about clipping or colour:
  * - unreachable: rendered text or a control, outside inert / hidden / aria-hidden content and not clipped away,
  *   that is not on top on the screen now nor after scrolling it into view the way a person can (the same test
- *   as `expect`, window.__ss.lib.seeable in src/inpage.js);
+ *   as `expect`, window.__ss.lib.seeable in src/inpage.js), and that one scroll does not move (offAfterScroll). When a
+ *   live region (a toast, a banner) covers it, the note says so;
  * - covered: text on the screen with something painted over part of its letters;
  * - sticky: an element with position: sticky, with text, that is entirely outside the visible box of the
  *   containers around it at the scroll position the screen is at;
@@ -493,14 +509,16 @@ export function layoutNotes(snap) {
     const u = list[0];
     const more = list.length > 1 ? ` (and ${list.length - 1} more item${list.length > 2 ? 's' : ''})` : '';
     const facts = [`its box is at x ${Math.round(u.rect.x)}, y ${Math.round(u.rect.y)} (${Math.round(u.rect.w)}×${Math.round(u.rect.h)}px) on a ${snap.viewport.width}×${snap.viewport.height} screen`];
-    if (u.cover !== null && u.cover !== undefined) facts.push(`at its middle, ${ref(snap, u.cover)} is on top`);
+    if (u.cover !== null && u.cover !== undefined && !u.live) facts.push(`${u.scrolled ? 'scrolled as far into view as it goes' : 'at its middle'}, ${ref(snap, u.cover)} is on top`);
     if (u.placed) facts.push(`it is inside \`${sel(snap, u.placed.el)}\`, placed by ${u.placed.transform ? `transform ${u.placed.transform}` : `position: ${u.placed.position}`}`);
     if (u.scroller) facts.push(`its scroll view \`${sel(snap, u.scroller.el)}\` is scrolled to ${u.scroller.top}px down and ${u.scroller.left}px across`);
     if (k === 'page' && snap.pageScrolls === false) facts.push('the page itself cannot be scrolled (its overflow is hidden) and nothing around it scrolls');
     const [kind, id] = k.split('|');
     notes.push({
       kind: 'unreachable',
-      observed: `${u.kind === 'control' ? 'The control ' : ''}${q(u.label || sel(snap, u.el))}${more} is rendered but not visible, and scrolling the way a person can does not bring it into view: ${facts.join('; ')}.`,
+      observed: `${u.kind === 'control' ? 'The control ' : ''}${q(u.label || sel(snap, u.el))}${more} ${
+        u.live ? `is under ${q(elText(snap, u.cover) || 'an empty box')} (\`${sel(snap, u.cover)}\`, a live region: a toast or a banner), and scrolling did not bring it clear` : 'is rendered but not visible, and scrolling did not bring it into view'
+      }: ${facts.join('; ')}.`,
       selector: sel(snap, u.el),
       text: truncate(list.map((x) => x.label).join(' | '), 80),
       rect: u.rect,

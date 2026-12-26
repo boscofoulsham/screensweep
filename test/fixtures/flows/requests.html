@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="base.css">
+</head>
+<body>
+  <p id="out">Not signed in</p>
+  <button id="in">Sign in</button> <button id="sync">Sync now</button> <button id="open">Open fittings</button>
+  <script>
+    const say = (t) => (document.getElementById('out').textContent = t);
+    // The app handles the answer and logs nothing.
+    document.getElementById('in').onclick = async () => {
+      const r = await fetch('/session.json?key=secret-token');
+      if (!r.ok) say('That email and password do not match');
+    };
+    // The app itself says something is wrong.
+    document.getElementById('sync').onclick = async () => {
+      const r = await fetch('/sync.json');
+      if (!r.ok) console.error(`Sync failed: ${r.status}`);
+    };
+    document.getElementById('open').onclick = () => document.getElementById('nowhere').click();
+  </script>
+</body></html>

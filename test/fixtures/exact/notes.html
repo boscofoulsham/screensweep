@@ -7,6 +7,7 @@
   .panel { position: absolute; top: 0; left: 0; right: 0; transform: translateY(-100%); background: #fff; padding: 8px; }
   .list p { margin: 0; padding: 10px 8px; }
   .selbar { position: sticky; bottom: 0; background: #1f5f8b; color: #fff; padding: 10px; transform: translateY(110%); }
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; background: #fff; transform: translateY(140%); }
   .gradient { background: linear-gradient(90deg, #ffffff, #dddddd); padding: 8px; }
   .gradient span { color: #bbbbbb; }
 </style></head>
@@ -20,6 +21,7 @@
     <p>Receipt 1</p><p>Receipt 2</p><p>Receipt 3</p><p>Receipt 4</p><p>Receipt 5</p><p>Receipt 6</p><p>Receipt 7</p><p>Receipt 8</p>
     <div class="selbar">Delete 1 selected</div>
   </div>
+  <div class="sheet">Options for this list</div>
   <div class="gradient"><span>Pale words on a gradient</span></div>
   <script>
     const list = document.getElementById('list');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildReport, renderMarkdown, renderSummary, writeReport, loadKnown, failing } from '../src/report.js';
-import { fingerprint, ignored, tapFailure, seenIdentity, priorTexts, onScreenTexts } from '../src/sweep.js';
+import { fingerprint, ignored, tapFailure, seenIdentity, priorTexts, onScreenTexts, requestNotes, describeDialog } from '../src/sweep.js';
 import { makeColours } from '../src/util.js';
 import { tmpDir } from './helpers.js';
 
@@ -43,18 +43,18 @@ const note = (over) => {
 
 test('markdown: issues grouped by screen and states, then notes by kind with their evidence and no severity', () => {
   const both = ['light/small/default-text', 'dark/small/default-text'].map((state) => issue({ state }));
-  const darkOnly = issue({ state: 'dark/small/default-text', screen: '/a', path: '/a', key: 'd', message: 'Dark only', crop: '/tmp/out/shots/1.png' });
+  const darkOnly = issue({ state: 'dark/small/default-text', screen: '/a', path: '/a', key: 'd', message: 'Dark only', crop: '/out/shots/1.png' });
   const notes = [
     note({}),
     note({ state: 'dark/small/default-text' }),
-    note({ kind: 'revert', screen: 'flow:save', path: '/s', step: 'flow "save" step 3 (tap "Save")', observed: 'After the action the screen showed "B" for 900 ms, then "A" (what it showed before) came back.', key: 'revert|B→A', sequence: [{ ms: 0, showing: ['A'] }, { ms: 120, showing: ['B'] }, { ms: 1020, showing: ['A'] }], evidence: { before: '/tmp/out/notes/1-before.png', after: '/tmp/out/notes/2-after.png' } }),
+    note({ kind: 'revert', screen: 'flow:save', path: '/s', step: 'flow "save" step 3 (tap "Save")', observed: 'After the action the screen showed "B" for 900 ms, then "A" (what it showed before) came back.', key: 'revert|B→A', sequence: [{ ms: 0, showing: ['A'] }, { ms: 120, showing: ['B'] }, { ms: 1020, showing: ['A'] }], evidence: { before: '/out/notes/1-before.png', after: '/out/notes/2-after.png' } }),
   ];
   const r = buildReport({ meta, result: { issues: [...both, darkOnly], screens: [], notes, messages: ['a message'], durationMs: 5 }, known: new Set(), failOn: 'medium' });
   assert.equal(r.reportVersion, 2);
   assert.equal(r.summary.notes, 2, 'the same note in two states counts once');
   assert.deepEqual(r.summary.notesByKind, { revert: 1, flicker: 1 });
   assert.equal(r.notes[0].kind, 'revert', 'notes are listed in the order of AGENTS.md');
-  const md = renderMarkdown({ ...r, skippedRoutes: [{ pattern: '/u/[id]', file: 'u/[id].tsx', reason: 'needs id' }] }, '/tmp/out');
+  const md = renderMarkdown({ ...r, skippedRoutes: [{ pattern: '/u/[id]', file: 'u/[id].tsx', reason: 'needs id' }] }, '/out');
   assert.match(md, /\*\*2 notes to look at\*\* \(revert 1, flicker 1\)\. Notes are things screensweep saw but cannot judge; they have no severity and never change the exit code/);
   assert.match(md, /## Issues\n\nThese are exact checks/);
   assert.match(md, /### \/\n\n#### All 2 states\n\n- \*\*\[medium\] contrast\*\*: Low contrast/);
@@ -71,7 +71,7 @@ test('markdown: issues grouped by screen and states, then notes by kind with the
   assert.match(md, /## Messages\n\n- a message/);
   const notesPart = md.slice(md.indexOf('## Notes'));
   assert.doesNotMatch(notesPart, /\[(high|medium|low)\]|Suggested fix/, 'notes carry no severity and no fix');
-  const clean = renderMarkdown(buildReport({ meta, result: { issues: [], screens: [], notes: [], durationMs: 5 }, known: new Set(), failOn: 'medium' }), '/tmp/out');
+  const clean = renderMarkdown(buildReport({ meta, result: { issues: [], screens: [], notes: [], durationMs: 5 }, known: new Set(), failOn: 'medium' }), '/out');
   assert.match(clean, /No issues found/);
   assert.match(clean, /No notes\./);
 });
@@ -142,7 +142,7 @@ test('report names the route source file from Expo Router discovery, and plurali
   });
   assert.equal(r.issues[0].sourceFile, 'app/(tabs)/settings.tsx');
   assert.equal(r.screens[0].sourceFile, 'app/(tabs)/settings.tsx');
-  assert.match(renderMarkdown(r, '/tmp'), /### \/settings · source: `app\/\(tabs\)\/settings\.tsx`/);
+  assert.match(renderMarkdown(r, '/out'), /### \/settings · source: `app\/\(tabs\)\/settings\.tsx`/);
   const summary = renderSummary(r, { md: 'r.md', json: 'r.json' }, makeColours({ isTTY: false }, {}));
   assert.match(summary, /\(1 route × 1 state\)/);
 });
@@ -172,4 +172,26 @@ test('screen identity and timeline helpers', () => {
   ];
   assert.deepEqual([...priorTexts(log, 3)].sort(), ['Online', 'Typing…']);
   assert.deepEqual(onScreenTexts({ texts: ['in', 'below'], boxes: [[0, 0, 10, 10], [0, 700, 10, 10]], vw: 375, vh: 667 }), ['in']);
+});
+
+test('failed requests become one note each, and a browser dialog is described with the answer it got', () => {
+  const r = (over) => ({ method: 'GET', url: 'http://x:1/api/a', answer: 'HTTP 401', page: false, ...over });
+  const notes = requestNotes([r({}), r({}), r({ method: 'POST', answer: 'HTTP 409' }), r({ answer: 'net::ERR_CONNECTION_REFUSED' })]);
+  assert.deepEqual(notes.map((n) => n.observed), ['GET http://x:1/api/a was answered with HTTP 401, 2 times.', 'POST http://x:1/api/a was answered with HTTP 409.', 'GET http://x:1/api/a failed (net::ERR_CONNECTION_REFUSED).']);
+  assert.ok(notes.every((n) => n.kind === 'request' && n.severity === undefined));
+  assert.equal(describeDialog({ type: 'confirm', text: 'Delete this list?', value: null }), 'a confirm dialog, "Delete this list?"; screensweep answered OK');
+  assert.equal(describeDialog({ type: 'alert', text: 'Saved', value: null }), 'an alert dialog, "Saved"; screensweep answered OK');
+  assert.equal(describeDialog({ type: 'prompt', text: 'Name', value: 'List' }), 'a prompt dialog, "Name"; screensweep answered OK with its default text, "List"');
+  assert.equal(describeDialog({ type: 'prompt', text: 'Name', value: '' }), 'a prompt dialog, "Name"; screensweep answered OK with no text');
+  assert.equal(describeDialog({ type: 'beforeunload', text: '', value: null }), 'a "leave this page?" dialog; screensweep answered OK');
+});
+
+test('messages are printed in the summary, and a note without a picture says so', () => {
+  const n = note({ kind: 'request', screen: 'flow:sign in', path: '/', observed: 'POST http://x/api was answered with HTTP 401.', key: 'request|1', evidence: {} });
+  const messages = Array.from({ length: 7 }, (_, i) => `step ${i + 1}: the app opened an alert dialog, "Saved"; screensweep answered OK`);
+  const r = buildReport({ meta, result: { issues: [], screens: [], notes: [n], messages, durationMs: 1 }, known: new Set(), failOn: 'high' });
+  assert.match(renderMarkdown(r, '/out'), / {2}- Evidence: no picture\n/);
+  const out = renderSummary(r, { md: 'r.md', json: 'r.json' }, makeColours({ isTTY: false }, {}));
+  assert.match(out, /\[info\] {3}step 1: the app opened an alert dialog, "Saved"; screensweep answered OK\n/);
+  assert.match(out, /… and 2 more under Messages in the report/);
 });

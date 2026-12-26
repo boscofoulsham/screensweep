@@ -4,7 +4,7 @@
 //   https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-setFontSizes
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, remeasure, readTimeline, readIdentity, fontsReady, tapCandidates, matchState, rememberTap, readStep, readChanges } from '../inpage.js';
+import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, remeasure, offAfterScroll, toTop, closeLook, readTimeline, readIdentity, fontsReady, tapCandidates, matchState, rememberTap, readStep, readChanges } from '../inpage.js';
 import { UsageError, sleep } from '../util.js';
 
 const CHROME_CANDIDATES = [
@@ -80,8 +80,8 @@ export function textMatches(target, s) {
 
 // Errors that only mean "the page changed under us" (navigation, a re-render that dropped a handle).
 const STALE = /disposed|not attached|Execution context was destroyed|Target page, context or browser has been closed|Cannot find context|navigat/i;
-const RANK = { now: 0, scroll: 1 };
-const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+const RANK = { now: 0, scroll: 1, maybe: 2 };
+const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3];
 
 export class WebDriver {
   constructor(browser, config) {
@@ -121,7 +121,7 @@ export class WebDriver {
       const scale = this.config.largeTextScale;
       await cdp.send('Page.setFontSizes', { fontSizes: { standard: Math.round(16 * scale), fixed: Math.round(13 * scale) } });
     }
-    const track = { events: [], inflight: new Set(), lastNet: Date.now(), navs: [] };
+    const track = { events: [], requests: [], dialogs: [], inflight: new Set(), lastNet: Date.now(), navs: [] };
     page.__ss = track;
     // Every main-frame navigation (including history.pushState and redirects), for redirect-loop detection.
     page.on('framenavigated', (f) => {
@@ -131,11 +131,10 @@ export class WebDriver {
       track.lastTappedBefore = []; // a new document: the tapped control is gone
     });
     page.on('console', (msg) => {
-      if (msg.type() === 'error') {
+      // Lines the browser writes itself ("Failed to load resource: ...", a blocked request) have text but no
+      // arguments: they are not the app calling console.error. Failed requests are kept below, for a note.
+      if (msg.type() === 'error' && (msg.args().length || !msg.text())) {
         const loc = msg.location();
-        // Chrome fetches /favicon.ico by itself, once per context and at a time of its choosing; a missing
-        // one is not an app error and would make results depend on timing, so it is left out.
-        if (loc && /\/favicon\.ico(\?|$)/.test(loc.url || '')) return;
         track.events.push({ type: 'console', text: msg.text(), location: loc && loc.url ? (loc.lineNumber ? `${loc.url}:${loc.lineNumber}` : loc.url) : null });
       }
     });
@@ -153,15 +152,35 @@ export class WebDriver {
       if (track.inflight.delete(r)) track.lastNet = Date.now();
     };
     page.on('requestfinished', done);
-    page.on('requestfailed', done);
+    page.on('requestfailed', (r) => {
+      done(r);
+      // Cancelled by the app or by leaving the page: not a failure.
+      const why = r.failure()?.errorText || 'no answer';
+      if (!/ERR_ABORTED/.test(why)) failed(r, why);
+    });
+    page.on('response', (r) => {
+      if (r.status() >= 400) failed(r.request(), `HTTP ${r.status()}`);
+    });
+    // Chrome fetches /favicon.ico by itself, once per context and at a time of its choosing. The query string is left
+    // out: it can hold a token.
+    const failed = (r, answer) => {
+      const url = r.url().replace(/[?#].*$/, '');
+      if (!/\/favicon\.ico$/.test(url)) track.requests.push({ method: r.method(), url, answer, page: r.isNavigationRequest() && r.frame() === page.mainFrame() });
+    };
+    // Every browser dialog is answered OK at once; without this Playwright would answer Cancel.
+    page.on('dialog', (d) => {
+      const value = d.type() === 'prompt' ? d.defaultValue() : null;
+      track.dialogs.push({ type: d.type(), text: d.message(), value });
+      d.accept(value ?? undefined).catch(() => {});
+    });
     return page;
   }
 
-  /** Take (and clear) the console events gathered since the last call. */
-  takeEvents(page) {
-    const e = page.__ss.events;
-    page.__ss.events = [];
-    return e;
+  /** Take (and clear) what was gathered since the last call: console `events`, failed `requests`, or `dialogs`. */
+  take(page, what) {
+    const list = page.__ss[what];
+    page.__ss[what] = [];
+    return list;
   }
 
   /**
@@ -226,7 +245,18 @@ export class WebDriver {
   }
 
   async snapshot(page) {
-    return page.evaluate(collectSnapshot);
+    await page.evaluate(toTop);
+    try {
+      return await page.evaluate(collectSnapshot);
+    } catch (e) {
+      await page.evaluate(closeLook).catch(() => {}); // never leave the page changed
+      throw e;
+    }
+  }
+
+  /** Which items of the snapshot's `unreachable` list one scroll moves (see offAfterScroll in inpage.js). */
+  async offAfterScroll(page) {
+    return page.evaluate(offAfterScroll).catch(() => []);
   }
 
   /** What moved since the last snapshot (see remeasure in inpage.js). */
@@ -269,13 +299,15 @@ export class WebDriver {
 
   /**
    * Pick the element a tap (or type) goes to, now. The first set of candidates (see candidates()) with a match a
-   * person can see wins; within it, a match on the screen now beats one reachable by scrolling, a control beats
-   * plain text, then document order. Matches inside inert, hidden or aria-hidden content never count.
-   * Returns {handle} or {handle: null, hidden, present}.
+   * person can see wins; within it, a match on the screen now beats one reachable by scrolling, one that takes taps
+   * beats one with pointer-events: none, a control beats plain text, then document order. Matches inside inert,
+   * hidden or aria-hidden content never count. Whether the tap would land is Playwright's test, in tap().
+   * Returns {handle} or {handle: null, hidden, present, why}.
    */
   async pick(page, target) {
     let hidden = 0;
     let present = 0;
+    let why = null;
     for (const set of this.candidates(page, target)) {
       let handles;
       try {
@@ -292,12 +324,16 @@ export class WebDriver {
         if (!STALE.test(e.message)) throw e;
         continue;
       }
-      present += ranked.length;
+      // The sets overlap (an exact match is also a word match), so the largest one counts.
+      if (ranked.length > present) {
+        present = ranked.length;
+        hidden = ranked.filter((r) => r.state === 'hidden').length;
+      }
       let best = null;
       for (const r of ranked) {
-        if (r.state === 'hidden') hidden++;
+        why = why || r.why;
         if (!(r.state in RANK)) continue;
-        const score = [RANK[r.state], r.interactive ? 0 : 1, r.index];
+        const score = [RANK[r.state], r.takes ? 0 : 1, r.interactive ? 0 : 1, r.index];
         if (!best || compare(score, best.score) < 0) best = { score, r };
       }
       if (best) {
@@ -306,7 +342,7 @@ export class WebDriver {
       }
       for (const h of handles) h.dispose().catch(() => {});
     }
-    return { handle: null, hidden, present };
+    return { handle: null, hidden, present, why };
   }
 
   /** Wait up to `timeout` ms for pick() to find something (polling every 100 ms). */
@@ -336,7 +372,8 @@ export class WebDriver {
    * For `expect`: {visible, onlyTapped, present}. Visible: some match of the target can be seen by a person now
    * (window.__ss.lib.seeable is 'now' or 'scroll'; README "What visible means"). Text inside the control the
    * flow last tapped does not count when that control already showed the text before the tap; `onlyTapped` says
-   * that was the only place it was. `present`: matches in the page at all, seen or not.
+   * that was the only place it was. `unsure`: at best it is under a picture or a half-transparent layer, so it
+   * cannot be told whether it can be seen; no expect fails on that. `present`: matches in the page at all, seen or not.
    * `at`: selector and box of the first one seen.
    */
   async visibility(page, target) {
@@ -347,6 +384,7 @@ export class WebDriver {
     const tapped = Boolean(target.text) && before.some((t) => textMatches(target, t));
     let shown = 0;
     let inside = 0;
+    let maybe = 0;
     let present = 0;
     let why = null;
     let at = null;
@@ -355,6 +393,7 @@ export class WebDriver {
         const r = await set.evaluateAll(matchState, tapped);
         shown += r.shown;
         inside += r.inside;
+        maybe += r.maybe;
         present += r.present;
         why = why || r.why;
         at = at || r.at;
@@ -363,7 +402,7 @@ export class WebDriver {
       }
       if (shown) break;
     }
-    return { visible: shown > 0, onlyTapped: shown === 0 && inside > 0, present, why, at };
+    return { visible: shown > 0, unsure: shown === 0 && maybe > 0, onlyTapped: shown === 0 && inside > 0, present, why, at };
   }
 
   async isVisible(page, target) {

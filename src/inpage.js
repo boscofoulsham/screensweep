@@ -57,22 +57,66 @@ export function timelineInit(opts) {
     const r = el.getBoundingClientRect();
     return r.width >= 1 && r.height >= 1;
   };
-  /** Does this element paint something that hides what is under it? */
-  // At a point (x, y), its own text counts only where that text is drawn (a transparent link stretched over a
-  // card hides nothing, even if it has a few words of its own somewhere else).
-  lib.paints = (h, x, y) => {
-    if (/^(IMG|VIDEO|CANVAS|IFRAME|OBJECT|EMBED|svg)$/.test(h.tagName)) return true;
+  /**
+   * Run `fn` with every element open to hit-testing. document.elementsFromPoint gives what is painted at a point,
+   * top first, but leaves out what lets taps through (pointer-events: none): a toast, a floating label. Whether
+   * something is shown has nothing to do with taps, so pointer-events is switched on while looking.
+   */
+  let every = null;
+  let asPainted = false;
+  const setPainted = (lib.setPainted = (on) => {
+    if (on === asPainted) return;
+    asPainted = on;
+    if (!every) {
+      every = new CSSStyleSheet();
+      every.replaceSync('*, *::before, *::after { pointer-events: auto !important; }');
+    }
+    document.adoptedStyleSheets = on ? [...document.adoptedStyleSheets, every] : [...document.adoptedStyleSheets].filter((x) => x !== every);
+  });
+  lib.painted = (fn) => {
+    const was = asPainted;
+    setPainted(true);
+    try {
+      return fn();
+    } finally {
+      setPainted(was);
+    }
+  };
+  /** An element's opacity with that of everything around it. */
+  lib.opacity = (el) => {
+    let o = 1;
+    for (let a = el; a && a.nodeType === 1; a = a.parentElement) o *= parseFloat(getComputedStyle(a).opacity);
+    return o;
+  };
+  /** How opaque an element's background colour is at a point, 0 to 1 (outside a dialog's box: its ::backdrop). */
+  lib.tint = (h, x, y) => {
+    const r = h.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return lib.rgba(getComputedStyle(h).backgroundColor)[3] * lib.opacity(h);
+    return h.tagName === 'DIALOG' && h.matches(':modal') ? lib.rgba(getComputedStyle(h, '::backdrop').backgroundColor)[3] : 0;
+  };
+  /** Does it draw a picture (an image, a canvas, a gradient) there? Pictures can have see-through parts. */
+  lib.picture = (h, x, y) => {
+    const r = h.getBoundingClientRect();
+    if (x < r.left || x > r.right || y < r.top || y > r.bottom || lib.opacity(h) < 0.1) return false;
     const s = getComputedStyle(h);
-    // A translucent scrim (a dimmed backdrop under 60% opacity) leaves what is under it readable.
-    if (lib.rgba(s.backgroundColor)[3] * parseFloat(s.opacity) >= 0.6 || (s.backgroundImage && s.backgroundImage !== 'none')) return true;
+    return /^(IMG|VIDEO|CANVAS|IFRAME|OBJECT|EMBED|svg)$/.test(h.tagName) || Boolean(s.backgroundImage && s.backgroundImage !== 'none');
+  };
+  /** Is some of its own text drawn at the point? */
+  lib.wordsAt = (h, x, y) => {
     for (const c of h.childNodes) {
       if (c.nodeType !== 3 || !/\S/.test(c.nodeValue)) continue;
-      if (x === undefined) return true;
       const range = document.createRange();
       range.selectNodeContents(c);
-      for (const q of range.getClientRects()) if (x >= q.left && x <= q.right && y >= q.top && y <= q.bottom) return true;
+      for (const q of range.getClientRects()) if (x >= q.left && x <= q.right && y >= q.top && y <= q.bottom) return lib.opacity(h) >= 0.1;
     }
     return false;
+  };
+  /** For the notes: does it draw anything there that could be in the way of what is under it? */
+  lib.paints = (h, x, y) => lib.tint(h, x, y) >= 0.6 || lib.picture(h, x, y) || lib.wordsAt(h, x, y);
+  /** 2: hides what is under it (a background colour at 90% opacity or more). 1: might (a picture, or 60 to 90%). 0: does not. */
+  lib.hides = (h, x, y) => {
+    const t = lib.tint(h, x, y);
+    return t >= 0.9 ? 2 : t >= 0.6 || lib.picture(h, x, y) ? 1 : 0;
   };
   /** The element's box cut down by every ancestor that hides or scrolls its overflow (up to a fixed ancestor). */
   lib.visBox = (el) => {
@@ -102,29 +146,49 @@ export function timelineInit(opts) {
     return x1 - x0 >= 1 && y1 - y0 >= 1 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
   };
   /**
-   * Is the element on top at one of seven points of its visible box that are on the screen (five along its
-   * middle line, at 10, 30, 50, 70 and 90% across, and two in the middle at 20 and 80% down)? At each point the
-   * hit-test stack (document.elementsFromPoint) is read from the top: the element, a descendant or an ancestor
-   * comes first, or something that paints (lib.paints) covers it there.
+   * Can the element be seen at one of seven points of its visible box that are on the screen (five along its
+   * middle line, at 10, 30, 50, 70 and 90% across, and two in the middle at 20 and 80% down)? 2: at one of them
+   * nothing that lib.hides is painted over it. 1: at best a picture or a half-transparent layer is, so it cannot be
+   * told from the styles. 0: hidden at every one, or none is on the screen.
    */
-  lib.onTop = (el) => {
+  lib.onTop = (el) => lib.painted(() => {
     const v = lib.visBox(el);
-    if (!v) return false;
+    if (!v) return 0;
     // When content is wider than the screen, mobile Chrome lays the page out in a larger viewport (innerWidth):
     // fixed elements are placed in that one, and hit-testing works across all of it.
     const vw = Math.max(document.documentElement.clientWidth, window.innerWidth);
     const vh = Math.max(document.documentElement.clientHeight, window.innerHeight);
+    let best = 0;
     for (const [fx, fy] of [[0.5, 0.5], [0.1, 0.5], [0.3, 0.5], [0.7, 0.5], [0.9, 0.5], [0.5, 0.2], [0.5, 0.8]]) {
       const x = v.x + v.w * fx;
       const y = v.y + v.h * fy;
       if (x < 0 || y < 0 || x >= vw || y >= vh) continue;
+      let over = 0;
       for (const h of document.elementsFromPoint(x, y)) {
-        if (h === el || el.contains(h) || h.contains(el)) return true;
-        if (lib.paints(h, x, y)) break;
+        if (h === el || el.contains(h) || h.contains(el)) break;
+        over = Math.max(over, lib.hides(h, x, y));
+        if (over === 2) break;
       }
+      best = Math.max(best, 2 - over);
+      if (best === 2) break;
     }
-    return false;
-  };
+    return best;
+  });
+  /** What is painted over the middle of the element's visible box, if that is on the screen: what hides it, else the topmost. */
+  lib.coverAt = (el) => lib.painted(() => {
+    const v = lib.visBox(el);
+    if (!v) return null;
+    const x = v.x + v.w / 2;
+    const y = v.y + v.h / 2;
+    if (x < 0 || y < 0 || x >= document.documentElement.clientWidth || y >= document.documentElement.clientHeight) return null;
+    let first = null;
+    for (const h of document.elementsFromPoint(x, y)) {
+      if (h === el || el.contains(h) || h.contains(el)) break;
+      if (lib.hides(h, x, y) === 2) return h;
+      if (!first && lib.paints(h, x, y)) first = h;
+    }
+    return first;
+  });
   /** Can a person scroll the page itself on this axis? (Not when the page's overflow is hidden or clip.) */
   lib.pageScrolls = (axis) => {
     const k = axis === 'x' ? 'overflowX' : 'overflowY';
@@ -136,12 +200,20 @@ export function timelineInit(opts) {
    * 'now': on top on the screen now. 'scroll': on top after scrolling the way a person can: scrollIntoView with
    * the containers a person cannot scroll put back (overflow hidden or clip, a page with overflow hidden), or one
    * scroll view or the page scrolled to its start or its end, or, for a sticky element, the element next to it in
-   * the flow scrolled into view. 'off': none of these. 'hidden': not rendered. Every scroll
-   * position is put back straight afterwards.
+   * the flow scrolled into view. 'maybe': at best under a picture or a half-transparent layer, which may or may not
+   * hide it. 'off': none of these. 'hidden': not rendered. Every scroll position is put back straight afterwards.
+   * lib.cover is then what covers it, now or once scrolled into view (an element, or null).
    */
-  lib.seeable = (el) => {
+  lib.seeable = (el) => lib.painted(() => {
+    lib.cover = null;
     if (!lib.rendered(el)) return 'hidden';
-    if (lib.onTop(el)) return 'now';
+    let best = lib.onTop(el);
+    if (best === 2) return 'now';
+    lib.cover = lib.coverAt(el);
+    const look = () => {
+      best = Math.max(best, lib.onTop(el));
+      return best === 2;
+    };
     const de = document.documentElement;
     const saved = [];
     for (let a = el.parentElement; a && a !== de; a = a.parentElement) {
@@ -167,7 +239,8 @@ export function timelineInit(opts) {
       }
       if (!lib.pageScrolls('y') && Math.abs(window.scrollY - wy) >= 1) window.scrollTo({ top: wy, behavior: 'instant' });
       if (!lib.pageScrolls('x') && Math.abs(window.scrollX - wx) >= 1) window.scrollTo({ left: wx, behavior: 'instant' });
-      ok = lib.onTop(el);
+      ok = look();
+      if (!ok) lib.cover = lib.cover || lib.coverAt(el);
       restore();
       // 2. Each scroll view a person can scroll, and the page, scrolled to its start and to its end (a sticky
       // header stuck under the next one is seen where it starts, at the top of its list).
@@ -181,7 +254,7 @@ export function timelineInit(opts) {
       for (const [a, to] of tries) {
         if (ok) break;
         a.scrollTo({ ...to, behavior: 'instant' });
-        ok = lib.onTop(el);
+        ok = look();
         restore();
       }
       // 3. A sticky element (or one inside one) stuck under the next: scroll the element just before it in the
@@ -196,14 +269,14 @@ export function timelineInit(opts) {
           if (a === document.scrollingElement) continue;
           if ((Math.abs(a.scrollTop - top) >= 1 && !userY(a)) || (Math.abs(a.scrollLeft - left) >= 1 && !userX(a))) fair = false;
         }
-        ok = fair && lib.onTop(el);
+        ok = fair && look();
         restore();
       }
     } finally {
       restore();
     }
-    return ok ? 'scroll' : 'off';
-  };
+    return ok ? 'scroll' : best ? 'maybe' : 'off';
+  });
   /** For a message: where an element that cannot be seen is, and what is on top at its middle. */
   lib.whyHidden = (el) => {
     const r = el.getBoundingClientRect();
@@ -212,19 +285,21 @@ export function timelineInit(opts) {
     const vh = document.documentElement.clientHeight;
     const where = `its box is at x ${Math.round(r.left)}, y ${Math.round(r.top)} (${Math.round(r.width)}×${Math.round(r.height)}px) on a ${vw}×${vh} screen`;
     if (!v) return `${where}, entirely clipped away by a container that hides its overflow`;
+    const now = lib.coverAt(el);
+    if (!now) lib.seeable(el);
+    const h = now || lib.cover;
+    if (h) return `${where}; ${now ? 'at its middle' : 'scrolled into view'}, ${lib.tagOf(h)} is on top`;
     const x = v.x + v.w / 2;
     const y = v.y + v.h / 2;
-    if (x < 0 || y < 0 || x >= vw || y >= vh) return `${where}, off the screen`;
-    for (const h of document.elementsFromPoint(x, y)) {
-      if (h === el || el.contains(h) || h.contains(el)) break;
-      if (lib.paints(h, x, y)) {
-        const id = h.id ? ` id="${h.id}"` : '';
-        const cls = typeof h.className === 'string' && h.className.trim() ? ` class="${h.className.trim().split(/\s+/).slice(0, 2).join(' ')}"` : '';
-        const role = h.getAttribute('role') ? ` role="${h.getAttribute('role')}"` : '';
-        return `${where}; at its middle, <${h.tagName.toLowerCase()}${id}${cls}${role}> is on top`;
-      }
-    }
-    return where;
+    return x < 0 || y < 0 || x >= vw || y >= vh ? `${where}, off the screen` : where;
+  };
+  /** An element's opening tag and its text, for messages. */
+  lib.tagOf = (h) => {
+    const id = h.id ? ` id="${h.id}"` : '';
+    const cls = typeof h.className === 'string' && h.className.trim() ? ` class="${h.className.trim().split(/\s+/).slice(0, 2).join(' ')}"` : '';
+    const role = h.getAttribute('role') ? ` role="${h.getAttribute('role')}"` : '';
+    const text = (h.innerText || '').replace(/\s+/g, ' ').trim();
+    return `<${h.tagName.toLowerCase()}${id}${cls}${role}>${text ? ` ("${text.length > 40 ? `${text.slice(0, 39)}…` : text}")` : ''}`;
   };
   const quoteAttr = (v) => `"${String(v).replace(/["\\]/g, '\\$&').replace(/\n/g, ' ')}"`;
   /** A CSS selector for messages, anchored on a testID, a unique id or a unique aria-label within five levels. */
@@ -434,15 +509,6 @@ export function timelineInit(opts) {
     return { texts: c.texts, onScreen: ss.onScreenTexts(false, c), layout: ss.onScreenTexts(true, c) };
   };
   ss.now = () => Date.now();
-  // When the page last received real input (a tap's click, a typed value), by the page's own clock: the window
-  // after an action is timed from here, not from when the tool started it (finding and scrolling to the target
-  // can take a while on a busy machine).
-  ss.lastInput = 0;
-  for (const type of ['pointerdown', 'pointerup', 'click', 'keydown', 'input', 'change']) {
-    window.addEventListener(type, (e) => {
-      if (e.isTrusted) ss.lastInput = Date.now();
-    }, true);
-  }
 
   // A change "counts" for settling unless it is inline-style churn (JS animations) or a number ticking
   // (clocks, countdowns, counters): digits are ignored when comparing old and new text.
@@ -642,6 +708,20 @@ export function busyState() {
 }
 
 /**
+ * Scroll the page to its top for the snapshot. If it was not there, give the app time to react as it would for a
+ * person (a header that hides on scroll down slides back in): two frames, then until no transition runs, at most 500 ms.
+ */
+export async function toTop() {
+  if (window.scrollX === 0 && window.scrollY === 0) return;
+  window.scrollTo({ left: 0, top: 0, behavior: 'instant' });
+  const end = Date.now() + 500;
+  const pause = () => new Promise((done) => setTimeout(done, 40));
+  await pause();
+  const running = () => document.getAnimations().some((a) => a.playState === 'running' && a.effect && a.effect.getComputedTiming().iterations !== Infinity);
+  while (Date.now() < end && running()) await pause();
+}
+
+/**
  * Everything the checks need from the page, at page scroll position 0, as plain data. The page must have been
  * opened with timelineInit (it provides window.__ss.lib). What each field means is documented where the checks
  * use it (src/checks.js); the exact definitions are in the README.
@@ -714,6 +794,8 @@ export function collectSnapshot() {
     /^(?:\p{Extended_Pictographic}|\u200D|\uFE0F|\s)+$/u.test(t) ||
     /^[\p{S}\u2010-\u2027\u2030-\u205E]{1,2}$/u.test(t.replace(/\s+/g, ''));
 
+  const COLOUR_GLYPH = /\p{Extended_Pictographic}|\p{Regional_Indicator}|[\uFE0F\u20E3\uE000-\uF8FF]/u;
+
   // Page canvas colour: what shows through when nothing has a background.
   const probe = document.createElement('div');
   probe.style.cssText = 'position:absolute;width:0;height:0;background-color:Canvas';
@@ -775,6 +857,7 @@ export function collectSnapshot() {
     for (let a = el; a && a !== body; a = a.parentElement) if (style(a).position === 'fixed' || style(a).position === 'sticky') return true;
     return false;
   };
+  lib.setPainted(true); // until the controls: what is drawn over a text does not depend on taps
   for (const [p, nodes] of groups) {
     if (!lib.rendered(p) && style(p).display !== 'inline') continue;
     if (p.checkVisibility && !p.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
@@ -782,7 +865,19 @@ export function collectSnapshot() {
     // One rect per line of ink: the words only, so a space left hanging at the end of a wrapped line (which
     // Chrome draws past the box) does not count as text running past it.
     const rects = [];
+    // `clean`: the same without the words that hold an emoji or a symbol the browser may draw as a picture (©, ™):
+    // their pixels are neither the text's colour nor its background's. A new rect starts after each such word.
+    const clean = [];
+    let run = 0;
     const range = document.createRange();
+    const grow = (list, q, r) => {
+      const line = list.find((l) => l.r === r && Math.abs(l.y - q.top) < 2 && Math.abs(l.h - q.height) < 2);
+      if (line) {
+        const x2 = Math.max(line.x + line.w, q.right);
+        line.x = Math.min(line.x, q.left);
+        line.w = x2 - line.x;
+      } else if (list.length < 30) list.push({ ...R(q), r });
+    };
     for (const node of nodes) {
       const v = node.nodeValue;
       const words = /\S+/g;
@@ -791,14 +886,12 @@ export function collectSnapshot() {
       while ((m = words.exec(v)) && k++ < 400) {
         range.setStart(node, m.index);
         range.setEnd(node, m.index + m[0].length);
+        const drawn = COLOUR_GLYPH.test(m[0]);
+        if (drawn) run++;
         for (const q of range.getClientRects()) {
           if (q.width <= 0.5 || q.height <= 0.5) continue;
-          const line = rects.find((r) => Math.abs(r.y - q.top) < 2 && Math.abs(r.h - q.height) < 2);
-          if (line) {
-            const x2 = Math.max(line.x + line.w, q.right);
-            line.x = Math.min(line.x, q.left);
-            line.w = x2 - line.x;
-          } else if (rects.length < 30) rects.push(R(q));
+          grow(rects, q, 0);
+          if (!drawn) grow(clean, q, run);
         }
       }
     }
@@ -824,6 +917,8 @@ export function collectSnapshot() {
       if (a.matches('[disabled],[aria-disabled="true"]')) disabled = true;
       if (turned(s.transform)) rot = true;
     }
+    if (!unknowable && ps.textShadow !== 'none') unknowable = 'a text shadow';
+    if (!unknowable && parseFloat(ps.webkitTextStrokeWidth) > 0) unknowable = 'a text outline';
     const clipX = clipOn(block, 'x');
     const clipY = clipOn(block, 'y');
     let clamp = false;
@@ -840,13 +935,28 @@ export function collectSnapshot() {
     }
     if ((clipX && clipX.tiny) || (clipY && clipY.tiny)) srOnly = true;
     const vb = lib.visBox(p);
-    const vis = vb ? rects.map((q) => {
+    const onlyVisible = (list) => vb ? list.map((q) => {
       const x = Math.max(q.x, vb.x);
       const y = Math.max(q.y, vb.y);
       const x2 = Math.min(q.x + q.w, vb.x + vb.w);
       const y2 = Math.min(q.y + q.h, vb.y + vb.h);
       return x2 > x && y2 > y ? { x, y, w: x2 - x, h: y2 - y } : null;
     }).filter(Boolean) : [];
+    const vis = onlyVisible(rects);
+    // In a view that only scrolls sideways (a code block), text past its own box just makes the view scroll, unless
+    // something in the view is next to that box and the text runs over it.
+    let beside = true;
+    const view = clipX && clipX.scroll ? elements[clipX.el] : null;
+    if (view && view !== block && view.scrollHeight <= view.clientHeight + 1) {
+      beside = false;
+      const own = block.getBoundingClientRect();
+      for (let a = block; a !== view && !beside; a = a.parentElement) {
+        beside = [...a.parentElement.children].some((c) => {
+          const r = c.getBoundingClientRect();
+          return c !== a && r.width >= 1 && (r.left >= own.right - 1 || r.right <= own.left + 1) && rects.some((q) => q.y < r.bottom && q.y + q.h > r.top && q.x < r.right && q.x + q.w > r.left);
+        });
+      }
+    }
     // Anything drawn over the middle of its first visible line, even a translucent scrim (checked when that point
     // is on the screen): the pixels there are not the text on its own background.
     let occluded = false;
@@ -856,8 +966,8 @@ export function collectSnapshot() {
       if (x >= 0 && y >= 0 && x < vw && y < vh) {
         for (const h of document.elementsFromPoint(x, y)) {
           if (h === p || p.contains(h) || h.contains(p)) break;
-          const hs = style(h);
-          if (lib.paints(h, x, y) || lib.rgba(hs.backgroundColor)[3] > 0.05 || hs.backdropFilter !== 'none') {
+          // Not pictures: whether one of those is over the text shows in the pixels (see checkContrast).
+          if (lib.tint(h, x, y) > 0.05 || lib.wordsAt(h, x, y) || (style(h).backdropFilter !== 'none' && lib.opacity(h) > 0.05)) {
             occluded = true;
             break;
           }
@@ -872,8 +982,10 @@ export function collectSnapshot() {
       blockBox: contentBox(block),
       blockPad: paddingBox(block),
       text: str.slice(0, 300),
-      rects,
+      rects: rects.map(({ x, y, w, h }) => ({ x, y, w, h })),
       vis,
+      clean: onlyVisible(clean),
+      beside,
       fontSize: parseFloat(ps.fontSize) || 16,
       fontWeight: ps.fontWeight,
       fg: lib.rgba(ps.webkitTextFillColor && ps.webkitTextFillColor !== ps.color && lib.rgba(ps.webkitTextFillColor)[3] > 0 ? ps.webkitTextFillColor : ps.color),
@@ -891,6 +1003,15 @@ export function collectSnapshot() {
       ignore: ignoreOf(p),
     });
   }
+
+  lib.setPainted(false);
+
+  // The visually-hidden pattern (a "Skip to content" link): a 1 px box, or clipped to nothing.
+  const visuallyHidden = (el) => {
+    const s = style(el);
+    const r = el.getBoundingClientRect();
+    return (s.clip && s.clip !== 'auto') || /inset\(\s*(50|100)%/.test(s.clipPath || '') || (r.width <= 1 && r.height <= 1);
+  };
 
   // ---- controls ----
   const SEL =
@@ -985,6 +1106,7 @@ export function collectSnapshot() {
       rect,
       layout: el.offsetWidth ? { w: el.offsetWidth, h: el.offsetHeight } : null,
       clippedAway: !vb,
+      srOnly: !labelRect && visuallyHidden(el),
       sideOff: rect.x >= vw || rect.x + rect.w <= 0,
       tag: el.tagName.toLowerCase(),
       role: el.getAttribute('role') || '',
@@ -1096,20 +1218,7 @@ export function collectSnapshot() {
     }
     return { placed: describeEl(placed), scroller: scroller ? { el: idOf(scroller), top: Math.round(scroller.scrollTop), left: Math.round(scroller.scrollLeft), rect: box(scroller) } : null };
   };
-  // A live region (a toast, a status line) goes away by itself: it is not counted as covering anything.
   const LIVE = '[role="status"],[role="alert"],[aria-live]:not([aria-live="off"])';
-  const coverAt = (el) => {
-    const v = lib.visBox(el);
-    if (!v) return null;
-    const x = v.x + v.w / 2;
-    const y = v.y + v.h / 2;
-    if (x < 0 || y < 0 || x >= vw || y >= vh) return null;
-    for (const h of document.elementsFromPoint(x, y)) {
-      if (h === el || el.contains(h) || h.contains(el)) return null;
-      if (lib.paints(h, x, y)) return idOf(h);
-    }
-    return null;
-  };
   // An open dialog (aria-modal, role dialog or alertdialog, <dialog open>) or a layer placed over at least half
   // of the screen (an open drawer or sheet): what it covers is out of reach until it closes, by design.
   const modal = [...document.querySelectorAll('[aria-modal="true"],[role="dialog"],[role="alertdialog"],dialog[open]')].find((m) => lib.rendered(m) && !lib.hiddenSubtree(m) && lib.visBox(m));
@@ -1162,19 +1271,21 @@ export function collectSnapshot() {
     // Clipped away by a container that hides its overflow (not one that scrolls): the `clipped` note's job.
     if (clippedAway(el)) return;
     if (lib.onTop(el)) return;
-    // Under a live region now (a toast): it goes away by itself.
-    const c0 = coverAt(el);
-    if (c0 !== null && elements[c0].closest(LIVE)) return;
     if (scrollTests >= 250) {
       untested++;
       return;
     }
     scrollTests++;
     if (lib.seeable(el) !== 'off') return;
-    const cover = coverAt(el);
+    // What covers it, now or scrolled into view; for a live region (a toast, a banner), the whole region.
+    const top = lib.cover && (lib.cover.closest(LIVE) || lib.cover);
+    const cover = top ? idOf(top) : null;
     if (overlayOf(cover)) return;
-    unreachable.push({ el: idOf(el), kind, label, rect: box(el), cover, ...whereOf(el), ignore });
+    ss.off.push([el, top]);
+    unreachable.push({ el: idOf(el), kind, label, rect: box(el), cover, live: Boolean(top && top.matches(LIVE)), scrolled: Boolean(top) && !lib.coverAt(el), ...whereOf(el), ignore });
   };
+  ss.off = []; // for offAfterScroll()
+  lib.setPainted(true);
   texts.forEach((t, i) => {
     const p = textEls[i];
     const b = elements[t.block];
@@ -1185,6 +1296,7 @@ export function collectSnapshot() {
   interactives.forEach((c, i) => {
     if (c.clippedAway) return;
     const el = controlEls[i];
+    if (c.srOnly) return;
     if (unreachable.some((u) => elements[u.el].contains(el) || el.contains(elements[u.el]))) return;
     consider(el, 'control', c.name, c.ignore);
   });
@@ -1229,6 +1341,8 @@ export function collectSnapshot() {
     for (let a = hit; a && a !== body && !a.contains(p); a = a.parentElement) if (!inFlow(style(a))) layer = a;
     covered.push({ el: t.el, label: t.text.slice(0, 80), by: idOf(hit), layer: idOf(layer), byRect: box(hit), rect: box(p), share: hits / tested, ignore: t.ignore });
   });
+
+  lib.setPainted(false);
 
   // ---- remember what was measured, so remeasure() can tell what moved while the screenshot was taken ----
   const opacityOf = (el) => {
@@ -1305,12 +1419,59 @@ export function remeasure() {
 }
 
 /**
+ * A header that hides as the page scrolls down is out of reach only until the page scrolls again, and the app moves
+ * it a moment after the scroll, which collectSnapshot() cannot wait for. So, once the screen has been captured: the page
+ * and every scroll view on the screen are scrolled by 60% of the screen, down and then up, and after a few frames the
+ * items of the `unreachable` note that moved by themselves (or whose cover did) are given back, by index. Then
+ * everything is put back.
+ */
+export async function offAfterScroll() {
+  const ss = window.__ss;
+  const off = (ss && ss.off) || [];
+  if (!off.length) return [];
+  const de = document.documentElement;
+  const views = [...document.querySelectorAll('body *')].filter((e) => e.scrollHeight > e.clientHeight + 1 && e.clientHeight > 40 && /(auto|scroll)/.test(getComputedStyle(e).overflowY) && ss.lib.visBox(e));
+  if (ss.lib.pageScrolls('y')) views.push(document.scrollingElement || de);
+  const was = views.map((v) => v.scrollTop);
+  // Six frames, or half a second where frames are not drawn.
+  const wait = () =>
+    Promise.race([
+      new Promise((done) => {
+        let n = 6;
+        const f = () => (n-- ? requestAnimationFrame(f) : done());
+        f();
+      }),
+      new Promise((done) => setTimeout(done, 500)),
+    ]);
+  const at = (e) => {
+    if (!e) return '';
+    const r = e.getBoundingClientRect();
+    return `${Math.round(r.left)},${Math.round(r.top)},${ss.lib.opacity(e).toFixed(1)}`;
+  };
+  const back = new Set();
+  for (const way of [1, -1]) {
+    const from = views.map((v) => v.scrollTop);
+    views.forEach((v) => v.scrollBy({ top: way * 0.6 * de.clientHeight, behavior: 'instant' }));
+    if (views.every((v, i) => v.scrollTop === from[i])) continue;
+    const before = off.map(([e, c]) => at(e) + at(c));
+    await wait();
+    off.forEach(([e, c], i) => {
+      if (!e.isConnected || at(e) + at(c) !== before[i]) back.add(i);
+    });
+  }
+  views.forEach((v, i) => v.scrollTo({ top: was[i], behavior: 'instant' }));
+  return [...back];
+}
+
+/**
  * For `expect`: of the elements matching a target, how many a person can see (window.__ss.lib.seeable is 'now'
- * or 'scroll'), and how many were matched at all. Matches inside the control the flow tapped last do not count
+ * or 'scroll'), how many cannot be told ('maybe'), and how many were matched at all. Matches inside the control the
+ * flow tapped last do not count
  * when that control already showed the text before the tap (`tapped` is true then). `at`: the first one seen.
  */
 export function matchState(els, tapped) {
   const lib = window.__ss && window.__ss.lib;
+  let maybe = 0;
   const c = tapped && window.__ss.tapped && window.__ss.tapped.isConnected ? window.__ss.tapped : null;
   let shown = 0;
   let inside = 0;
@@ -1319,6 +1480,7 @@ export function matchState(els, tapped) {
   for (const e of els) {
     const s = lib ? lib.seeable(e) : 'now';
     if (s !== 'now' && s !== 'scroll') {
+      if (s === 'maybe') maybe++;
       if (!why && lib && s === 'off') why = lib.whyHidden(e);
       continue;
     }
@@ -1331,12 +1493,13 @@ export function matchState(els, tapped) {
       }
     }
   }
-  return { shown, inside, present: els.length, why, at };
+  return { shown, inside, maybe, present: els.length, why, at };
 }
 
 /**
  * For `tap`: each match's state ('hidden' for matches inside inert, hidden or aria-hidden content, else
- * window.__ss.lib.seeable) and whether it is a control (or has a pointer cursor).
+ * window.__ss.lib.seeable), whether it takes taps (pointer-events) and whether it is a control (or has a pointer
+ * cursor).
  */
 export function tapCandidates(els) {
   const lib = window.__ss.lib;
@@ -1344,7 +1507,11 @@ export function tapCandidates(els) {
     'a[href],button,input,select,textarea,summary,label,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"],[role="menuitem"],[role="option"],[role="slider"],[tabindex]:not([tabindex="-1"])';
   return els.map((el, index) => {
     if (lib.hiddenSubtree(el)) return { index, state: 'hidden', interactive: false };
-    return { index, state: lib.seeable(el), interactive: Boolean(el.closest(CONTROL)) || getComputedStyle(el).cursor === 'pointer' };
+    const state = lib.seeable(el);
+    const control = el.closest(CONTROL);
+    // Text that lets taps through takes none itself, unless the control it is in does.
+    const takes = [el, control].some((e) => e && getComputedStyle(e).pointerEvents !== 'none');
+    return { index, state, takes, interactive: Boolean(control) || getComputedStyle(el).cursor === 'pointer', why: state === 'off' ? lib.whyHidden(el) : null };
   });
 }
 
@@ -1366,6 +1533,11 @@ export function rememberTap(el) {
   const r = control.getBoundingClientRect();
   const at = window.__ss && window.__ss.lib ? { selector: window.__ss.lib.selectorFor(control), rect: { x: r.left, y: r.top, w: r.width, h: r.height } } : null;
   return { at, texts: texts.filter(Boolean), native: /^(INPUT|SELECT|TEXTAREA|LABEL)$/.test(control.tagName) || Boolean(control.querySelector('input,select,textarea')) };
+}
+
+/** Undo lib.setPainted(true) when a snapshot failed half way. */
+export function closeLook() {
+  if (window.__ss) window.__ss.lib.setPainted(false);
 }
 
 /** Small readers used by the driver. */

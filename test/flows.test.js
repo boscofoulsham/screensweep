@@ -36,7 +36,7 @@ test('expect: a closed panel (inert), stacked sticky headers, and a panel that n
   assert.equal(issues[0].severity, 'high');
   assert.match(
     issues[0].message,
-    /^flow "panels" step 6 \(expect "Search this chat" visible\) failed: expected "Search this chat" to be visible, but it never became visible \(waited 5000 ms\); it is in the page \(1 match\) but a person cannot see it: not on top on the screen, and scrolling the way a person can does not bring it into view; its box is at x \d+, y -\d+/,
+    /^flow "panels" step 7 \(expect "Search this chat" visible\) failed: expected "Search this chat" to be visible, but it never became visible \(waited 5000 ms\); it is in the page \(1 match\) but a person cannot see it: not on top on the screen, and scrolling did not bring it into view; its box is at x \d+, y -\d+/,
   );
   // Only the broken panel is a note; the stacked sticky headers are all reachable.
   const notes = flowNotes(report, 'panels').filter((n) => n.kind === 'unreachable');
@@ -108,4 +108,63 @@ test('the exit code counts issues only, and report.md lists the notes with their
   const md = fs.readFileSync(path.join(out, 'report.md'), 'utf8');
   assert.match(md, /### revert\n\n- \*\*flow:rollback with alert\*\* \(\/timing\.html\), light\/small\/default-text: After the action/);
   assert.match(md, / {2}- Evidence: before: notes\/\d{3}-timing\.html-light-small-default-text-revert-before\.png · /);
+});
+
+test('expect asks what is shown, not what takes taps: a toast, a label and text behind a dialog pass; what is under an opaque lid does not', async () => {
+  const { report } = await sweep();
+  // Its steps also check that text no one can scroll to is not visible, and that a tap skips a label that takes none.
+  assert.deepEqual(flowIssues(report, 'shown not tappable'), []);
+  assert.deepEqual(flowIssues(report, 'behind a dialog'), []);
+  assert.ok(!flowNotes(report, 'shown not tappable').some((n) => n.kind === 'unreachable' && /Email address|Walk saved|Harbour walks/.test(n.text)));
+  assert.deepEqual(
+    flowIssues(report, 'tap under a lid').map((i) => i.message.replace(/its box is .* screen; /, '')),
+    ['flow "tap under a lid" step 2 (tap "Seal cove ticket") failed: could not find "Seal cove ticket" to tap within 10000 ms: it is in the page (1 match) but a person cannot see it (not on top on the screen, and scrolling did not bring it into view; at its middle, <span class="lid"> is on top).'],
+  );
+});
+
+test('browser dialogs are answered OK, and the messages and a failed step say so', async () => {
+  const { report } = await sweep();
+  // Deleted, renamed and the tip expected (transient) all pass; only the last expect, which nothing shows, fails.
+  assert.deepEqual(
+    flowIssues(report, 'browser dialogs').map((i) => i.message),
+    ['flow "browser dialogs" step 8 (expect "Tip shown" visible) failed: expected "Tip shown" to be visible, but it never became visible (waited 5000 ms). Since the last action the app opened an alert dialog, "Hold a row to move it"; screensweep answered OK.'],
+  );
+  assert.ok(!flowNotes(report, 'browser dialogs').some((n) => n.kind === 'no-change'), 'a dialog is something that happened');
+  assert.deepEqual(
+    report.messages.filter((m) => /dialog/.test(m)),
+    [
+      'flow "browser dialogs" step 2 (tap "Delete list") [light/small/default-text]: the app opened a confirm dialog, "Delete this list?"; screensweep answered OK',
+      'flow "browser dialogs" step 4 (tap "Rename list") [light/small/default-text]: the app opened a prompt dialog, "New name"; screensweep answered OK with its default text, "Allotment list"',
+      'flow "browser dialogs" step 6 (tap "Show tip") [light/small/default-text]: the app opened an alert dialog, "Hold a row to move it"; screensweep answered OK',
+    ],
+  );
+});
+
+test('a failed request is a note, not an issue; the app\'s own console.error and an uncaught error are issues', async () => {
+  const { report } = await sweep();
+  assert.deepEqual(flowIssues(report, 'handled 404'), []);
+  const n = flowNotes(report, 'handled 404').find((x) => x.kind === 'request');
+  assert.match(n.observed, /^GET http:\/\/127\.0\.0\.1:\d+\/session\.json was answered with HTTP 404\.$/, 'without the query string');
+  assert.match(n.step, /step 2 \(tap "Sign in"\)/);
+  assert.deepEqual(flowIssues(report, 'logged 404').map((i) => i.message), ['console.error: Sync failed: 404']);
+  assert.match(flowIssues(report, 'thrown').map((i) => i.message).join(), /^Uncaught error: TypeError: [^,]+$/);
+  assert.ok(!flowNotes(report, 'thrown').some((x) => x.kind === 'no-change'), 'the error already says it');
+});
+
+test('unreachable notes: rows under a toast name the toast; a header that comes back on scroll is not noted', async () => {
+  const { report } = await sweep();
+  const under = flowNotes(report, 'under a toast').filter((n) => n.kind === 'unreachable');
+  assert.equal(under.length, 1);
+  assert.match(under[0].observed, /^"Mooring 14" is under "Teal released" \(`[^`]+`, a live region: a toast or a banner\), and scrolling did not bring it clear: /);
+  for (const name of ['hiding header, page', 'hiding header, list']) {
+    assert.deepEqual(flowIssues(report, name), [], name);
+    assert.deepEqual(flowNotes(report, name).map((n) => n.observed), [], name);
+  }
+});
+
+test('flicker: an empty state shown before the data is noted, a text that says it is fetching is not', async () => {
+  const { report } = await sweep();
+  const notes = flowNotes(report, 'empty state');
+  assert.equal(notes.length, 1, notes.map((n) => n.observed).join('\n'));
+  assert.match(notes[0].observed, /^"No messages yet" appeared for \d+ ms and then disappeared while the screen loaded\.$/);
 });

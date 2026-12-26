@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="base.css">
+</head>
+<body>
+  <p id="list">Shopping list: 3 items</p>
+  <button id="del">Delete list</button> <button id="name">Rename list</button> <button id="tip">Show tip</button>
+  <script>
+    const say = (t) => (document.getElementById('list').textContent = t);
+    document.getElementById('del').onclick = () => say(confirm('Delete this list?') ? 'List deleted' : 'List kept');
+    document.getElementById('name').onclick = () => say(`Renamed to ${prompt('New name', 'Allotment list')}`);
+    document.getElementById('tip').onclick = () => alert('Hold a row to move it');
+  </script>
+</body></html>

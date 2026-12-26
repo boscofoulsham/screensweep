@@ -212,8 +212,8 @@ function renderNotes(report, outDir, L) {
         L.push(`  - On screen: ${n.sequence.slice(0, 8).map((x) => `${x.ms} ms: ${x.showing.length ? x.showing.map((t) => `"${truncate(t, 40)}"`).join(', ') : '(none of them)'}`).join('; ')}`);
       }
       const ev = n.evidence || {};
-      const shots = ['before', 'during', 'after', 'crop', 'screenshot'].filter((k) => ev[k]).map((k) => `${k}: ${rel(outDir, ev[k])}`);
-      if (shots.length) L.push(`  - Evidence: ${shots.join(' · ')}`);
+      const shots = ['before', 'during', 'after', 'crop', 'marker', 'screenshot', 'light'].filter((k) => ev[k]).map((k) => `${k}: ${rel(outDir, ev[k])}`);
+      L.push(`  - Evidence: ${shots.join(' · ') || 'no picture'}`);
     }
     L.push('');
   }
@@ -283,6 +283,12 @@ export function renderSummary(report, paths, c, { demo = false } = {}) {
     }
     if (top.length > 10) L.push(`  … and ${top.length - 10} more in the report`);
     L.push('Judge each note with AGENTS.md ("screensweep guide" prints it).');
+    L.push('');
+  }
+  const told = [...new Set(report.messages)];
+  if (told.length) {
+    for (const m of told.slice(0, 5)) L.push(`  ${c.dim('[info]'.padEnd(8))} ${m.length > 160 ? `${m.slice(0, 159)}…` : m}`);
+    if (told.length > 5) L.push(`  … and ${told.length - 5} more under Messages in the report`);
     L.push('');
   }
   L.push(`Report: ${relPath(paths.md)}  (JSON: ${relPath(paths.json)})`);

@@ -6,6 +6,9 @@
   .panel { position: absolute; top: 0; left: 0; right: 0; transform: translateY(-100%); background: #fff; padding: 8px; }
   .panel.open { transform: none; }
   /* Section headers that stick to the top, all siblings: each one stacks over the one before. */
+  /* A box that hides what does not fit; nobody can scroll it. */
+  .peek { height: 60px; overflow: hidden; }
+  .peek p { margin: 0; height: 60px; }
   .sect { position: sticky; top: 0; background: #fff; padding: 6px 8px; border-bottom: 1px solid #ddd; }
 </style></head>
 <body>
@@ -13,6 +16,7 @@
   <div class="list" id="broken"><div class="panel" id="bp">Search this chat</div></div>
   <div class="list" id="proper"><div class="panel" id="pp" aria-hidden="true" inert>Find in this chat</div></div>
   <div class="list" id="history"></div>
+  <div class="peek" id="peek"><p>Rules of the river</p><p>Small print about oars</p></div>
   <script>
     for (const id of ['broken', 'proper']) {
       const l = document.getElementById(id);

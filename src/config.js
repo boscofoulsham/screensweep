@@ -10,7 +10,7 @@ export const CHECK_IDS = ['overflow', 'tap-target', 'contrast', 'console-error',
 
 // Notes: things worth a look that need a judgement about intent. No severity, no fix, no effect on the exit
 // code. AGENTS.md (also `screensweep guide`) says how to judge each kind.
-export const NOTE_KINDS = ['revert', 'flicker', 'clipped', 'unreachable', 'sticky', 'covered', 'sideways', 'background', 'loop', 'no-change', 'content', 'judge'];
+export const NOTE_KINDS = ['revert', 'flicker', 'clipped', 'unreachable', 'sticky', 'covered', 'sideways', 'background', 'loop', 'no-change', 'request', 'content', 'judge'];
 
 // Older names, still accepted in "checks" and in ignore rules.
 export const ALIASES = { cutoff: 'unreachable', overlap: 'covered', 'dead-loop': 'loop' };

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { PNG } from 'pngjs';
-import { cropWithBox, diffPngs, diffBounds, framesMatch, readPng, writePng } from '../src/visual.js';
+import { cropWithBox, inPicture, markOffscreen, diffPngs, diffBounds, framesMatch, readPng, writePng } from '../src/visual.js';
 import { tmpDir } from './helpers.js';
 
 function solid(w, h, [r, g, b]) {
@@ -50,4 +50,28 @@ test('PNG round trip through disk', () => {
   const back = readPng(f);
   assert.equal(back.width, 3);
   assert.deepEqual([...back.data.slice(0, 3)], [1, 2, 3]);
+});
+
+test('something off the screen gets the screen with an arrow at the nearest edge, not an empty strip', () => {
+  const img = solid(375, 667, [255, 255, 255]);
+  assert.equal(inPicture(img, { x: 16, y: 600, w: 300, h: 44 }), true);
+  assert.equal(inPicture(img, { x: 16, y: 660, w: 300, h: 44 }), false, 'only 7 px of it');
+  assert.equal(inPicture(img, { x: 16, y: 660, w: 300, h: 6 }), true, 'small, but all of it');
+  assert.equal(inPicture(img, { x: 375, y: 100, w: 375, h: 100 }), false);
+  assert.equal(inPicture(img, { x: 10, y: 10, w: 0, h: 20 }), false);
+  assert.equal(inPicture(solid(750, 1334, [255, 255, 255]), { x: 16, y: 600, w: 300, h: 44 }, 2), true, 'CSS px, whatever the scale');
+  const red = (p) => {
+    const at = [];
+    for (let y = 0; y < p.height; y++) for (let x = 0; x < p.width; x++) if (p.data[(y * p.width + x) * 4 + 1] === 0) at.push([x, y]);
+    const [xs, ys] = [at.map((a) => a[0]), at.map((a) => a[1])];
+    return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  };
+  // [x from, x to, y from, y to] of the arrow: a sheet below, a header above, a page to the right, a drawer to the left.
+  assert.deepEqual(red(markOffscreen(img, { x: 100, y: 708, w: 175, h: 200 })), [174, 202, 639, 666]);
+  assert.deepEqual(red(markOffscreen(img, { x: 0, y: -56, w: 375, h: 56 })), [174, 202, 0, 27]);
+  assert.deepEqual(red(markOffscreen(img, { x: 375, y: 56, w: 375, h: 600 })), [347, 374, 342, 370]);
+  assert.deepEqual(red(markOffscreen(img, { x: -280, y: 0, w: 280, h: 667 })), [0, 27, 320, 348]);
+  // A long page is cut to one screen around it.
+  const tall = markOffscreen(solid(375, 5000, [255, 255, 255]), { x: 400, y: 3000, w: 100, h: 20 });
+  assert.deepEqual([tall.width, tall.height, red(tall)[1]], [375, 932, 374]);
 });

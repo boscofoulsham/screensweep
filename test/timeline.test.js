@@ -173,3 +173,26 @@ test('each note names the element, where its text was on the screen and when; ti
   assert.deepEqual(n.span, [5040, 5940]);
   assert.deepEqual(n.sequence.map((s) => s.ms), [0, 40, 940]);
 });
+
+test('an empty state shown as fact before the data is a flicker, although new text replaces it in place', () => {
+  const box = [[16, 100, 300, 20]];
+  const B = (t, text, url = '/inbox') => ({ t, texts: [text], boxes: box, vw: 375, vh: 667, url });
+  const flash = (a, b, opts = {}) => analyseFlicker([B(0, a), B(opts.ms ?? 380, b)], { kind: 'load', end: 2000, ...opts });
+  for (const t of ['No messages yet', 'Nothing due back', 'You have no walks planned', 'Your basket is empty']) {
+    const notes = flash(t, 'Hedge trimmer due Friday');
+    assert.equal(notes.length, 1, t);
+    assert.equal(notes[0].kind, 'flicker');
+    assert.equal(notes[0].observed, `"${t}" appeared for 380 ms and then disappeared while the screen loaded.`);
+  }
+  // A placeholder that says it is one, a heading, a number of a house: filled in, as before.
+  for (const t of ['Fetching the log', 'Your messages', 'No. 12 Mill Lane']) assert.deepEqual(flash(t, 'Fog lifted at nine'), [], t);
+  // Too short to read, too long to be a flash, or still there at the end.
+  assert.deepEqual(flash('No messages yet', 'Rota for March', { ms: 60 }), []);
+  assert.deepEqual(flash('No messages yet', 'Rota for March', { ms: 1500 }), []);
+  assert.deepEqual(analyseFlicker([B(0, 'Inbox'), B(300, 'No messages yet')], { kind: 'load', end: 2000 }), []);
+  // Left over from the screen before, for a moment after the path changed.
+  const moved = [B(0, 'Home'), B(100, 'No messages yet'), B(3000, 'No messages yet', '/rota'), B(3200, 'Rota for March', '/rota')];
+  assert.deepEqual(analyseFlicker(moved, { kind: 'action', end: 5000 }), []);
+  // After an action, what was already there before it is not a flash.
+  assert.deepEqual(flash('No berth booked', 'Berth 7 booked', { kind: 'action' }), []);
+});

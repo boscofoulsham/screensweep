@@ -59,6 +59,45 @@ export function cropWithBox(png, rect, { scale = 1, pad = 24, maxHeight = 800 } 
   return out;
 }
 
+/** Is enough of `rect` (CSS px) inside the screenshot for a crop to show it? 16 px of it each way, or all of it. */
+export function inPicture(png, rect, scale = 1) {
+  const part = (a, len, max) => Math.min(a + len, max / scale) - Math.max(a, 0) >= Math.min(len, 16) - 0.5;
+  return rect.w >= 1 && rect.h >= 1 && part(rect.x, rect.w, png.width) && part(rect.y, rect.h, png.height);
+}
+
+/**
+ * For something off the screen: the screen (full width, at most `height` CSS px, the end nearest to it) with a red
+ * arrow at the edge, pointing to where `rect` is.
+ */
+export function markOffscreen(png, rect, { scale = 1, height = 932 } = {}) {
+  const h = Math.min(png.height, Math.round(height * scale));
+  const cx = (rect.x + rect.w / 2) * scale;
+  const cy = (rect.y + rect.h / 2) * scale;
+  const top = Math.max(0, Math.min(png.height - h, Math.round(cy - h / 2)));
+  const out = new PNG({ width: png.width, height: h });
+  PNG.bitblt(png, out, 0, top, png.width, h, 0, 0);
+  const len = Math.round(28 * scale);
+  const clamp = (v, max) => Math.round(Math.max(len, Math.min(max - 1 - len, v)));
+  // How far off each way; the arrow points along the larger.
+  const dx = rect.x * scale + rect.w * scale > png.width ? cx - png.width : rect.x < 0 ? cx : 0;
+  const dy = rect.y * scale + rect.h * scale > png.height ? cy - png.height : rect.y < 0 ? cy : 0;
+  const side = Math.abs(dx) > Math.abs(dy);
+  const far = (side ? rect.x : rect.y) >= 0;
+  const max = side ? out.width : out.height;
+  const mid = side ? clamp(cy - top, out.height) : clamp(cx, out.width);
+  for (let k = 0; k < len; k++) {
+    // A solid triangle: its tip on the edge, as wide as it is long.
+    const along = far ? max - 1 - k : k;
+    for (let w = -Math.round(k / 2); w <= Math.round(k / 2); w++) {
+      const [x, y] = side ? [along, mid + w] : [mid + w, along];
+      if (x < 0 || y < 0 || x >= out.width || y >= out.height) continue;
+      const i = (y * out.width + x) * 4;
+      out.data.set([230, 0, 60, 255], i);
+    }
+  }
+  return out;
+}
+
 /**
  * Compare two screenshots. Returns {sizeChanged, ratio, diffPixels, diffPng}.
  * `threshold` is pixelmatch's per-pixel colour distance (0..1).

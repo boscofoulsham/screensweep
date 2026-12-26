@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readPng } from '../src/visual.js';
 import { runCli, tmpDir, ROOT, PORTS, port } from './helpers.js';
 
 const DIR = path.join(ROOT, 'test', 'fixtures', 'exact');
@@ -15,7 +16,7 @@ async function sweep() {
   if (report) return report;
   const out = tmpDir();
   const cwd = tmpDir();
-  fs.writeFileSync(path.join(cwd, 'screensweep.config.json'), JSON.stringify({ routes: ['/bugs.html', '/clean.html', '/notes.html', '/wide.html', '/moving.html'], burst: { onLoad: 'none' } }));
+  fs.writeFileSync(path.join(cwd, 'screensweep.config.json'), JSON.stringify({ routes: ['/bugs.html', '/clean.html', '/notes.html', '/wide.html', '/moving.html', '/readable.html'], burst: { onLoad: 'none' } }));
   const r = await runCli(['run', '--serve', DIR, '--port', String(await port(PORTS.browser)), '--out', out, '--states', STATES, '--json', '--fail-on', 'low'], { cwd });
   assert.equal(r.stderr, '');
   assert.equal(r.code, 1);
@@ -44,10 +45,12 @@ test('exact checks find each planted bug, in both states', async () => {
   const pale = find('contrast', /^Text "Last synced two minutes ago" has contrast 1\.74:1 \(#c4c4c4 on #ffffff\)/);
   assert.equal(pale.length, 2, 'the page has no dark styles, so both states');
   assert.equal(find('tap-target', /^Tap target "Dismiss tip" is 20×20px; WCAG 2\.5\.8 needs at least 24×24\./).length, 2);
+  const emoji = find('contrast', /^Text "Watered today 🌱" has contrast 1\.88:1 \(#bdbdbd on #ffffff\)/);
+  assert.equal(emoji.length, 2, 'an emoji does not hide a real one: the other words are measured');
   assert.ok(issues.every((i) => i.crop && fs.existsSync(i.crop)), 'every layout issue has a crop');
 });
 
-test('no exact check fires on intended patterns: inverted and reversed lists, carousels, a tab view, ellipsis, line clamp, wrapped text', async () => {
+test('no exact check fires on intended patterns: inverted and reversed lists, carousels, a tab view, ellipsis, line clamp, wrapped text, a code block, a skip link', async () => {
   const rep = await sweep();
   const { issues, notes } = on(rep, '/clean.html');
   assert.deepEqual(issues.map((i) => `${i.state} ${i.check}: ${i.message}`), []);
@@ -56,6 +59,7 @@ test('no exact check fires on intended patterns: inverted and reversed lists, ca
   assert.ok(clipped.some((n) => /Featured walk/.test(n.text)), 'carousel slides');
   assert.ok(clipped.some((n) => /Week 1: 12 km/.test(n.text) && /transform matrix/.test(n.observed)), 'the other tab page, with its transform');
   assert.ok(!notes.some((n) => /Message \d+: plans|Oldest note/.test(n.text ?? '')), 'nothing about the inverted or reversed lists');
+  assert.ok(!notes.some((n) => /Skip to content/.test(n.text ?? '')), 'nothing about the visually hidden skip link');
 });
 
 test('layout notes: a panel above a list scrolled to its end, a sticky bar pushed out of view, a badge over a name, a gradient', async () => {
@@ -63,10 +67,10 @@ test('layout notes: a panel above a list scrolled to its end, a sticky bar pushe
   const { issues, notes } = on(rep, '/notes.html');
   const kinds = (k) => notes.filter((n) => n.kind === k && n.state === 'light/small/default-text');
   const un = kinds('unreachable');
-  assert.ok(un.some((n) => /^"Search this chat" is rendered but not visible, and scrolling the way a person can does not bring it into view: .*placed by transform matrix\(1, 0, 0, 1, 0, -\d+\)/.test(n.observed)), JSON.stringify(un));
+  assert.ok(un.some((n) => /^"Search this chat" is rendered but not visible, and scrolling did not bring it into view: .*placed by transform matrix\(1, 0, 0, 1, 0, -\d+\)/.test(n.observed)), JSON.stringify(un));
   assert.ok(kinds('sticky').some((n) => /^The sticky element "Delete 1 selected" \(top: auto, bottom: 0px, transform matrix\(1, 0, 0, 1, 0, [\d.]+\)\) is not in view where it sticks/.test(n.observed)));
   assert.ok(kinds('covered').some((n) => /"PRO".* is drawn over part of "Jordan Example-Person"/.test(n.observed)));
-  assert.ok(kinds('background').some((n) => /^"Pale words on a gradient" in #bbbbbb: its background includes a background image or gradient/.test(n.observed)));
+  assert.ok(kinds('background').some((n) => /^"Pale words on a gradient" in #bbbbbb: its colours include a background image or gradient/.test(n.observed)));
   assert.equal(issues.filter((i) => i.severity !== 'low').length, 0, 'none of these is an exact failure');
   for (const n of notes) {
     assert.equal(n.severity, undefined);
@@ -74,12 +78,20 @@ test('layout notes: a panel above a list scrolled to its end, a sticky bar pushe
     assert.ok(n.evidence.screenshot && fs.existsSync(n.evidence.screenshot));
     if (n.evidence.crop) assert.ok(fs.existsSync(n.evidence.crop));
   }
+  // A sheet parked below the screen: the whole screen with an arrow, never a strip of its edge.
+  const sheet = un.find((n) => /^"Options for this list" is rendered but not visible/.test(n.observed));
+  assert.equal(sheet.evidence.crop, undefined);
+  const marker = readPng(sheet.evidence.marker);
+  assert.deepEqual([marker.width, marker.height], [375, 667]);
+  for (const n of notes.filter((x) => x.evidence.crop)) assert.ok(readPng(n.evidence.crop).height >= 16, n.observed);
 });
 
 test('a drawer parked off the side by a position or transform: a sideways note, not an exact failure', async () => {
   const rep = await sweep();
   const { issues, notes } = on(rep, '/wide.html');
   assert.deepEqual(issues, []);
+  // One note: the slides of the carousel on the page are inside a box that hides them, so they do not widen it.
+  assert.deepEqual(notes.filter((n) => n.kind === 'sideways').map((n) => n.text), ['Menu', 'Menu']);
   assert.ok(notes.some((n) => n.kind === 'sideways' && /The page can be scrolled sideways .* "Menu".* placed by (transform|position)/.test(n.observed)));
 });
 
@@ -91,4 +103,13 @@ test('text caught moving while the screen is captured is not judged for contrast
   // The exit code comes from issues only: the notes on the other pages do not change it, the planted bugs do.
   assert.equal(rep.summary.exitCode, 1);
   assert.equal(rep.reportVersion, 2);
+});
+
+test('readable text over a picture, a gradient or a layer is never a contrast issue, with or without an emoji or a symbol', async () => {
+  const rep = await sweep();
+  const { issues, notes } = on(rep, '/readable.html');
+  assert.deepEqual(issues, []);
+  // Only what the pixels cannot settle: a word that is all symbols (no ratio), and text that lives on its shadow.
+  assert.deepEqual([...new Set(notes.map((n) => `${n.kind}: ${n.text}`))].sort(), ['background: Finch®™', 'background: Outlined words']);
+  assert.ok(!/:1/.test(notes.find((n) => n.text === 'Finch®™').observed));
 });
