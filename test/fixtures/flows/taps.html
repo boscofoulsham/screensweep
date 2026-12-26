@@ -14,6 +14,8 @@
   <p class="wrap"><button id="covered">Archive</button><span class="dot"></span></p>
   <p><button id="nothing">Next page</button></p>
   <p id="row">Bean poles <button id="remove">Remove Bean poles</button></p>
+  <p>Twine <button>Edit</button></p>
+  <p>Canes <button id="canes">Edit</button></p>
   <div class="toast" role="status" id="toast"><span>Removed Bean poles</span> <button id="undo">Undo</button></div>
   <script>
     document.querySelectorAll('.strip button').forEach((b) => (b.onclick = () => (document.getElementById('showing').textContent = `Showing: ${b.textContent}`)));
@@ -24,6 +26,7 @@
       // A long toast (30 s), so the flow never races it.
       setTimeout(() => (document.getElementById('toast').style.display = 'none'), 30000);
     };
+    document.getElementById('canes').onclick = () => (document.getElementById('showing').textContent = 'Showing: canes');
     document.getElementById('undo').onclick = () => {
       document.getElementById('row').style.display = '';
       document.getElementById('toast').style.display = 'none';

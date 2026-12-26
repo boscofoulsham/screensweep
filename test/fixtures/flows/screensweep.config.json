@@ -1,402 +1,134 @@
 {
-  "routes": [
-    "/"
-  ],
+  "routes": ["/"],
   "stepTimeout": 10000,
-  "flicker": {
-    "maxFlashMs": 5000
-  },
+  "expectTimeout": 5000,
+  "flicker": {"maxFlashMs": 5000},
   "flows": [
-    {
-      "name": "inverted list",
-      "steps": [
-        {
-          "goto": "/chat.html"
-        },
-        {
-          "expect": "Message 40: outing times for the week"
-        },
-        {
-          "expect": "Welcome to the rowing thread, everyone"
-        },
-        {
-          "expect": "First note in the log"
-        },
-        {
-          "expect": "Log line 21"
-        }
-      ]
-    },
-    {
-      "name": "panels",
-      "steps": [
-        {
-          "goto": "/panels.html"
-        },
-        {
-          "expect": {
-            "text": "Find in this chat",
-            "visible": false
-          }
-        },
-        {
-          "expect": "January"
-        },
-        {
-          "expect": "April swim 6: 20 lengths"
-        },
-        {
-          "expect": {
-            "text": "Small print about oars",
-            "visible": false
-          }
-        },
-        {
-          "tap": "Search messages"
-        },
-        {
-          "expect": "Search this chat"
-        }
-      ]
-    },
-    {
-      "name": "exact chip",
-      "steps": [
-        {
-          "goto": "/taps.html"
-        },
-        {
-          "tap": "Read"
-        },
-        {
-          "expect": "Showing: Read"
-        }
-      ]
-    },
-    {
-      "name": "toast undo",
-      "steps": [
-        {
-          "goto": "/taps.html"
-        },
-        {
-          "tap": "Remove Bean poles"
-        },
-        {
-          "expect": "Removed Bean poles"
-        },
-        {
-          "tap": "Undo"
-        },
-        {
-          "expect": "Remove Bean poles"
-        }
-      ]
-    },
-    {
-      "name": "covered tap",
-      "steps": [
-        {
-          "goto": "/taps.html"
-        },
-        {
-          "tap": "Archive"
-        }
-      ]
-    },
-    {
-      "name": "missing tap",
-      "steps": [
-        {
-          "goto": "/taps.html"
-        },
-        {
-          "tap": "Delete everything"
-        }
-      ]
-    },
-    {
-      "name": "goes nowhere",
-      "steps": [
-        {
-          "goto": "/taps.html"
-        },
-        {
-          "tap": "Next page",
-          "navigates": true
-        }
-      ]
-    },
-    {
-      "name": "silent rollback",
-      "steps": [
-        {
-          "goto": "/timing.html"
-        },
-        {
-          "tap": "I'm going"
-        },
-        {
-          "wait": 6000
-        }
-      ]
-    },
-    {
-      "name": "rollback with alert",
-      "steps": [
-        {
-          "goto": "/timing.html"
-        },
-        {
-          "tap": "Book 18:00"
-        },
-        {
-          "wait": 6000
-        },
-        {
-          "expect": "That slot just went. Pick another time."
-        }
-      ]
-    },
-    {
-      "name": "offer flash",
-      "steps": [
-        {
-          "goto": "/timing.html"
-        },
-        {
-          "tap": "Show offer"
-        },
-        {
-          "expect": "Offer: two for one on seed packets",
-          "transient": true
-        }
-      ]
-    },
-    {
-      "name": "draft watch",
-      "steps": [
-        {
-          "goto": "/timing.html"
-        },
-        {
-          "tap": "Keep draft"
-        },
-        {
-          "expect": "Draft kept",
-          "watch": 15000
-        }
-      ]
-    },
-    {
-      "name": "shown not tappable",
-      "steps": [
-        {
-          "goto": "/shown.html"
-        },
-        {
-          "expect": "Email address"
-        },
-        {
-          "expect": {
-            "text": "Seal cove ticket",
-            "visible": false
-          }
-        },
-        {
-          "tap": "Keep walking"
-        },
-        {
-          "expect": "Kept"
-        },
-        {
-          "expect": "Walk saved"
-        }
-      ]
-    },
-    {
-      "name": "behind a dialog",
-      "steps": [
-        {
-          "goto": "/shown.html"
-        },
-        {
-          "tap": "Leave the walk"
-        },
-        {
-          "expect": "Leave now?"
-        },
-        {
-          "expect": "Harbour walks"
-        }
-      ]
-    },
-    {
-      "name": "tap under a lid",
-      "steps": [
-        {
-          "goto": "/shown.html"
-        },
-        {
-          "tap": "Seal cove ticket"
-        }
-      ]
-    },
-    {
-      "name": "browser dialogs",
-      "steps": [
-        {
-          "goto": "/dialogs.html"
-        },
-        {
-          "tap": "Delete list"
-        },
-        {
-          "expect": "List deleted"
-        },
-        {
-          "tap": "Rename list"
-        },
-        {
-          "expect": "Renamed to Allotment list"
-        },
-        {
-          "tap": "Show tip"
-        },
-        {
-          "expect": "Hold a row to move it",
-          "transient": true
-        },
-        {
-          "expect": "Tip shown"
-        }
-      ]
-    },
-    {
-      "name": "handled 404",
-      "steps": [
-        {
-          "goto": "/requests.html"
-        },
-        {
-          "tap": "Sign in"
-        },
-        {
-          "expect": "That email and password do not match"
-        }
-      ]
-    },
-    {
-      "name": "logged 404",
-      "steps": [
-        {
-          "goto": "/requests.html"
-        },
-        {
-          "tap": "Sync now"
-        }
-      ]
-    },
-    {
-      "name": "thrown",
-      "steps": [
-        {
-          "goto": "/requests.html"
-        },
-        {
-          "tap": "Open fittings"
-        }
-      ]
-    },
-    {
-      "name": "under a toast",
-      "steps": [
-        {
-          "goto": "/undertoast.html"
-        },
-        {
-          "tap": "Release Teal"
-        },
-        {
-          "expect": "Teal released"
-        }
-      ]
-    },
-    {
-      "name": "hiding header, page",
-      "steps": [
-        {
-          "goto": "/header-page.html"
-        },
-        {
-          "tap": "Add packet 20"
-        },
-        {
-          "expect": "Added: packet 20"
-        },
-        {
-          "expect": "Seed shop"
-        }
-      ]
-    },
-    {
-      "name": "hiding header, list",
-      "steps": [
-        {
-          "goto": "/header-list.html"
-        },
-        {
-          "tap": "Add packet 20"
-        },
-        {
-          "expect": "Added: packet 20"
-        }
-      ]
-    },
-    {
-      "name": "empty state",
-      "steps": [
-        {
-          "goto": "/inbox.html"
-        },
-        {
-          "expect": "Rota for March"
-        }
-      ]
-    },
-    {
-      "name": "see-through field",
-      "steps": [
-        {
-          "goto": "/shown.html"
-        },
-        {
-          "type": {
-            "target": "Pin",
-            "text": "402"
-          }
-        },
-        {
-          "expect": "Typed 402"
-        }
-      ]
-    },
-    {
-      "name": "whole names",
-      "steps": [
-        {
-          "goto": "/shown.html"
-        },
-        {
-          "tap": {
-            "label": "Play"
-          }
-        },
-        {
-          "expect": "112 plays"
-        }
-      ]
-    }
-  ],
-  "expectTimeout": 5000
+    { "name": "panels", "steps": [
+      {"goto": "/panels.html"},
+      {"expect": "January"},
+      {"expect": "April swim 6: 20 lengths"},
+      {"tap": "Search messages"},
+      {"expect": "Search this chat"}
+    ] },
+    { "name": "exact chip", "steps": [
+      {"goto": "/taps.html"},
+      {"tap": "Read"},
+      {"expect": "Showing: Read"}
+    ] },
+    { "name": "toast undo", "steps": [
+      {"goto": "/taps.html"},
+      {"tap": "Remove Bean poles"},
+      {"expect": "Removed Bean poles"},
+      {"tap": "Undo"},
+      {"expect": "Remove Bean poles"}
+    ] },
+    { "name": "covered tap", "steps": [
+      {"goto": "/taps.html"},
+      {"tap": "Archive"}
+    ] },
+    { "name": "missing tap", "steps": [
+      {"goto": "/taps.html"},
+      {"tap": "Delete everything"}
+    ] },
+    { "name": "which one", "steps": [
+      {"goto": "/taps.html"},
+      {"expect": "Edit"},
+      {"tap": {"role": "button", "name": "Edit", "nth": 1}},
+      {"expect": "Showing: canes"},
+      {"tap": "Edit"},
+      {"expect": "Never reached"}
+    ] },
+    { "name": "goes nowhere", "steps": [
+      {"goto": "/taps.html"},
+      {"tap": "Next page", "navigates": true}
+    ] },
+    { "name": "silent rollback", "steps": [
+      {"goto": "/timing.html"},
+      {"tap": "I'm going"},
+      {"wait": 6000}
+    ] },
+    { "name": "rollback with alert", "steps": [
+      {"goto": "/timing.html"},
+      {"tap": "Book 18:00"},
+      {"wait": 6000},
+      {"expect": "That slot just went. Pick another time."}
+    ] },
+    { "name": "offer flash", "steps": [
+      {"goto": "/timing.html"},
+      {"tap": "Show offer"},
+      {"expect": "Offer: two for one on seed packets", "transient": true}
+    ] },
+    { "name": "draft watch", "steps": [
+      {"goto": "/timing.html"},
+      {"tap": "Keep draft"},
+      {"expect": "Draft kept", "watch": 15000}
+    ] },
+    { "name": "shown not tappable", "steps": [
+      {"goto": "/shown.html"},
+      {"expect": "Email address"},
+      {"tap": "Keep walking"},
+      {"expect": "Kept"},
+      {"expect": "Walk saved"}
+    ] },
+    { "name": "behind a dialog", "steps": [
+      {"goto": "/shown.html"},
+      {"tap": "Leave the walk"},
+      {"expect": "Leave now?"},
+      {"expect": "Harbour walks"}
+    ] },
+    { "name": "browser dialogs", "steps": [
+      {"goto": "/dialogs.html"},
+      {"tap": "Delete list"},
+      {"expect": "List deleted"},
+      {"tap": "Rename list"},
+      {"expect": "Renamed to Allotment list"},
+      {"tap": "Show tip"},
+      {"expect": "Hold a row to move it", "transient": true},
+      {"expect": "Tip shown"}
+    ] },
+    { "name": "handled 404", "steps": [
+      {"goto": "/requests.html"},
+      {"tap": "Sign in"},
+      {"expect": "That email and password do not match"}
+    ] },
+    { "name": "logged 404", "steps": [
+      {"goto": "/requests.html"},
+      {"tap": "Sync now"}
+    ] },
+    { "name": "thrown", "steps": [
+      {"goto": "/requests.html"},
+      {"tap": "Open fittings"}
+    ] },
+    { "name": "under a toast", "steps": [
+      {"goto": "/undertoast.html"},
+      {"tap": "Release Teal"},
+      {"expect": "Teal released"}
+    ] },
+    { "name": "hiding header, page", "steps": [
+      {"goto": "/header-page.html"},
+      {"tap": "Add packet 20"},
+      {"expect": "Added: packet 20"},
+      {"expect": "Seed shop"}
+    ] },
+    { "name": "hiding header, list", "steps": [
+      {"goto": "/header-list.html"},
+      {"tap": "Add packet 20"},
+      {"expect": "Added: packet 20"}
+    ] },
+    { "name": "empty state", "steps": [
+      {"goto": "/inbox.html"},
+      {"expect": "Rota for March"}
+    ] },
+    { "name": "see-through field", "steps": [
+      {"goto": "/shown.html"},
+      {"type": {"target": "Pin", "text": "402"}},
+      {"expect": "Typed 402"}
+    ] },
+    { "name": "whole names", "steps": [
+      {"goto": "/shown.html"},
+      {"tap": {"label": "Play"}},
+      {"expect": "112 plays"}
+    ] }
+  ]
 }

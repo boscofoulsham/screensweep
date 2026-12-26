@@ -6,18 +6,18 @@
 // - notes: things worth a look that need a judgement about intent (src/timeline.js, layout notes). They have
 //   evidence (screenshots, the timeline) and no severity, and never change the exit code.
 //
-// Flow timing is plain: each action is followed by settling and a fixed burst.duration wait; a tap finds
-// its target and taps it within one stepTimeout; an expect polls for expectTimeout. Nothing is
-// sped up or skipped for what comes next.
+// A flow step does what Playwright does (src/drivers/web.js): tap is locator.click(), type is locator.fill(), expect
+// is locator.waitFor(), each with one timeout. There are no rules here about what to tap or what counts as visible.
+// Each action is followed by settling and a fixed burst.duration wait.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { runLayoutChecks, consoleIssues } from './checks.js';
 import { analyseFlicker, compileIgnore, windowEntries, screenIdentity, contentByScheme } from './timeline.js';
 import { readPng, writePng, cropWithBox, inPicture, markOffscreen, diffPngs, diffBounds } from './visual.js';
-import { describeStep, describeTarget } from './config.js';
-import { textMatches } from './drivers/web.js';
-import { slug, sleep, truncate } from './util.js';
+import { describeStep, describeTarget, targetText } from './config.js';
+import { playwrightReason, ambiguous } from './drivers/web.js';
+import { slug, sleep, truncate, norm } from './util.js';
 
 export function fingerprint(item) {
   const raw = `${item.check ?? item.kind}|${item.path}|${item.state}|${item.key}`;
@@ -63,27 +63,7 @@ class FlowError extends Error {
   }
 }
 
-/**
- * The message for a tap that Playwright could not complete in time, from its error. Defined in the README
- * ("When a tap fails").
- */
-export function tapFailure(err, what, timeout) {
-  const full = String(err && err.message ? err.message : err);
-  const first = full.split('\n')[0].replace(/^[a-zA-Z.]+: /, '').replace(/[.\s]+$/, '');
-  const cover = /(<[^\n>]+>)(?:[^\n]*?<\/[a-z0-9-]+>)?(?: from <[^\n>]+> subtree)? intercepts pointer events/i.exec(full);
-  let reason;
-  let fix = null;
-  const gone = `${what} was there and then went. If it is in a toast, compare how long the toast stays with the time the flow takes to reach it (a busy machine is slower); otherwise find what removed or hid it.`;
-  if (cover && !/^<(html|body)\b/i.test(cover[1])) reason = `${cover[1].replace(/\s*\/?>$/, '>')} was on top of it and would have taken the tap`;
-  else if (/not attached|detached|removed from the DOM|Element is not connected/i.test(full) || cover) [reason, fix] = ['it went away before the tap landed', gone];
-  else if (/outside of the viewport/i.test(full)) [reason, fix] = ['it moved off the screen before the tap landed', gone];
-  else if (/element is inert/i.test(full)) [reason, fix] = ['it was closed (inert) before the tap landed', gone];
-  else if (/not stable/i.test(full)) reason = 'it kept moving';
-  else if (/not visible/i.test(full)) [reason, fix] = ['it stopped being visible before the tap landed', gone];
-  else if (/not enabled|disabled/i.test(full)) reason = 'it is disabled';
-  else reason = `Playwright: ${first}`;
-  return new FlowError(`${what} was found, but the tap did not land within ${timeout} ms: ${reason}`, true, fix);
-}
+const ACTIONS = ['goto', 'reload', 'tap', 'type'];
 
 export class Sweep {
   constructor({ config, driver, baseUrl, routes, states, outDir, log = () => {} }) {
@@ -419,6 +399,7 @@ export class Sweep {
     let open = null; // the window of the last action: {i, mark, docId, path, load, before, during, feedback, prior}
     let prevShot = null; // the screen after the previous step
     let dialogs = []; // browser dialogs opened since the last action: {i, type, text, value}
+    const shown = new Set(); // transient expects whose target has been visible since just before the action they follow
     const fallback = (p) => ({ path: p, texts: [], onScreen: [], layout: [], docId: null, now: Date.now(), changes: null, log: [] });
 
     // Timing notes for the window of an action, from the action to now (the next action, or the end of the flow).
@@ -434,7 +415,7 @@ export class Sweep {
       if (found.length) this.pending.push({ notes: found, ctx: { screen: screenKey, path: w.path, state, step: stepName(w.i), shots: { before: w.before, during: w.during, after: afterShot } } });
       // Expects of this window that stopped holding, unless a timing note above already shows the same text.
       for (const lost of w.lost) {
-        const text = lost.item.step.target.text ? lost.item.step.target.text.toLowerCase() : null;
+        const text = targetText(lost.item.step.target)?.toLowerCase();
         if (text && found.some((n) => String(n.text || '').toLowerCase().includes(text))) continue;
         this.pending.push(lost.note);
       }
@@ -444,7 +425,7 @@ export class Sweep {
       for (let i = 0; i < flow.steps.length; i++) {
         const step = flow.steps[i];
         this.log(`  ${state.id}  ${label(i)}: ${describeStep(step)}`);
-        const acting = step.kind === 'tap' || step.kind === 'type' || step.kind === 'goto' || step.kind === 'reload';
+        const acting = ACTIONS.includes(step.kind);
         const before = await this.stepState(page, { identity: true, timeline: acting }).catch(() => fallback(''));
         // Before an action changes the screen: expects still in their watch window are checked once more, and the
         // last action's window is closed.
@@ -456,7 +437,12 @@ export class Sweep {
         const mark = before.now;
         const beforeId = screenIdentity(before.path, before.texts);
         d.take(page, 'events');
-        if (acting) dialogs = [];
+        if (acting) {
+          dialogs = [];
+          for (const s of flow.steps.slice(i + 1, nextAction(flow.steps, i))) {
+            if (s.transient && s.visible) d.waitFor(page, s.target, 'visible', 0).then(() => shown.add(s), () => {});
+          }
+        }
         let failure = null;
         let during = null;
         let shots = null;
@@ -470,16 +456,17 @@ export class Sweep {
               await page.reload({ waitUntil: 'load', timeout: c.settle.loadTimeout });
               break;
             case 'tap':
-              await this.tapStep(page, step);
+              page.__ss.tapped = null;
+              await this.onTarget(page, step.target, c.stepTimeout, (loc, left) => d.tap(page, loc, left));
               break;
             case 'type':
-              await this.typeStep(page, step);
+              await this.onTarget(page, step.target, c.stepTimeout, (loc, left) => loc.fill(step.text, { timeout: left() }));
               break;
             case 'wait':
               await sleep(step.ms);
               break;
             case 'expect':
-              failure = await this.expectStep(page, step, open ? open.mark : mark, watched, i, dialogs);
+              await this.expectStep(page, step, watched, i, shown.has(step) || dialogs.some((x) => norm(x.text) === targetText(step.target)?.trim()));
               break;
           }
           if (acting) {
@@ -492,7 +479,7 @@ export class Sweep {
             if (step.kind === 'tap' && step.navigates) failure = await this.navigated(page, before, beforeId, actedAt);
           }
         } catch (e) {
-          failure = e instanceof FlowError ? e : new FlowError(e.message.split('\n')[0], true);
+          failure = e instanceof FlowError ? e : new FlowError(playwrightReason(e), true);
         } finally {
           await shots?.stop();
         }
@@ -516,7 +503,7 @@ export class Sweep {
             load: step.kind === 'goto' || step.kind === 'reload' || after.docId !== before.docId,
             before: prevShot,
             during,
-            feedback: step.kind === 'tap' && page.__ss.lastTappedText ? [page.__ss.lastTappedText] : [],
+            feedback: step.kind === 'tap' && page.__ss.tapped ? [page.__ss.tapped.text] : [],
             prior: priorTexts(before.log || [], mark),
             lost: [],
           };
@@ -529,9 +516,9 @@ export class Sweep {
 
         // A tap after which nothing in the page changed at all (no text, element or attribute) and that went nowhere.
         // Not when it opened a browser dialog, or when an error it threw or logged is already an issue.
-        if (step.kind === 'tap' && !opened.length && !events.length && (!failure || failure.navigates) && !page.__ss.lastTappedNative && before.changes !== null && after.changes === before.changes && after.docId === before.docId && after.path === before.path) {
+        if (step.kind === 'tap' && !opened.length && !events.length && (!failure || failure.navigates) && !page.__ss.tapped?.native && before.changes !== null && after.changes === before.changes && after.docId === before.docId && after.path === before.path) {
           this.pending.push({
-            notes: [{ kind: 'no-change', observed: `After tapping ${describeTarget(step.target)} nothing in the page changed: no text, element, attribute or inline style, and it did not navigate.`, text: step.target.text ?? null, ...(page.__ss.lastTappedAt ?? {}), key: `no-change|${flow.name}|${i}` }],
+            notes: [{ kind: 'no-change', observed: `After tapping ${describeTarget(step.target)} nothing in the page changed: no text, element, attribute or inline style, and it did not navigate.`, text: targetText(step.target), ...(page.__ss.tapped?.at ?? {}), key: `no-change|${flow.name}|${i}` }],
             ctx: { screen: screenKey, path: after.path, state, step: stepName(i), shots: { before: prevShot, after: afterShot } },
           });
         }
@@ -552,13 +539,13 @@ export class Sweep {
             severity: 'high',
             message: `${stepName(i)} failed: ${failure.message.replace(/[.\s]+$/, '')}.${dialogs.length ? ` Since the last action the app opened ${dialogs.map(describeDialog).join(', and ')}.` : ''}${failure.abort && i < flow.steps.length - 1 ? ' The rest of the flow was skipped.' : ''}`,
             selector: null,
-            text: step.target?.text ?? null,
+            text: step.target ? targetText(step.target) : null,
             rect: null,
             key: `step|${flow.name}|${i}`,
             fix:
               failure.fix ??
               (step.kind === 'expect'
-                ? `Make the screen at ${after.path} ${step.visible ? 'show' : 'hide'} ${describeTarget(step.target)} at this point in the flow, or update the flow if the expectation is out of date.`
+                ? `Make the screen at ${after.path} ${step.visible ? 'show' : 'hide'} ${describeTarget(step.target)} at this point in the flow, or update the flow if the expectation is out of date.${step.visible ? '' : ' As in Playwright, something off the screen, clipped or covered still counts as visible: if that is how it is hidden, expect something else that changes.'}`
                 : step.kind === 'tap' || step.kind === 'type'
                 ? `Make ${describeTarget(step.target)} reachable and tappable on ${after.path}, or update the flow if the UI changed on purpose.`
                 : `Check that ${after.path} loads.`),
@@ -602,8 +589,8 @@ export class Sweep {
     for (let k = watched.length - 1; k >= 0; k--) {
       const item = watched[k];
       if (!final && item.until < now) continue;
-      const vis = await this.driver.visibility(page, item.step.target).catch(() => null);
-      if (!vis || vis.visible === item.step.visible || vis.unsure || vis.onlyTapped) continue;
+      const visible = await this.driver.isVisible(page, item.step.target).catch(() => null);
+      if (visible === null || visible === item.step.visible) continue;
       watched.splice(k, 1);
       const path = (await this.driver.identityParts(page).catch(() => ({ path: item.path }))).path;
       if (path !== item.path) continue;
@@ -612,7 +599,7 @@ export class Sweep {
       w.lost.push({
         item,
         note: {
-          notes: [{ kind: 'revert', observed: `${what} was ${item.step.visible ? 'showing' : 'hidden'} at ${label(item.i)}, as expected, but ${item.step.visible ? 'was gone' : 'was showing again'} ${when}, ${Math.round((now - item.shownAt) / 100) / 10} s later.`, text: item.step.target.text ?? item.step.target.testID ?? null, ...(item.at ?? vis.at ?? {}), key: `watch|${flow.name}|${item.i}` }],
+          notes: [{ kind: 'revert', observed: `${what} was ${item.step.visible ? 'showing' : 'hidden'} at ${label(item.i)}, as expected, but ${item.step.visible ? 'was gone' : 'was showing again'} ${when}, ${Math.round((now - item.shownAt) / 100) / 10} s later.`, text: targetText(item.step.target), ...(item.at ?? {}), key: `watch|${flow.name}|${item.i}` }],
           ctx: { screen: screenKey, path, state, step: `${label(item.i)} (${describeStep(item.step)})`, shots: { before: item.shot, after: shot ?? (await this.driver.viewShot(page)) } },
         },
       });
@@ -620,95 +607,54 @@ export class Sweep {
   }
 
   /**
-   * tap: one timeout for the whole step. Look for the target (every 100 ms), then tap it with what is left of
-   * stepTimeout. A target replaced in the page before the tap was sent (a re-render) is looked for again.
+   * tap, type and expect: find the target and `act` on it within one timeout. What fails is Playwright's to say; only
+   * its message is shortened here. "Which one?" is a question about the flow, not about the app.
    */
-  async tapStep(page, step) {
-    const timeout = this.config.stepTimeout;
-    const what = describeTarget(step.target);
+  async onTarget(page, target, timeout, act, abort = true) {
+    const what = describeTarget(target);
     const end = Date.now() + timeout;
-    let lost = null;
-    for (;;) {
-      const r = await this.driver.waitForTarget(page, step.target, Math.max(0, end - Date.now()));
-      if (!r.handle) throw lost ? tapFailure(lost, what, timeout) : new FlowError(`could not find ${what} to tap within ${timeout} ms${whyNot(r)}`, true, r.present ? `${what} is in the page but was not visible when the tap looked for it. If it is in a toast that had already gone, compare how long the toast stays with the time the flow takes to reach it (a busy machine is slower); otherwise find what should bring it into view.` : null);
-      try {
-        await this.driver.tap(page, r.handle, end - Date.now());
-        return;
-      } catch (e) {
-        if (!/not attached to the DOM/i.test(e.message) || Date.now() >= end) throw tapFailure(e, what, timeout);
-        lost = e;
-      } finally {
-        r.handle.dispose().catch(() => {});
-      }
-    }
-  }
-
-  /** type: one timeout for finding the field and filling it. */
-  async typeStep(page, step) {
-    const timeout = this.config.stepTimeout;
-    const what = describeTarget(step.target);
-    const end = Date.now() + timeout;
-    const r = await this.driver.waitForTarget(page, step.target, timeout);
-    if (!r.handle) throw new FlowError(`could not find the field ${what} within ${timeout} ms${whyNot(r)}`, true);
+    let loc = null;
     try {
-      await r.handle.fill(step.text, { timeout: Math.max(1, end - Date.now()) });
+      loc = await this.driver.find(page, target, timeout);
+      await act(loc, () => Math.max(1, end - Date.now()));
+      return loc;
     } catch (e) {
-      throw new FlowError(`could not type into ${what} within ${timeout} ms: ${String(e.message).split('\n')[0].replace(/^[a-zA-Z.]+: /, '')}`, true);
-    } finally {
-      r.handle.dispose().catch(() => {});
+      const list = ambiguous(e);
+      if (list) {
+        throw new FlowError(`${what} matches ${list.length} elements: say which. ${list.map((l, n) => `(${n}) ${l}`).join('; ')}`, abort, 'This is a flow to fix, not a bug in the app: name one element with role and name, testID or selector, or add "nth" with the number in brackets.');
+      }
+      const late = /Timeout/.test(e.message);
+      if (loc || !late) throw new FlowError(`${what}${late ? `, waited ${timeout} ms` : ''}: ${playwrightReason(e)}`, abort);
+      const near = await this.driver.near(page, target).catch(() => []);
+      throw new FlowError(`nothing visible matched ${what} within ${timeout} ms${near.length ? `; ${near.join('; ')}` : ''}`, abort);
     }
   }
 
   /**
-   * expect: polls every 100 ms for expectTimeout ms until the target's visibility is as expected (README "What
-   * visible means"). `transient` also passes if the text was on the screen at any moment since the last action
-   * (from the timeline), or in a browser dialog. An expect never fails on what cannot be told (`unsure`: at best
-   * under a picture or a half-transparent layer). `watch` holds the flow that long and checks again. Returns a FlowError or null.
+   * expect: the target must become visible (or, with visible: false, hidden) within expectTimeout. `seen`: a transient
+   * expect also passes when that already happened since the action before it. `watch` holds the flow that long and checks again.
    */
-  async expectStep(page, step, since, watched, i, dialogs = []) {
+  async expectStep(page, step, watched, i, seen) {
     const c = this.config;
     const d = this.driver;
-    const end = Date.now() + c.expectTimeout;
-    let vis;
-    for (;;) {
-      vis = await d.visibility(page, step.target);
-      if (vis.visible === step.visible && !vis.unsure) break;
-      if (Date.now() >= end) break;
-      await sleep(100);
-    }
-    let ok = vis.visible === step.visible || vis.unsure;
-    if (!ok && step.transient && step.visible && step.target.text) {
-      ok = dialogs.some((x) => textMatches(step.target, x.text));
-    }
-    if (!ok && step.transient && step.visible && step.target.text) {
-      const tl = await d.timeline(page).catch(() => ({ log: [] }));
-      ok = windowEntries(tl.log, since).some((e) => e.t >= since && [...onScreenTexts(e), ...(e.live || [])].some((t) => textMatches(step.target, t)));
-    }
     const what = describeTarget(step.target);
-    if (!ok) {
-      if (vis.onlyTapped) {
-        return new FlowError(`${what} only shows on the control tapped just before, which already showed it before the tap, so it does not count (waited ${c.expectTimeout} ms)`, false, `Expect something the tap changes elsewhere on the screen, or check the control itself with a role or testID target.`);
-      }
-      const offScreen = step.visible && vis.present > 0;
-      return new FlowError(
-        `expected ${what} to be ${step.visible ? 'visible' : 'hidden'}, but it ${step.visible ? 'never became visible' : 'is visible'} (waited ${c.expectTimeout} ms)${offScreen ? `; it is in the page (${vis.present} match${vis.present === 1 ? '' : 'es'}) but a person cannot see it: not on top on the screen, and scrolling did not bring it into view${vis.why ? `; ${vis.why}` : ''}` : ''}`,
-        false,
-        offScreen ? `${what} is rendered but not visible: check its position, size, the transform or class that should bring it into view, and anything drawn over it.` : null,
-      );
+    if (step.transient && step.visible && seen) return;
+    let loc = null;
+    if (step.visible) loc = await this.onTarget(page, step.target, c.expectTimeout, (l, left) => l.waitFor({ timeout: left() }), false);
+    else {
+      await d.waitFor(page, step.target, 'hidden', c.expectTimeout).catch((e) => {
+        throw new FlowError(`${what}${/Timeout/.test(e.message) ? ` is still visible after ${c.expectTimeout} ms` : ''}: ${playwrightReason(e)}`, false);
+      });
     }
-    if (step.transient) return null;
+    if (step.transient) return;
     const shownAt = Date.now();
-    const path = (await d.identityParts(page).catch(() => ({ path: '' }))).path;
     if (step.watch != null) {
       await sleep(step.watch);
-      const again = await d.visibility(page, step.target);
-      if (again.visible !== step.visible && !again.unsure && !again.onlyTapped) {
-        return new FlowError(`${what} was ${step.visible ? 'visible' : 'hidden'} at first, but ${step.visible ? 'no longer visible' : 'visible'} ${step.watch} ms later (watch)`, false);
-      }
-      return null;
+      if ((await d.isVisible(page, step.target)) === step.visible) return;
+      throw new FlowError(`${what} was ${step.visible ? 'visible' : 'hidden'} at first, but ${step.visible ? 'no longer visible' : 'visible'} ${step.watch} ms later (watch)`, false);
     }
-    watched.push({ i, step, path, shownAt, at: vis.at, until: shownAt + c.burst.duration, shot: null }); // shot: the screenshot taken after this step
-    return null;
+    const path = (await d.identityParts(page).catch(() => ({ path: '' }))).path;
+    watched.push({ i, step, path, shownAt, at: loc && (await d.where(loc)), until: shownAt + c.burst.duration, shot: null }); // shot: the screenshot taken after this step
   }
 
   /** navigates: true. The path, the document or the screen's text must change within stepTimeout of the tap. */
@@ -771,10 +717,10 @@ export class Sweep {
   }
 }
 
-function whyNot(r) {
-  if (r.hidden && r.hidden === r.present) return ': the only matches are inside inert, hidden or aria-hidden content (such as an inactive tab screen), which a person cannot tap';
-  if (r.present) return `: it is in the page (${r.present} match${r.present === 1 ? '' : 'es'}) but a person cannot see it (not on top on the screen, and scrolling did not bring it into view${r.why ? `; ${r.why}` : ''})`;
-  return '';
+/** Where the steps after an action end: at the next action, or at the end of the flow. */
+function nextAction(steps, i) {
+  const k = steps.findIndex((s, n) => n > i && ACTIONS.includes(s.kind));
+  return k < 0 ? steps.length : k;
 }
 
 /** request note: failed requests, one per method, URL and answer. */
@@ -806,14 +752,6 @@ export function describeDialog({ type, text, value }) {
 export function seenIdentity(parts) {
   const id = screenIdentity(parts.path, parts.onScreen ?? parts.texts);
   return parts.layout ? `${id}\u0002${parts.layout.join(';')}` : id;
-}
-
-/** The texts of a timeline entry whose block is at least partly on the screen. */
-export function onScreenTexts(e) {
-  return e.texts.filter((t, i) => {
-    const b = e.boxes && e.boxes[i];
-    return !b || !e.vw || (b[0] < e.vw && b[0] + b[2] > 0 && b[1] < e.vh && b[1] + b[3] > 0);
-  });
 }
 
 /** Every text the screen showed before `start`, on the same document and URL as just before it. */

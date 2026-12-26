@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildReport, renderMarkdown, renderSummary, writeReport, loadKnown, failing } from '../src/report.js';
-import { fingerprint, ignored, tapFailure, seenIdentity, priorTexts, onScreenTexts, requestNotes, describeDialog } from '../src/sweep.js';
+import { fingerprint, ignored, seenIdentity, priorTexts, requestNotes, describeDialog } from '../src/sweep.js';
 import { makeColours } from '../src/util.js';
 import { tmpDir } from './helpers.js';
 
@@ -147,20 +147,6 @@ test('report names the route source file from Expo Router discovery, and plurali
   assert.match(summary, /\(1 route × 1 state\)/);
 });
 
-test('a tap that did not land says why, from Playwright\'s own error', () => {
-  const t = (msg) => tapFailure(new Error(msg), '"Undo"', 3000).message;
-  assert.equal(t('elementHandle.tap: Timeout 3000ms exceeded.\nCall log:\n  - <div class="veil"></div> intercepts pointer events\n'), '"Undo" was found, but the tap did not land within 3000 ms: <div class="veil"> was on top of it and would have taken the tap');
-  assert.equal(t('elementHandle.tap: Element is not attached to the DOM'), '"Undo" was found, but the tap did not land within 3000 ms: it went away before the tap landed');
-  assert.equal(t('Timeout 3000ms exceeded.\n  - <html lang="en"></html> intercepts pointer events'), '"Undo" was found, but the tap did not land within 3000 ms: it went away before the tap landed');
-  assert.equal(t('Timeout 3000ms exceeded.\n  - element is not stable'), '"Undo" was found, but the tap did not land within 3000 ms: it kept moving');
-  assert.equal(t('Timeout 3000ms exceeded.\n  - element is not visible'), '"Undo" was found, but the tap did not land within 3000 ms: it stopped being visible before the tap landed');
-  assert.equal(t('Timeout 3000ms exceeded.\n  - element is not enabled'), '"Undo" was found, but the tap did not land within 3000 ms: it is disabled');
-  assert.equal(t('Timeout 3000ms exceeded.\n  - element is outside of the viewport'), '"Undo" was found, but the tap did not land within 3000 ms: it moved off the screen before the tap landed');
-  assert.equal(t('Timeout 3000ms exceeded.\n  - element is inert'), '"Undo" was found, but the tap did not land within 3000 ms: it was closed (inert) before the tap landed');
-  assert.equal(t('elementHandle.tap: Something else'), '"Undo" was found, but the tap did not land within 3000 ms: Playwright: Something else');
-  assert.equal(tapFailure(new Error('x'), '"Undo"', 3000).abort, true);
-});
-
 test('screen identity and timeline helpers', () => {
   const a = seenIdentity({ path: '/a', texts: ['Hello', 'Item 1'], onScreen: ['Hello'], layout: ['0,0,10,2'] });
   assert.equal(a, seenIdentity({ path: '/a', texts: ['x'], onScreen: ['Hello'], layout: ['0,0,10,2'] }), 'only on-screen text counts');
@@ -171,7 +157,6 @@ test('screen identity and timeline helpers', () => {
     { t: 5, url: '/a', texts: ['Saved'] },
   ];
   assert.deepEqual([...priorTexts(log, 3)].sort(), ['Online', 'Typing…']);
-  assert.deepEqual(onScreenTexts({ texts: ['in', 'below'], boxes: [[0, 0, 10, 10], [0, 700, 10, 10]], vw: 375, vh: 667 }), ['in']);
 });
 
 test('failed requests become one note each, and a browser dialog is described with the answer it got', () => {

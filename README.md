@@ -188,7 +188,7 @@ Each note says what was observed, on which screen and state, at which step (the 
 | `revert` | After a tap or typing, the screen showed new text for at least `flicker.revertAfterMs`, and then the text it showed before came back. Or: an `expect` passed, and up to `burst.duration` later, before the next action, it no longer held |
 | `flicker` | Text was replaced by other text and came back (after an action only if it took at most `flicker.maxFlashMs`; on a page load any duration), or text appeared and was gone within `flicker.maxFlashMs`. That includes an empty state ("No messages yet") shown for at least 100 ms before the data replaces it |
 | `clipped` | Text hidden, entirely or in part, by a container that hides its overflow, in a way `overflow` does not count: the note names the transform, position or scroll offset between them |
-| `unreachable` | Text or a control that is rendered but not [visible](#what-visible-means), and not inside `inert`, `hidden` or `aria-hidden="true"`, visually hidden, or behind an open dialog or large layer. When a live region (a toast, a banner) is what covers it, the note names it. Left out when one scroll brings it back: the page and its scroll views are scrolled by 60% of the screen, down and then up, and anything that moves by itself within a few frames (a header that hides on the way down) is not noted. At most 250 items per screen are tried; the report says when there were more |
+| `unreachable` | Text or a control that is rendered, but that a person cannot bring into view, and that is not inside `inert`, `hidden` or `aria-hidden="true"`, visually hidden, or behind an open dialog or large layer. In view: at one or more of seven points of its box, on the screen now or after scrolling, nothing with a background colour at 90% opacity or more is painted over it (`pointer-events` makes no difference). When a live region (a toast, a banner) is what covers it, the note names it. Left out when one scroll brings it back: the page and its scroll views are scrolled by 60% of the screen, down and then up, and anything that moves by itself within a few frames (a header that hides on the way down) is not noted. At most 250 items per screen are tried; the report says when there were more |
 | `sticky` | A `position: sticky` element with text entirely outside its scroll view, past the edge it sticks to |
 | `covered` | Something painted over part of a text's letters. What scrolling would move apart (a pinned bar, a player or button outside the text's scroll view), live regions and layers over half the screen are not counted |
 | `sideways` | The page scrolls sideways because of something placed by a transform or a position |
@@ -205,51 +205,56 @@ Each note says what was observed, on which screen and state, at which step (the 
 
 Flows go in `screensweep.config.json` (see [Configuration](#configuration)). A flow is a named list of steps; the first must be a `goto`. Each runs in its own browser context, in the first state unless `flowStates` says otherwise.
 
+**A flow step does exactly what [Playwright](https://playwright.dev/docs/actionability) does, and a failing step means the same as a failing Playwright test.** `tap` is `locator.click()`, `type` is `locator.fill()`, and `expect` is `locator.waitFor()` for visible or hidden, each with one timeout and with Playwright's own waiting, scrolling and hit test. All that screensweep adds is what a plain string means ([Targets](#targets)).
+
 | Step | Meaning |
 | --- | --- |
 | `{"goto": "/route"}` | Open a route |
-| `{"tap": "Save"}` | Tap the element with that text |
-| `{"tap": {"testID": "send"}}` | Other targets, for `tap`, `type` and `expect`: `{"role": "button", "name": "Send"}`, `{"label": "…"}`, `{"placeholder": "…"}`, `{"selector": "css"}`. React Native's `testID` is `data-testid` on the web. A name, label or placeholder matches whole, or else as whole words in a longer one |
+| `{"tap": "Save"}` | Click the element called "Save" (see [Targets](#targets)) |
 | `{"tap": "Next", "navigates": true}` | Fails if the path, the document and the screen's text are all still the same `stepTimeout` after the tap |
-| `{"type": {"target": "Display name", "text": "Sam"}}` | Fill a field found by label, placeholder or testID |
+| `{"type": {"target": "Display name", "text": "Sam"}}` | Fill the field called "Display name" |
 | `{"wait": 500}` | Wait in ms |
-| `{"expect": "Saved"}` | The text must become [visible](#what-visible-means) within `expectTimeout`, looked at every 100 ms. `"visible": false`: it must become not visible |
-| `{"expect": {"text": "Saved", "match": "exact"}}` | How text matches: `word` (default: case-sensitive whole words, so "Vegetarian" matches "Diet: Vegetarian" but not "Vegetarians"), `exact` (the element's whole text) or `substring` (any case) |
-| `{"expect": "Copied!", "transient": true}` | Also passes if the text was on the screen, or in a browser dialog, at any time since the last action and went again |
+| `{"expect": "Saved"}` | It must become visible within `expectTimeout`. With `"visible": false` it must become hidden |
+| `{"expect": "Copied!", "transient": true}` | Also passes if it was visible, or was the text of a browser dialog, at any time since the last action and went again (looked at about every 100 ms) |
 | `{"expect": "Saved", "watch": 1500}` | Once it passes, the flow waits that many ms and checks once more; if it no longer holds, the step fails |
 | `{"reload": true}` | Reload the page |
 
 After every `goto`, `reload`, `tap` and `type`, screensweep waits for the screen to settle, and until at least `burst.duration` ms have passed since the action. Each new screen a flow reaches then gets the exact checks and the layout notes. A failed `goto`, `reload`, `tap` or `type` ends the flow; a failed `expect` does not.
 
-Text inside the control that was just tapped does not satisfy an `expect` if that control already showed it before the tap.
+### Targets
 
-### What visible means
+A plain string is looked for in this order, and the first kind with a visible match is used:
 
-`expect` asks whether a person can see it, not whether it would take a tap. The same rule decides which element a `tap` looks for, and the `unreachable` note. An element is visible when it is rendered (not `display: none`, `visibility: hidden` or `opacity: 0`, and at least 1×1 px) and shows on the screen, now or after scrolling the way a person can:
+1. the accessible name of a control (button, link, field, checkbox, tab, menu item and so on);
+2. a label or a placeholder;
+3. a text.
 
-- **Shows:** at one or more of seven points of its box (cut down by the containers that hide or scroll their overflow), nothing that hides it is painted over it. The points are 10, 30, 50, 70 and 90% across the middle, and 20 and 80% down the centre. `pointer-events` makes no difference.
-- **What hides it:** a background colour at 90% opacity or more, counting the opacity of everything around it. Under 60%, or other text, does not.
-- **What cannot be told:** under an image, a gradient, a canvas or a colour at 60 to 90%, which may be see-through. An `expect` never fails on that, whichever way it asks.
-- **Scrolling:** the browser scrolls it into view; anything a person cannot scroll (`overflow: hidden`) is put back. If that does not show it, each scroll view and the page are tried at their start and end, and for a sticky element, the element next to it. Then everything is put back where it was.
+It always has to match whole and in the same case (spaces are collapsed): "Save" is never "Save draft". Elements that are not visible are left out. If that kind matches more than one visible element, the step fails with `"Delete" matches 3 elements: say which`, and lists them. That is a flow to fix, not a bug in the app. Say which with an object, for `tap`, `type` and `expect` alike:
 
-The browser does the scrolling, so a list drawn upside down (`FlatList inverted`, `scaleY(-1)`) or laid out in reverse works like any other.
+| Target | Playwright |
+| --- | --- |
+| `{"role": "button", "name": "Delete"}` | `getByRole`; `name` is optional |
+| `{"testID": "send"}` | `getByTestId`. React Native's `testID` is `data-testid` on the web |
+| `{"label": "…"}`, `{"placeholder": "…"}`, `{"text": "…"}` | `getByLabel`, `getByPlaceholder`, `getByText`, matching whole |
+| `{"selector": "#list li:last-child button"}` | `locator`: CSS, or any [Playwright selector](https://playwright.dev/docs/other-locators). `{"selector": "text=Saved"}` matches a part of a text, in any case |
+| `"nth": 1` added to any of these | The second visible match (0 is the first, -1 the last) |
 
 ### Browser dialogs
 
 `alert`, `confirm` and `prompt` are always answered OK, at once, and a `prompt` gets its default text. The report's Messages and the terminal say which dialog opened, at which step, and what was answered, and a step that then fails names it. To check a dialog's text, use `transient`: `{"expect": "Delete this list?", "transient": true}`. The Cancel path cannot be tested.
 
-### Taps and toasts
+### When a step fails
 
-A `tap` has one timeout, `stepTimeout` (3000 ms). Within it, screensweep looks for the target every 100 ms, then taps it once it is visible (a form field may be see-through, as apps draw their own box under it), enabled, has stopped moving and nothing is on top of it at its centre. If a re-render replaces the element before the tap is sent, it is looked for again.
+The message gives Playwright's own reason, shortened:
 
-Among the matches, an exact text or name wins over a partial match, one on the screen over one that needs scrolling, one that takes taps over one with `pointer-events: none`, a control over plain text, then the first in the document. Matches inside `inert`, `hidden` or `aria-hidden="true"` are never tapped.
+- `"Pay", waited 3000 ms: <div class="veil"></div> intercepts pointer events` (or `element is not enabled`, `element is not stable`, …);
+- `nothing visible matched "Read" within 3000 ms`, with what is close: a match that is not visible, visible text that only contains the words, or a `testID` with that value;
+- `"Sheet title" is still visible after 2000 ms: locator resolved to visible <h2>…</h2>`;
+- `"Delete" matches 2 elements: say which. (0) <button …>…; (1) <button …>…`.
 
-A tap that fails says one of:
+**Checkboxes and radios with a hidden input.** When an app hides the real input and draws its own, Playwright finds the input by its name and then says the label is in the way. Tap the words instead: `{"tap": {"text": "Medium"}}`.
 
-- `could not find "Undo" to tap within 3000 ms`, and whether it was in the page but not visible, or only in hidden content;
-- `"Undo" was found, but the tap did not land within 3000 ms:` followed by `it went away before the tap landed`, `it stopped being visible before the tap landed`, `it moved off the screen before the tap landed`, `it was closed (inert) before the tap landed`, `it kept moving`, `it is disabled`, `<div class="veil"> was on top of it and would have taken the tap`, or Playwright's own message.
-
-**Toasts.** Nothing is sped up for a toast. A tap on its Undo comes after the previous step's `burst.duration` (1.5 s) and the look at the new screen, so **a toast shown for less time than `stepTimeout` can be gone before the tap on a busy machine**, and on a very busy one a longer toast can be too. Lower `burst.duration`, or make the toast stay longer in your test build, if that happens.
+**Toasts.** A step after a tap starts once `burst.duration` (1.5 s) and the look at the new screen are over, so a toast shown for less than about 4 s can be gone before a tap on its Undo, sooner on a busy machine. Lower `burst.duration`, or make the toast stay longer in your test build.
 
 ## Usage
 
@@ -347,7 +352,7 @@ The summary goes to stdout; progress lines go to stderr, and only when it is a t
 | `burst` | `{"interval": 150, "duration": 1500, "onLoad": "first"}` | How long to stay on a screen after each action, in ms, recording its text (on every DOM change, and every `interval` ms). `onLoad` does the same for route loads in the `first` state, `all` states or `none` |
 | `settle` | `{"quiet": 400, "minWait": 500, "timeout": 8000, "spinnerTimeout": 1500, "loadTimeout": 60000}` | A screen is checked once at least `minWait` ms have passed since navigation, the DOM and network have been quiet for `quiet` ms while the page was free to draw frames (a frame gap over 200 ms, such as a big bundle still executing on a busy machine, does not count as quiet), something has rendered (a page with no text, image or canvas yet is still loading) and no loading marker is showing, up to `timeout` ms. Loading markers: `aria-busy="true"`, `data-slot="skeleton"` (shadcn/ui), `data-skeleton`, `data-loading="true"`, Tailwind's `animate-pulse`, Bootstrap's `placeholder-glow`/`placeholder-wave`, any class containing `skeleton` or `shimmer`, a class token `placeholder` (or `placeholder-…`), and `aria-hidden` blocks drawn with block characters or non-breaking spaces; an indeterminate `role="progressbar"` is waited for at most `spinnerTimeout` ms, because some spinners never stop. A screen still loading at the cap is checked without `contrast`, and the report says so under Messages |
 | `flicker` | `{"ignoreText": ["^(Loading\|Saving\|…)\\b"], "maxFlashMs": 1000, "revertAfterMs": 500}` | Used by the `flicker` and `revert` notes; see [Notes](#notes) |
-| `expectTimeout` / `stepTimeout` | `2000` / `3000` | ms an `expect` has to hold / a `tap` or `type` has to find its target and act on it |
+| `expectTimeout` / `stepTimeout` | `2000` / `3000` | ms for an `expect` / for a `tap` or `type`, finding the element included |
 | `visualDiff` | `{"threshold": 0.1, "maxDiffRatio": 0.002}` | pixelmatch colour threshold, and the share of pixels that may differ |
 | `tapTarget` | `{"min": 44}` | Minimum tap size in CSS px |
 | `failOn` | `"high"` | Same as `--fail-on` |
@@ -434,14 +439,14 @@ No telemetry. The only network calls are to your app, and to the Anthropic API w
 
 - **The web driver checks the web build of your app.** For Expo that is React Native Web: close to the native layout but not identical (fonts, safe areas, native-only components). It is a fast proxy, not a replacement for looking at the phone.
 - **An exact check can still fail something you meant.** It is exact about the geometry, not about intent. The main cases: a "Read more" preview cut at a fixed height in normal flow (`overflow`, high; use `-webkit-line-clamp`, or an `ignore` rule), and small controls you accept (`tap-target`).
-- **Exact checks miss what they do not define.** Text cut by a container that is moved by a transform, position or scroll offset is only a `clipped` note, even when it is a real bug (a grid too wide for its tab page). Clipped or covered images and icons are not seen at all. An `expect` passes on text under an image or a gradient, even an opaque one.
+- **Exact checks miss what they do not define.** Text cut by a container that is moved by a transform, position or scroll offset is only a `clipped` note, even when it is a real bug (a grid too wide for its tab page). Clipped or covered images and icons are not seen at all.
+- **Visible means what Playwright means:** the element has a size and is not `visibility: hidden`. Text that is off the screen, clipped, behind something or at `opacity: 0` counts as visible, so an `expect` passes on it, and `"visible": false` fails on a sheet that is only slid away. An `unreachable` note may say that nobody can see it. Steps look inside open shadow roots, but not inside iframes.
 - **Notes are only as good as the judging.** Every carousel and tab view with hidden text gives a `clipped` note, and every rollback a `revert` note, also when they are right. Nothing in a note blocks a build. If your CI must fail on a value that reverts, write an `expect` with `watch`.
 - **A change after the next action is not attributed.** A value that reverts after the flow has moved on is only noted if it happens before the next action. Use `watch`, or a `wait`.
-- **Timing varies with the machine.** `revert`, `flicker` and which flow screens count as new can differ from run to run, and `expect` and `tap` can time out on a very busy machine. See [Taps and toasts](#taps-and-toasts) for short toasts. A `during` screenshot of a short flicker can be missing.
+- **Timing varies with the machine.** `revert`, `flicker` and which flow screens count as new can differ from run to run, and `expect` and `tap` can time out on a very busy machine. See [When a step fails](#when-a-step-fails) for short toasts. A `during` screenshot of a short flicker can be missing.
 - **Loading detection is a heuristic.** A loading state with no marker that stays still for longer than `settle.quiet` is checked as if it were the final screen. A permanent element that looks like a loading marker makes every visit wait for `settle.timeout`; mark it with `data-screensweep-ignore`.
 - **An empty state that flashes is recognised by its English words.** Any other text that is replaced in place on load is taken for a placeholder and not noted.
-- **Scrolling is real.** To decide what is visible, scroll views are scrolled and put back at once; when something is off the screen, also for a few frames. An app that reacts to scroll events may see that. Rows a virtualised list has not rendered are not seen.
-- **Where a tap lands** when two visible controls have the same text: the first in the document. Use a `role` and `name`, or a `testID`.
+- **Scrolling is real.** For the `unreachable` note, scroll views are scrolled and put back at once; when something is off the screen, also for a few frames. An app that reacts to scroll events may see that. Rows a virtualised list has not rendered are not seen.
 - **Large pages are capped** at 2000 text elements, 1500 controls and, for elements past the screen edge, the first 6000 elements.
 - **Large text is an approximation** of Dynamic Type (see above). `allowFontScaling={false}` and `maxFontSizeMultiplier` are not reproduced on the web.
 - **Visual diff needs a stable environment.** Fonts and Chrome versions differ between machines, so make the baseline where you compare.

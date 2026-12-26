@@ -162,20 +162,22 @@ export function validateConfig(c, userKeys = []) {
   return c;
 }
 
-const TARGET_KEYS = ['text', 'testID', 'role', 'name', 'label', 'placeholder', 'selector', 'exact', 'match'];
+const BY = ['testID', 'role', 'label', 'placeholder', 'selector', 'text'];
 
+/** A string becomes {plain}: looked for as a name, then a label or placeholder, then text (see drivers/web.js). */
 function normaliseTarget(t, where) {
-  if (typeof t === 'string') return { text: t };
-  if (!isObj(t)) throw new UsageError(`${where}: target must be a string or an object like {"text": "Save"}`);
+  if (typeof t === 'string' && t.trim()) return { plain: t };
+  if (!isObj(t)) throw new UsageError(`${where}: target must be a string or an object like {"role": "button", "name": "Save"}`);
   for (const k of Object.keys(t)) {
-    if (!TARGET_KEYS.includes(k)) throw new UsageError(`${where}: unknown target key "${k}" (use text, testID, role + name, label, placeholder or selector)`);
+    if (k === 'match' || k === 'exact') {
+      throw new UsageError(`${where}: "${k}" is gone. Targets always match exactly; to match part of a text, use a Playwright selector such as {"selector": "text=/part of it/"}`);
+    }
+    if (![...BY, 'name', 'nth'].includes(k)) throw new UsageError(`${where}: unknown target key "${k}" (use role + name, testID, label, placeholder, selector or text, and nth)`);
   }
-  if (t.match !== undefined && !['word', 'exact', 'substring'].includes(t.match)) {
-    throw new UsageError(`${where}: "match" must be "word", "exact" or "substring"`);
-  }
-  if (!t.text && !t.testID && !t.role && !t.label && !t.placeholder && !t.selector) {
-    throw new UsageError(`${where}: target needs one of text, testID, role, label, placeholder or selector`);
-  }
+  const by = BY.filter((k) => t[k]);
+  if (by.length !== 1) throw new UsageError(`${where}: target needs one of ${BY.join(', ')}${by.length ? `, not ${by.join(' and ')} together` : ''}`);
+  if (t.name && !t.role) throw new UsageError(`${where}: "name" goes with "role", as in {"role": "button", "name": "Save"}`);
+  if (t.nth !== undefined && !Number.isInteger(t.nth)) throw new UsageError(`${where}: "nth" must be a whole number: 0 is the first visible match, -1 the last`);
   return { ...t };
 }
 
@@ -200,22 +202,19 @@ export function normaliseStep(step, where) {
       if (!isObj(v) || v.target === undefined || typeof v.text !== 'string') {
         throw new UsageError(`${where}: "type" needs {"target": ..., "text": "..."}`);
       }
-      const target = typeof v.target === 'string' ? { field: v.target } : normaliseTarget(v.target, where);
-      return { kind, target, text: v.text };
+      return { kind, target: normaliseTarget(v.target, where), text: v.text };
     }
     case 'wait':
       if (!(typeof v === 'number' && v >= 0 && v <= 60000)) throw new UsageError(`${where}: "wait" needs a number of milliseconds (0-60000)`);
       return { kind, ms: v };
     case 'expect': {
-      const obj = typeof v === 'string' ? { text: v } : v;
-      if (!isObj(obj)) throw new UsageError(`${where}: "expect" needs a text string or {"text": ..., "visible": true}`);
-      const { visible = step.visible ?? true, transient = step.transient ?? false, watch = step.watch, ...rest } = obj;
+      const { visible = step.visible ?? true, transient = step.transient ?? false, watch = step.watch, ...rest } = isObj(v) ? v : {};
       if (watch !== undefined && !(typeof watch === 'number' && watch >= 0 && watch <= 60000)) {
         throw new UsageError(`${where}: "watch" needs a number of milliseconds (0-60000), such as "watch": 1500`);
       }
       return {
         kind,
-        target: normaliseTarget(rest, where),
+        target: normaliseTarget(isObj(v) ? rest : v, where),
         visible: visible !== false,
         transient: Boolean(transient),
         watch: watch === undefined ? null : watch,
@@ -260,11 +259,13 @@ export function describeStep(step) {
 }
 
 export function describeTarget(t) {
-  if (t.field) return `"${t.field}"`;
-  if (t.testID) return `testID "${t.testID}"`;
-  if (t.role) return `${t.role}${t.name ? ` "${t.name}"` : ''}`;
-  if (t.label) return `label "${t.label}"`;
-  if (t.placeholder) return `placeholder "${t.placeholder}"`;
-  if (t.selector) return `selector ${t.selector}`;
-  return `"${t.text}"`;
+  if (t.plain) return `"${t.plain}"`;
+  const by = BY.find((k) => t[k]);
+  const what = by === 'role' ? `${t.role}${t.name ? ` "${t.name}"` : ''}` : by === 'selector' ? `selector ${t.selector}` : `${by} "${t[by]}"`;
+  return t.nth === undefined ? what : `${what} (nth ${t.nth})`;
+}
+
+/** The words a target looks for, if it has any. */
+export function targetText(t) {
+  return t.plain ?? t.text ?? t.name ?? t.label ?? t.placeholder ?? null;
 }

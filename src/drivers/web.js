@@ -4,8 +4,8 @@
 //   https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-setFontSizes
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, remeasure, offAfterScroll, toTop, closeLook, readTimeline, readIdentity, fontsReady, tapCandidates, matchState, rememberTap, readStep, readChanges } from '../inpage.js';
-import { UsageError, sleep } from '../util.js';
+import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, remeasure, offAfterScroll, toTop, closeLook, readTimeline, readIdentity, fontsReady, rememberTap, whereIs, readStep, readChanges } from '../inpage.js';
+import { UsageError, sleep, truncate } from '../util.js';
 
 const CHROME_CANDIDATES = [
   '/usr/bin/google-chrome',
@@ -55,33 +55,23 @@ export async function launchBrowser({ chromePath = null, launcher = chromium } =
 
 const TRACKED = new Set(['document', 'script', 'stylesheet', 'fetch', 'xhr', 'image', 'font']);
 
-// Quotes are written as \x27 / \x22: Playwright serialises a getByText(RegExp) into a selector string, and a raw
-// quote in the source breaks it once .filter() is chained ("Invalid flags supplied to RegExp constructor").
-const escapeRe = (t) =>
-  t
-    .replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
-    .replace(/'/g, '\\x27')
-    .replace(/"/g, '\\x22')
-    .replace(/`/g, '\\x60');
-/** Case-sensitive whole-word match: "Vegetarian" matches "Diet: Vegetarian" but not "Set vegetarian" or "Vegetarians". */
-export function wordRegExp(text) {
-  return new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(String(text).replace(/\s+/g, ' ').trim())}(?![\\p{L}\\p{N}_])`, 'u');
+// Roles a person acts on: the first thing a plain string target is looked for among.
+const INTERACTIVE = ['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'combobox', 'textbox', 'searchbox', 'slider', 'spinbutton', 'treeitem'];
+const any = (locators) => locators.reduce((a, b) => a.or(b));
+
+/** Playwright's own reason for a failed step, from its error: the last thing its log saw, without the retries. */
+export function playwrightReason(err) {
+  // eslint-disable-next-line no-control-regex
+  const lines = String(err?.message ?? err).replace(/\x1b\[\d+m/g, '').split('\n').map((l) => l.trim().replace(/^- /, ''));
+  const seen = lines.filter((l) => /intercepts pointer events|element (is|was) (?!visible)|outside of the viewport|resolved to visible/.test(l));
+  return truncate(seen.pop()?.replace(/^\d+ × /, '') ?? lines[0].replace(/^[a-zA-Z]+\.[a-zA-Z]+: (Error: )?/, ''), 200);
 }
 
-/** The same rule as isVisible(), for plain strings (used on the recorded text timeline). */
-export function textMatches(target, s) {
-  const mode = target.match || 'word';
-  const t = String(target.text).replace(/\s+/g, ' ').trim();
-  const v = String(s).replace(/\s+/g, ' ').trim();
-  if (mode === 'exact') return v === t;
-  if (mode === 'substring') return v.toLowerCase().includes(t.toLowerCase());
-  return wordRegExp(t).test(v);
+/** The elements Playwright lists when a target matches more than one, or null for any other error. */
+export function ambiguous(err) {
+  if (!/strict mode violation/.test(err?.message)) return null;
+  return [...err.message.matchAll(/^\s+\d+\) (.*)$/gm)].map((m) => truncate(m[1], 160));
 }
-
-// Errors that only mean "the page changed under us" (navigation, a re-render that dropped a handle).
-const STALE = /disposed|not attached|Execution context was destroyed|Target page, context or browser has been closed|Cannot find context|navigat/i;
-const RANK = { now: 0, scroll: 1, maybe: 2 };
-const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3];
 
 export class WebDriver {
   constructor(browser, config) {
@@ -126,9 +116,6 @@ export class WebDriver {
     // Every main-frame navigation (including history.pushState and redirects), for redirect-loop detection.
     page.on('framenavigated', (f) => {
       if (f === page.mainFrame()) track.navs.push({ t: Date.now(), url: f.url() });
-    });
-    page.on('domcontentloaded', () => {
-      track.lastTappedBefore = []; // a new document: the tapped control is gone
     });
     page.on('console', (msg) => {
       // Lines the browser writes itself ("Failed to load resource: ...", a blocked request) have text but no
@@ -275,142 +262,64 @@ export class WebDriver {
   }
 
   /**
-   * The Playwright locators a target can match, in order of preference: testID, role (+ name), label,
-   * placeholder, selector, a field name (label, placeholder or testID), then text: exact names and text first, then the
-   * target's `match` (default: whole words, case-sensitive; "substring": anywhere, any case; "exact": only the
-   * first set).
+   * The Playwright locators for a target, visible elements only. A plain string has three, in the documented order:
+   * the accessible name of an interactive role, a label or placeholder, then text. Every one matches exactly.
    */
-  candidates(page, target) {
-    const sets = [];
-    if (target.testID) sets.push(page.getByTestId(target.testID));
-    // The whole name first, then names that contain it as whole words: "Play" is never "Open player".
-    const names = (v) => (target.exact ? [v] : [v, wordRegExp(v)]);
-    if (target.role && !target.name) sets.push(page.getByRole(target.role));
-    if (target.role && target.name) for (const name of names(target.name)) sets.push(page.getByRole(target.role, { name, exact: true }));
-    if (target.label) for (const v of names(target.label)) sets.push(page.getByLabel(v, { exact: true }));
-    if (target.placeholder) for (const v of names(target.placeholder)) sets.push(page.getByPlaceholder(v, { exact: true }));
-    if (target.selector) sets.push(page.locator(target.selector));
-    if (target.field) for (const v of names(target.field)) sets.push(page.getByLabel(v, { exact: true }), page.getByPlaceholder(v, { exact: true }));
-    if (target.field) sets.push(page.getByTestId(target.field));
-    if (target.text) {
-      const mode = target.match || 'word';
-      sets.push(page.getByText(target.text, { exact: true }));
-      if (mode === 'word') sets.push(page.getByText(wordRegExp(target.text)));
-      if (mode === 'substring') sets.push(page.getByText(target.text));
-    }
-    return sets;
+  locators(page, t, visibleOnly = true) {
+    const exact = { exact: true };
+    const one = () => {
+      if (t.testID) return page.getByTestId(t.testID);
+      if (t.role) return page.getByRole(t.role, t.name ? { name: t.name, exact: true } : {});
+      if (t.label) return page.getByLabel(t.label, exact);
+      if (t.placeholder) return page.getByPlaceholder(t.placeholder, exact);
+      if (t.selector) return page.locator(t.selector);
+      return page.getByText(t.text, exact);
+    };
+    const kinds = t.plain
+      ? [any(INTERACTIVE.map((r) => page.getByRole(r, { name: t.plain, exact: true }))), page.getByLabel(t.plain, exact).or(page.getByPlaceholder(t.plain, exact)), page.getByText(t.plain, exact)]
+      : [one()];
+    return kinds.map((k) => (visibleOnly ? k.filter({ visible: true }) : k)).map((k) => (t.nth === undefined ? k : k.nth(t.nth)));
   }
 
-  /**
-   * Pick the element a tap (or type) goes to, now. The first set of candidates (see candidates()) with a match a
-   * person can see wins; within it, a match on the screen now beats one reachable by scrolling, one that takes taps
-   * beats one with pointer-events: none, a control beats plain text, then document order. Matches inside inert,
-   * hidden or aria-hidden content never count. Whether the tap would land is Playwright's test, in tap().
-   * Returns {handle} or {handle: null, hidden, present, why}.
-   */
-  async pick(page, target) {
-    let hidden = 0;
-    let present = 0;
-    let why = null;
-    for (const set of this.candidates(page, target)) {
-      let handles;
-      try {
-        handles = await set.elementHandles();
-      } catch (e) {
-        if (!STALE.test(e.message)) throw e;
-        continue;
-      }
-      if (!handles.length) continue;
-      let ranked;
-      try {
-        ranked = await page.evaluate(tapCandidates, handles);
-      } catch (e) {
-        if (!STALE.test(e.message)) throw e;
-        continue;
-      }
-      // The sets overlap (an exact match is also a word match), so the largest one counts.
-      if (ranked.length > present) {
-        present = ranked.length;
-        hidden = ranked.filter((r) => r.state === 'closed').length;
-      }
-      let best = null;
-      for (const r of ranked) {
-        why = why || r.why;
-        if (!(r.state in RANK)) continue;
-        const score = [RANK[r.state], r.takes ? 0 : 1, r.interactive ? 0 : 1, r.index];
-        if (!best || compare(score, best.score) < 0) best = { score, r };
-      }
-      if (best) {
-        for (const h of handles) if (h !== handles[best.r.index]) h.dispose().catch(() => {});
-        return { handle: handles[best.r.index] };
-      }
-      for (const h of handles) h.dispose().catch(() => {});
-    }
-    return { handle: null, hidden, present, why };
+  /** Wait until something matching the target is visible, then give the locator of the first kind that matches. */
+  async find(page, target, timeout) {
+    const kinds = this.locators(page, target);
+    await any(kinds).first().waitFor({ timeout });
+    for (const k of kinds) if (await k.count()) return k;
+    return kinds[0];
   }
 
-  /** Wait up to `timeout` ms for pick() to find something (polling every 100 ms). */
-  async waitForTarget(page, target, timeout) {
-    const end = Date.now() + timeout;
-    for (;;) {
-      const r = await this.pick(page, target);
-      if (r.handle || Date.now() >= end) return r;
-      await sleep(100);
-    }
-  }
-
-  /**
-   * Tap an element found by pick(), with Playwright's own checks (visible, stable, enabled, receives the tap),
-   * within `timeout` ms. Remembers the control and its text first (see matchState in inpage.js).
-   */
-  async tap(page, handle, timeout) {
-    const r = await page.evaluate(rememberTap, handle).catch(() => ({ texts: [], native: false }));
-    page.__ss.lastTappedBefore = r.texts;
-    page.__ss.lastTappedText = r.texts[0] || '';
-    page.__ss.lastTappedNative = r.native;
-    page.__ss.lastTappedAt = r.at ?? null;
-    await handle.tap({ timeout: Math.max(1, timeout) });
-  }
-
-  /**
-   * For `expect`: {visible, onlyTapped, present}. Visible: some match of the target can be seen by a person now
-   * (window.__ss.lib.seeable is 'now' or 'scroll'; README "What visible means"). Text inside the control the
-   * flow last tapped does not count when that control already showed the text before the tap; `onlyTapped` says
-   * that was the only place it was. `unsure`: at best it is under a picture or a half-transparent layer, so it
-   * cannot be told whether it can be seen; no expect fails on that. `present`: matches in the page at all, seen or not.
-   * `at`: selector and box of the first one seen.
-   */
-  async visibility(page, target) {
-    let sets = this.candidates(page, target);
-    // Text targets: the target's own match mode only (an exact match is also a word match).
-    if (target.text && !target.testID && !target.role && !target.label && !target.placeholder && !target.selector) sets = sets.slice(-1);
-    const before = page.__ss.lastTappedBefore || [];
-    const tapped = Boolean(target.text) && before.some((t) => textMatches(target, t));
-    let shown = 0;
-    let inside = 0;
-    let maybe = 0;
-    let present = 0;
-    let why = null;
-    let at = null;
-    for (const set of sets) {
-      try {
-        const r = await set.evaluateAll(matchState, tapped);
-        shown += r.shown;
-        inside += r.inside;
-        maybe += r.maybe;
-        present += r.present;
-        why = why || r.why;
-        at = at || r.at;
-      } catch (e) {
-        if (!STALE.test(e.message)) throw e;
-      }
-      if (shown) break;
-    }
-    return { visible: shown > 0, unsure: shown === 0 && maybe > 0, onlyTapped: shown === 0 && inside > 0, present, why, at };
+  /** Wait until nothing (or, with `state: 'visible'`, something) matching the target is visible. */
+  async waitFor(page, target, state, timeout) {
+    await any(this.locators(page, target)).first().waitFor({ state, timeout });
   }
 
   async isVisible(page, target) {
-    return (await this.visibility(page, target)).visible;
+    return any(this.locators(page, target)).first().isVisible();
+  }
+
+  /** When nothing visible matched: what is close, to put in the message. Never used to pick an element. */
+  async near(page, t) {
+    const words = t.plain ?? t.text;
+    const out = [];
+    const hidden = await any(this.locators(page, t, false)).count();
+    if (hidden) out.push(`${hidden} in the page, but not visible (no size, or visibility: hidden)`);
+    if (words) {
+      const part = await page.getByText(words).or(page.getByLabel(words)).filter({ visible: true }).evaluateAll((els) => els.slice(0, 3).map((e) => e.getAttribute('aria-label') || e.innerText));
+      if (part.length) out.push(`a target matches whole, and this only contains it: ${part.map((p) => `"${truncate(p)}"`).join(', ')} (to match a part: {"selector": "text=${words}"})`);
+    }
+    if (t.plain && (await page.getByTestId(t.plain).count())) out.push(`it is a testID here: write {"testID": "${t.plain}"}`);
+    return out;
+  }
+
+  /** Click the element, having first noted what is needed for the notes about this tap (page.__ss.tapped). */
+  async tap(page, locator, left) {
+    page.__ss.tapped = await locator.evaluate(rememberTap, null, { timeout: left() });
+    await locator.click({ timeout: left() });
+  }
+
+  async where(locator) {
+    return locator.evaluate(whereIs, null, { timeout: 500 }).catch(() => null);
   }
 
   async close() {

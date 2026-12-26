@@ -28,7 +28,7 @@
         { "tap": "Invite someone", "navigates": true },
         { "tap": "Invite Sam", "navigates": true },
         { "tap": "Send invite", "navigates": true },
-        { "expect": "Invite sent to Sam" }
+        { "expect": "Invite sent to Sam." }
       ]
     }
   ]

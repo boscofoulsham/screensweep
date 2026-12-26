@@ -23,28 +23,16 @@ async function sweep() {
 const flowIssues = (rep, name) => rep.issues.filter((i) => i.screen === `flow:${name}`);
 const flowNotes = (rep, name) => rep.notes.filter((n) => n.screen.startsWith(`flow:${name}`));
 
-test('expect: an inverted list (scaleY(-1)) and a column-reverse list are scrolled the way the browser does', async () => {
+test('an expect passes on a panel that never opens, as in Playwright; an unreachable note says that nobody can see it', async () => {
   const { report } = await sweep();
-  assert.deepEqual(flowIssues(report, 'inverted list'), []);
-  assert.deepEqual(flowNotes(report, 'inverted list'), []);
-});
-
-test('expect: a closed panel (inert), stacked sticky headers, and a panel that never opens above a list scrolled to its end', async () => {
-  const { report } = await sweep();
-  const issues = flowIssues(report, 'panels');
-  assert.equal(issues.length, 1, issues.map((i) => i.message).join('\n'));
-  assert.equal(issues[0].severity, 'high');
-  assert.match(
-    issues[0].message,
-    /^flow "panels" step 7 \(expect "Search this chat" visible\) failed: expected "Search this chat" to be visible, but it never became visible \(waited 5000 ms\); it is in the page \(1 match\) but a person cannot see it: not on top on the screen, and scrolling did not bring it into view; its box is at x \d+, y -\d+/,
-  );
-  // Only the broken panel is a note; the stacked sticky headers are all reachable.
+  assert.deepEqual(flowIssues(report, 'panels'), []);
+  // Only the broken panel; the closed one (inert) and the stacked sticky headers are fine.
   const notes = flowNotes(report, 'panels').filter((n) => n.kind === 'unreachable');
-  assert.ok(notes.some((n) => /^"Search this chat" is rendered but not visible/.test(n.observed)));
-  assert.ok(!notes.some((n) => /January|February|March|April/.test(n.text)), notes.map((n) => n.observed).join('\n'));
+  assert.deepEqual(notes.map((n) => n.text), ['Search this chat']);
+  assert.match(notes[0].observed, /^"Search this chat" is rendered but not visible, and scrolling did not bring it into view: its box is at x \d+, y -\d+/);
 });
 
-test('tap: an exact match beats a partial one, and a toast\'s Undo is tapped', async () => {
+test('tap: the whole name, never a part of one, and a toast\'s Undo', async () => {
   const { report } = await sweep();
   assert.deepEqual(flowIssues(report, 'exact chip'), []);
   assert.deepEqual(flowIssues(report, 'toast undo'), []);
@@ -54,17 +42,28 @@ test('tap: a target that is not there, one covered at its centre, and a tap that
   const { report } = await sweep();
   assert.deepEqual(
     flowIssues(report, 'missing tap').map((i) => i.message),
-    ['flow "missing tap" step 2 (tap "Delete everything") failed: could not find "Delete everything" to tap within 10000 ms.'],
+    ['flow "missing tap" step 2 (tap "Delete everything") failed: nothing visible matched "Delete everything" within 10000 ms.'],
   );
   assert.deepEqual(
     flowIssues(report, 'covered tap').map((i) => i.message),
-    ['flow "covered tap" step 2 (tap "Archive") failed: "Archive" was found, but the tap did not land within 10000 ms: <span class="dot"> was on top of it and would have taken the tap.'],
+    ['flow "covered tap" step 2 (tap "Archive") failed: "Archive", waited 10000 ms: <span class="dot"></span> intercepts pointer events.'],
   );
   assert.deepEqual(
     flowIssues(report, 'goes nowhere').map((i) => i.message),
     ['flow "goes nowhere" step 2 (tap "Next page") failed: the step says it navigates, but the screen did not change within 10000 ms of the tap (same path, same text).'],
   );
   assert.ok(flowNotes(report, 'goes nowhere').some((n) => n.kind === 'no-change' && /After tapping "Next page" nothing in the page changed/.test(n.observed)));
+});
+
+test('a target that matches two elements is reported as a flow to fix, with the elements', async () => {
+  const { report } = await sweep();
+  const issues = flowIssues(report, 'which one');
+  assert.deepEqual(issues.map((i) => /step (\d)/.exec(i.message)[1]), ['2', '5'], 'the expect and the tap; nth picks one, and a failed tap ends the flow');
+  for (const i of issues) {
+    assert.equal(i.severity, 'high');
+    assert.match(i.message, / failed: "Edit" matches 2 elements: say which\. \(0\) <button>Edit<\/button> .*; \(1\) <button id="canes">Edit<\/button> /);
+    assert.match(i.fix, /^This is a flow to fix, not a bug in the app: /);
+  }
 });
 
 test('timing notes: a silent rollback and a rollback with an alert are both revert notes, with evidence, and neither is an issue', async () => {
@@ -110,16 +109,11 @@ test('the exit code counts issues only, and report.md lists the notes with their
   assert.match(md, / {2}- Evidence: before: notes\/\d{3}-timing\.html-light-small-default-text-revert-before\.png · /);
 });
 
-test('expect asks what is shown, not what takes taps: a toast, a label and text behind a dialog pass; what is under an opaque lid does not', async () => {
+test('a toast that lets taps through, a floating label and text behind a dialog are visible', async () => {
   const { report } = await sweep();
-  // Its steps also check that text no one can scroll to is not visible, and that a tap skips a label that takes none.
   assert.deepEqual(flowIssues(report, 'shown not tappable'), []);
   assert.deepEqual(flowIssues(report, 'behind a dialog'), []);
   assert.ok(!flowNotes(report, 'shown not tappable').some((n) => n.kind === 'unreachable' && /Email address|Walk saved|Harbour walks/.test(n.text)));
-  assert.deepEqual(
-    flowIssues(report, 'tap under a lid').map((i) => i.message.replace(/its box is .* screen; /, '')),
-    ['flow "tap under a lid" step 2 (tap "Seal cove ticket") failed: could not find "Seal cove ticket" to tap within 10000 ms: it is in the page (1 match) but a person cannot see it (not on top on the screen, and scrolling did not bring it into view; at its middle, <span class="lid"> is on top).'],
-  );
 });
 
 test('browser dialogs are answered OK, and the messages and a failed step say so', async () => {
@@ -127,7 +121,7 @@ test('browser dialogs are answered OK, and the messages and a failed step say so
   // Deleted, renamed and the tip expected (transient) all pass; only the last expect, which nothing shows, fails.
   assert.deepEqual(
     flowIssues(report, 'browser dialogs').map((i) => i.message),
-    ['flow "browser dialogs" step 8 (expect "Tip shown" visible) failed: expected "Tip shown" to be visible, but it never became visible (waited 5000 ms). Since the last action the app opened an alert dialog, "Hold a row to move it"; screensweep answered OK.'],
+    ['flow "browser dialogs" step 8 (expect "Tip shown" visible) failed: nothing visible matched "Tip shown" within 5000 ms. Since the last action the app opened an alert dialog, "Hold a row to move it"; screensweep answered OK.'],
   );
   assert.ok(!flowNotes(report, 'browser dialogs').some((n) => n.kind === 'no-change'), 'a dialog is something that happened');
   assert.deepEqual(

@@ -30,19 +30,19 @@ test('planted-bug app: exact bugs are issues, the bugs that need judging are not
   assert.equal(code, 1);
   const issue = (screen, check, re) => report.issues.some((i) => i.screen === screen && i.check === check && re.test(i.message));
   // Exact checks.
-  assert.ok(issue('flow:B3 chat search', 'flow', /expect "Search this chat" visible\) failed: .*a person cannot see it/), 'B3: search panel above a list scrolled to its end never opens');
   assert.ok(issue('flow:B4-6 basket remove undo step 2', 'contrast', /^Text "Removed Bean poles" has contrast 1\.\d\d:1/), 'B4: unreadable toast');
   assert.ok(issue('flow:B4-6 basket remove undo', 'console-error', /Failed to sync basket removal/), 'B5: console.error');
   assert.ok(issue('flow:B4-6 basket remove undo step 2', 'overflow', /^Text "Basket changed: .* is cut off vertically/), 'B6: clipped banner');
   assert.ok(issue('flow:B8 note undo', 'flow', /expect "Kit list" visible\) failed/), 'B8: Undo does nothing');
   assert.equal(report.issues.filter((i) => i.screen === '/picks' && i.check === 'overflow' && i.severity === 'high').length >= 2, true, 'B10: slide titles cut inside each slide');
-  assert.ok(issue('flow:B11 breakfast', 'flow', /expect "Breakfast" visible\) failed/), 'B11: centred chips cut off on the left');
   // Notes.
   const note = (screen, kinds, re) => report.notes.some((n) => n.screen.startsWith(screen) && kinds.includes(n.kind) && re.test(`${n.observed} ${n.text ?? ''}`));
   assert.ok(note('flow:B1 nickname', ['revert'], /"Nickname: Bo".*"Nickname: Al"/), 'B1: reverted while "Saved" shows');
   assert.ok(note('flow:B2 digest', ['revert'], /"Weekly digest: on".*"Weekly digest: off"/), 'B2');
+  assert.ok(note('/thread', ['unreachable'], /"Search this chat"/), 'B3: search panel above a list scrolled to its end never opens');
   assert.ok(note('flow:B7 archive undo', ['flicker', 'revert'], /Inbox empty/), 'B7: empty state for a moment');
   assert.ok(note('flow:B9 monthly', ['clipped'], /March: 51 km/), 'B9: grid cut on a tab page');
+  assert.ok(note('/meals', ['unreachable'], /"Breakfast"/), 'B11: centred chips cut off on the left');
   assert.ok(note('/select', ['sticky'], /^The sticky element "Delete 0 selected"/), 'B12: selection bar never slides up');
   assert.ok(note('flow:B14 rsvp', ['revert'], /"13 going".*"12 going"/), 'B14: silent rollback');
 });

@@ -43,9 +43,9 @@ test('demo: exact checks find the planted bugs in the right states; the rest are
   assert.ok(synced.states.every((s) => s.startsWith('light/')) && synced.states.length === 4, 'synced contrast only in light mode');
   assert.ok(all8(find('/', 'tap-target', /"Dismiss tip" is 20×20px/)));
   assert.ok(all8(find('/', 'console-error', /Failed to load avatar for user 42/)));
-  assert.ok(find('flow:answer quiz', 'flow', /step 2 \(expect testID "answer-tick" not visible\) failed: expected testID "answer-tick" to be hidden, but it is visible/));
+  assert.ok(find('flow:answer quiz', 'flow', /step 2 \(expect testID "answer-tick" not visible\) failed: testID "answer-tick" is still visible after 2000 ms: /));
   assert.ok(find('flow:save display name', 'flow', /step 6 \(expect "Sam Taylor" visible\) failed/), 'and after a reload');
-  assert.ok(find('flow:invite a friend', 'flow', /step 5 \(expect "Invite sent to Sam" visible\) failed/));
+  assert.ok(find('flow:invite a friend', 'flow', /step 5 \(expect "Invite sent to Sam\." visible\) failed/));
   // The name goes back 800 ms after the tap. The expect 1.5 s after it fails, unless the page's own timer ran late on
   // a very busy machine; the revert note below is there either way.
   const planned = issues.filter((i) => !/^flow "save display name" step 4 /.test(i.message));

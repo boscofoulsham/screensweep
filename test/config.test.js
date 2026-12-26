@@ -63,10 +63,10 @@ test('"checks" switches exact checks and notes on and off; older note names stil
 
 test('flow steps normalise shorthands and reject typos', () => {
   assert.deepEqual(normaliseStep({ goto: '/x' }, 's'), { kind: 'goto', route: '/x' });
-  assert.deepEqual(normaliseStep({ tap: 'Save' }, 's'), { kind: 'tap', target: { text: 'Save' }, navigates: false });
+  assert.deepEqual(normaliseStep({ tap: 'Save' }, 's'), { kind: 'tap', target: { plain: 'Save' }, navigates: false });
   assert.deepEqual(normaliseStep({ tap: { testID: 'send' }, navigates: true }, 's').navigates, true);
-  assert.deepEqual(normaliseStep({ type: { target: 'Name', text: 'Sam' } }, 's').target, { field: 'Name' });
-  assert.deepEqual(normaliseStep({ expect: 'Saved' }, 's'), { kind: 'expect', target: { text: 'Saved' }, visible: true, transient: false, watch: null });
+  assert.deepEqual(normaliseStep({ type: { target: 'Name', text: 'Sam' } }, 's').target, { plain: 'Name' });
+  assert.deepEqual(normaliseStep({ expect: 'Saved' }, 's'), { kind: 'expect', target: { plain: 'Saved' }, visible: true, transient: false, watch: null });
   const e = normaliseStep({ expect: { testID: 'tick', visible: false } }, 's');
   assert.equal(e.visible, false);
   assert.deepEqual(e.target, { testID: 'tick' });
@@ -77,6 +77,13 @@ test('flow steps normalise shorthands and reject typos', () => {
   assert.throws(() => normaliseStep({ tap: 'x', navigate: true }, 's'), /unknown step key "navigate"/);
   assert.throws(() => normaliseStep({ tap: { txt: 'x' } }, 's'), /unknown target key "txt"/);
   assert.throws(() => normaliseStep({ tap: {} }, 's'), /needs one of/);
+  assert.throws(() => normaliseStep({ tap: '' }, 's'), /target must be a string or an object/);
+  assert.throws(() => normaliseStep({ tap: { testID: 'a', text: 'b' } }, 's'), /needs one of .*, not testID and text together/);
+  assert.throws(() => normaliseStep({ tap: { text: 'b', name: 'c' } }, 's'), /"name" goes with "role"/);
+  assert.throws(() => normaliseStep({ tap: { text: 'b', nth: '1' } }, 's'), /"nth" must be a whole number/);
+  for (const gone of [{ match: 'word' }, { exact: true }]) {
+    assert.throws(() => normaliseStep({ expect: { text: 'b', ...gone } }, 'flow "f" step 2'), /^UsageError: flow "f" step 2: "(match|exact)" is gone\. Targets always match exactly; to match part of a text, use a Playwright selector/);
+  }
   assert.throws(() => normaliseStep({ wait: 'soon' }, 's'), /milliseconds/);
   // `watch` is checked like `wait` (round 8 review, L3).
   assert.equal(normaliseStep({ expect: 'Saved', watch: 1500 }, 's').watch, 1500);
