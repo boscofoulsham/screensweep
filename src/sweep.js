@@ -76,6 +76,8 @@ export function tapFailure(err, what, timeout) {
   const gone = `${what} was there and then went. If it is in a toast, compare how long the toast stays with the time the flow takes to reach it (a busy machine is slower); otherwise find what removed or hid it.`;
   if (cover && !/^<(html|body)\b/i.test(cover[1])) reason = `${cover[1].replace(/\s*\/?>$/, '>')} was on top of it and would have taken the tap`;
   else if (/not attached|detached|removed from the DOM|Element is not connected/i.test(full) || cover) [reason, fix] = ['it went away before the tap landed', gone];
+  else if (/outside of the viewport/i.test(full)) [reason, fix] = ['it moved off the screen before the tap landed', gone];
+  else if (/element is inert/i.test(full)) [reason, fix] = ['it was closed (inert) before the tap landed', gone];
   else if (/not stable/i.test(full)) reason = 'it kept moving';
   else if (/not visible/i.test(full)) [reason, fix] = ['it stopped being visible before the tap landed', gone];
   else if (/not enabled|disabled/i.test(full)) reason = 'it is disabled';
@@ -483,6 +485,7 @@ export class Sweep {
         const after = await this.stepState(page, { identity: true }).catch(() => fallback(before.path));
         const afterId = screenIdentity(after.path, after.texts);
         const afterShot = await d.viewShot(page);
+        for (const w of watched) w.shot ??= afterShot;
         const events = d.takeEvents(page);
         if (acting) {
           open = {
@@ -606,7 +609,7 @@ export class Sweep {
     let lost = null;
     for (;;) {
       const r = await this.driver.waitForTarget(page, step.target, Math.max(0, end - Date.now()));
-      if (!r.handle) throw lost ? tapFailure(lost, what, timeout) : new FlowError(`could not find ${what} to tap within ${timeout} ms${whyNot(r)}`, true);
+      if (!r.handle) throw lost ? tapFailure(lost, what, timeout) : new FlowError(`could not find ${what} to tap within ${timeout} ms${whyNot(r)}`, true, r.present ? `${what} is in the page but was not visible when the tap looked for it. If it is in a toast that had already gone, compare how long the toast stays with the time the flow takes to reach it (a busy machine is slower); otherwise find what should bring it into view.` : null);
       try {
         await this.driver.tap(page, r.handle, end - Date.now());
         return;
@@ -679,7 +682,7 @@ export class Sweep {
       }
       return null;
     }
-    watched.push({ i, step, path, shownAt, at: vis.at, until: shownAt + c.burst.duration, shot: await d.viewShot(page) });
+    watched.push({ i, step, path, shownAt, at: vis.at, until: shownAt + c.burst.duration, shot: null }); // shot: the screenshot taken after this step
     return null;
   }
 

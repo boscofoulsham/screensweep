@@ -155,6 +155,8 @@ test('a tap that did not land says why, from Playwright\'s own error', () => {
   assert.equal(t('Timeout 3000ms exceeded.\n  - element is not stable'), '"Undo" was found, but the tap did not land within 3000 ms: it kept moving');
   assert.equal(t('Timeout 3000ms exceeded.\n  - element is not visible'), '"Undo" was found, but the tap did not land within 3000 ms: it stopped being visible before the tap landed');
   assert.equal(t('Timeout 3000ms exceeded.\n  - element is not enabled'), '"Undo" was found, but the tap did not land within 3000 ms: it is disabled');
+  assert.equal(t('Timeout 3000ms exceeded.\n  - element is outside of the viewport'), '"Undo" was found, but the tap did not land within 3000 ms: it moved off the screen before the tap landed');
+  assert.equal(t('Timeout 3000ms exceeded.\n  - element is inert'), '"Undo" was found, but the tap did not land within 3000 ms: it was closed (inert) before the tap landed');
   assert.equal(t('elementHandle.tap: Something else'), '"Undo" was found, but the tap did not land within 3000 ms: Playwright: Something else');
   assert.equal(tapFailure(new Error('x'), '"Undo"', 3000).abort, true);
 });
