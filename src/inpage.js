@@ -770,6 +770,31 @@ export function collectSnapshot() {
     for (let a = el; a && a !== body; a = a.parentElement) if (style(a).position === 'fixed' || style(a).position === 'sticky') return true;
     return false;
   };
+  // Colour layers from an element outwards: background colour, opacity, and anything that makes the
+  // colours unknowable from styles (a background image or gradient, a filter, a blend mode).
+  const paintOf = (el) => {
+    const layers = [];
+    let unknowable = null;
+    let disabled = false;
+    let rot = false;
+    for (let a = el; a && a.nodeType === 1; a = a.parentElement) {
+      const s = style(a);
+      if (!unknowable) {
+        if (s.backgroundImage && s.backgroundImage !== 'none') unknowable = 'a background image or gradient';
+        else if (s.filter && s.filter !== 'none') unknowable = 'a filter';
+        else if (s.mixBlendMode && s.mixBlendMode !== 'normal') unknowable = 'a blend mode';
+        else if (s.backdropFilter && s.backdropFilter !== 'none') unknowable = 'a backdrop filter';
+      }
+      layers.push({ bg: lib.rgba(s.backgroundColor), opacity: parseFloat(s.opacity) });
+      if (a.matches('[disabled],[aria-disabled="true"]')) disabled = true;
+      if (turned(s.transform)) rot = true;
+    }
+    const s = style(el);
+    if (!unknowable && s.textShadow !== 'none') unknowable = 'a text shadow';
+    if (!unknowable && parseFloat(s.webkitTextStrokeWidth) > 0) unknowable = 'a text outline';
+    return { layers, unknowable, disabled, rot };
+  };
+  const inkOf = (s) => lib.rgba(s.webkitTextFillColor && s.webkitTextFillColor !== s.color && lib.rgba(s.webkitTextFillColor)[3] > 0 ? s.webkitTextFillColor : s.color);
   for (const [p, nodes] of groups) {
     if (!lib.rendered(p) && style(p).display !== 'inline') continue;
     if (p.checkVisibility && !p.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
@@ -811,26 +836,7 @@ export function collectSnapshot() {
     let block = p;
     while (block.parentElement && block !== body && isInline(style(block).display)) block = block.parentElement;
     const ps = style(p);
-    // Colour layers from the text's element outwards: background colour, opacity, and anything that makes the
-    // colours unknowable from styles (a background image or gradient, a filter, a blend mode).
-    const layers = [];
-    let unknowable = null;
-    let disabled = false;
-    let rot = false;
-    for (let a = p; a && a.nodeType === 1; a = a.parentElement) {
-      const s = style(a);
-      if (!unknowable) {
-        if (s.backgroundImage && s.backgroundImage !== 'none') unknowable = 'a background image or gradient';
-        else if (s.filter && s.filter !== 'none') unknowable = 'a filter';
-        else if (s.mixBlendMode && s.mixBlendMode !== 'normal') unknowable = 'a blend mode';
-        else if (s.backdropFilter && s.backdropFilter !== 'none') unknowable = 'a backdrop filter';
-      }
-      layers.push({ bg: lib.rgba(s.backgroundColor), opacity: parseFloat(s.opacity) });
-      if (a.matches('[disabled],[aria-disabled="true"]')) disabled = true;
-      if (turned(s.transform)) rot = true;
-    }
-    if (!unknowable && ps.textShadow !== 'none') unknowable = 'a text shadow';
-    if (!unknowable && parseFloat(ps.webkitTextStrokeWidth) > 0) unknowable = 'a text outline';
+    const { layers, unknowable, disabled, rot } = paintOf(p);
     const clipX = clipOn(block, 'x');
     const clipY = clipOn(block, 'y');
     let clamp = false;
@@ -882,7 +888,7 @@ export function collectSnapshot() {
       beside,
       fontSize: parseFloat(ps.fontSize) || 16,
       fontWeight: ps.fontWeight,
-      fg: lib.rgba(ps.webkitTextFillColor && ps.webkitTextFillColor !== ps.color && lib.rgba(ps.webkitTextFillColor)[3] > 0 ? ps.webkitTextFillColor : ps.color),
+      fg: inkOf(ps),
       layers,
       unknowable,
       disabled,
@@ -898,6 +904,34 @@ export function collectSnapshot() {
     });
   }
 
+  // ---- text inside form fields: a value, or a placeholder. Only its contrast is checked ----
+  const fields = [];
+  const fieldEls = [];
+  const NO_TEXT = /^(checkbox|radio|range|color|file|image|hidden)$/;
+  for (const el of body ? body.querySelectorAll('input,textarea,select') : []) {
+    if (fields.length >= 500) break;
+    if (NO_TEXT.test(el.type) || !lib.rendered(el) || (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))) continue;
+    const value = el.tagName === 'SELECT' ? el.selectedOptions[0]?.label : el.value;
+    const placeholder = !/\S/.test(value || '') && el.getAttribute('placeholder');
+    const str = (placeholder || value || '').replace(/\s+/g, ' ').trim();
+    if (!str) continue;
+    const s = style(el);
+    const hint = placeholder ? getComputedStyle(el, '::placeholder') : null;
+    const fg = inkOf(hint || s);
+    if (hint) fg[3] *= parseFloat(hint.opacity);
+    const c = contentBox(el);
+    const vb = lib.visBox(el);
+    // Its first line; a one-line field centres it.
+    const size = parseFloat(s.fontSize) || 16;
+    const h = Math.min(c.h, size * 1.3);
+    const y = c.y + (el.tagName === 'TEXTAREA' ? 0 : (c.h - h) / 2);
+    const box = vb && { x: Math.max(c.x, vb.x), y: Math.max(y, vb.y), x2: Math.min(c.x + c.w, vb.x + vb.w), y2: Math.min(y + h, vb.y + vb.h) };
+    if (!box || box.x2 - box.x < 1 || box.y2 - box.y < 1) continue;
+    const rect = { x: box.x, y: box.y, w: box.x2 - box.x, h: box.y2 - box.y };
+    fieldEls.push(el);
+    fields.push({ el: idOf(el), text: el.type === 'password' && !placeholder ? '(a password)' : str.slice(0, 300), rects: [rect], vis: [rect], clean: [rect], fontSize: size, fontWeight: s.fontWeight, fg, ...paintOf(el), icon: isIconText(str), ignore: ignoreOf(el) });
+  }
+
   // What is drawn over each text: `occluded` by a colour, even a translucent scrim, a backdrop filter or other words
   // over the middle of its first visible line; `overlaid` by a picture there. `clean` keeps the lines with nothing solid
   // over a corner either (the edge of a bar). The page is scrolled to texts further down, where only what is not
@@ -905,8 +939,9 @@ export function collectSnapshot() {
   lib.setPainted(true);
   let sy = 0;
   const overIt = (p, x, y) => {
-    if ((y < sy || y >= sy + vh) && lib.pageScrolls('y')) {
-      window.scrollTo({ left: 0, top: Math.max(0, y - vh / 2), behavior: 'instant' });
+    // A text on the first screen is always looked at from the top, where the pinned things over it count.
+    if ((y < sy || y >= sy + vh || (sy && y < vh)) && lib.pageScrolls('y')) {
+      window.scrollTo({ left: 0, top: y < vh ? 0 : y - vh / 2, behavior: 'instant' });
       sy = window.scrollY;
     }
     const cy = y - sy;
@@ -921,8 +956,8 @@ export function collectSnapshot() {
     }
     return seen;
   };
-  texts.forEach((t, i) => {
-    const p = textEls[i];
+  [...texts, ...fields].forEach((t, i) => {
+    const p = textEls[i] ?? fieldEls[i - texts.length];
     const middle = t.vis.length ? overIt(p, t.vis[0].x + t.vis[0].w / 2, t.vis[0].y + t.vis[0].h / 2) : null;
     t.occluded = middle === 'solid' || middle === 'words';
     t.overlaid = middle === 'picture';
@@ -1311,6 +1346,7 @@ export function collectSnapshot() {
     canvas,
     elements: info,
     texts,
+    fields,
     interactives,
     wide,
     sideways,

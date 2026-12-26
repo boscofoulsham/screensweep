@@ -78,6 +78,7 @@ export class Sweep {
     this.screens = [];
     this.issues = [];
     this.notes = [];
+    this.hiddenFirst = new Map(); // a clipped note -> the texts it first hid
     this.messages = [];
     this.files = 0;
     this.captured = []; // route screens, analysed after all jobs (in a fixed order)
@@ -146,8 +147,19 @@ export class Sweep {
    * the note's `rect` with a box, or kept whole when the note is not about one element.
    */
   addNotes(list, { screen, path: p, state, step = null, png = null, scale = 1, screenshot = null, shots = null, before = null }) {
-    for (const n of list) {
-      if (!this.on(n.kind)) continue;
+    for (const { hidden, still, ...found } of list) {
+      if (!this.on(found.kind)) continue;
+      let n = found;
+      if (hidden) {
+        // A closed tab, then its page opened: the first note covers the tab, so say what its open page still hides.
+        const id = fingerprint({ ...n, path: p, state: state.id });
+        const first = this.hiddenFirst.get(id);
+        if (!first) this.hiddenFirst.set(id, new Set(hidden));
+        else {
+          const left = hidden.filter((t) => first.has(t));
+          if (left.length && left.length < first.size && new Set(left).size < first.size) n = { ...n, ...still(left) };
+        }
+      }
       const full = { ...n, screen, path: p, state: state.id, step };
       if (ignored(full, this.config.ignore)) continue;
       full.fingerprint = fingerprint(full);

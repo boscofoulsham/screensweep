@@ -158,6 +158,7 @@ WCAG AA: 4.5:1, or 3:1 for text of at least 24 px, or 18.66 px bold.
 - **The screenshot must confirm the background,** or it is not an issue. It is read behind the words, leaving out words with an emoji or a symbol like © (they are drawn in their own colours) and lines with a bar or panel over a corner: the most common colour there, without the letters, must be at least 70% of what is there and within 16 (RGB distance) of the styles' colour.
 - **Otherwise it is at most a `background` note:** when the screenshot shows something else there (a photo, a layer, a gradient), when the styles include a background image, gradient, filter, blend mode, text shadow or text outline, and when there are too few pixels to read. Text behind a picture or a gradient gets neither.
 - **Severity:** high below 1.5:1, medium below 3:1, low above that and for text of one or two characters.
+- **Form fields count too:** a typed value, the chosen option and a placeholder, read on the field's first line. The report never prints a password.
 - **Left out:** disabled controls, icon glyphs and emoji on their own, screen-reader-only text, rotated text, text under 10% opacity, and text with something drawn over the middle of its first line.
 - One issue per colour pair and screen.
 
@@ -196,7 +197,7 @@ Each note says what was observed, on which screen and state, at which step (the 
 | `loop` | In a flow, after a tap or a failed step, the same path and text as earlier in the flow, with another path in between |
 | `no-change` | A tap after which no text, element, attribute or scroll position changed, with no navigation. Not reported for form controls, or when the tap opened a browser dialog or gave a `console-error` |
 | `request` | A request that was answered with HTTP 400 or above, or not at all: its method, URL (without the query string) and answer. Cancelled requests and `/favicon.ico` are left out |
-| `content` | Text that differs between light and dark mode in the same way at every phone and text size. Text about the theme itself is left out |
+| `content` | Text that differs between light and dark mode in the same way at every phone and text size. A number counts when two phone or text sizes or more show the same difference. Text about the theme itself is left out |
 | `judge` | Only with `--judge`: something a Claude model thought looked wrong |
 
 **The timing notes** come from a record of the visible text, taken on every DOM change. The window runs from the action to the next action (or the end of the flow), and at least `burst.duration`. It is split where the URL changes. Not looked at: text that is off the screen, text in `role="status"`, `role="alert"`, `role="progressbar"`, `aria-live` and `aria-busy` regions, text matching `flicker.ignoreText`, the tapped control's own label changing and changing back, avatar initials, a value the same screen had already shown before the action, and going blank and coming back. For "appeared and was gone", digits are ignored (clocks, counters), and so is text replaced in place by new text, unless it reads like an empty state: it starts with "No", "Nothing", "None", "Empty", "You have no" or "There are no", or says something "is empty" (English only).

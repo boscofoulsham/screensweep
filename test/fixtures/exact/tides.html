@@ -1,0 +1,18 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Tides</title>
+<style>
+  body { margin: 0; font: 16px/1.4 sans-serif; background: #fff; color: #222; }
+  button { min-height: 48px; min-width: 120px; font: inherit; color: #222; background: #eee; border: 0; }
+  main { overflow: hidden; }
+  .track { display: flex; width: 200%; }
+  .track.week { transform: translateX(-50%); }
+  .pane { width: 50%; }
+  .grid { display: grid; grid-template-columns: repeat(4, 160px); }
+</style>
+<button onclick="document.querySelector('.track').classList.remove('week')">Today</button>
+<button onclick="document.querySelector('.track').classList.add('week')">This week</button>
+<main><div class="track">
+  <section class="pane"><p>High water in the morning</p><p>Low water after lunch</p></section>
+  <section class="pane"><div class="grid"><b>Day</b><b>First high</b><b>First low</b><b>Second high</b></div></section>
+</div></main>

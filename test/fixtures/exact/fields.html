@@ -1,0 +1,21 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Fields</title>
+<style>
+  body { margin: 0; font: 16px/1.4 sans-serif; background: #fff; color: #222; }
+  label { display: block; margin: 12px 16px; }
+  input, textarea, select { display: block; box-sizing: border-box; width: 260px; min-height: 48px; margin-top: 4px; padding: 8px 12px; font: inherit; color: #222; background: #fff; border: 1px solid #777; }
+  .pale { color: #ccc; }
+  .hint::placeholder { color: #cdcdcd; opacity: 1; }
+  .good::placeholder { color: #595959; opacity: 1; }
+  .arrow { appearance: none; padding-right: 40px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M0 3l6 6 6-6' fill='none' stroke='%23333'/%3E%3C/svg%3E") no-repeat right 12px center; }
+</style>
+<label>Plot name <input id="pale-value" class="pale" value="North bed"></label>
+<label>Notes <textarea id="pale-area" class="pale" style="color:#cbcbcb">Water twice a week</textarea></label>
+<label>Season <select id="pale-select" style="color:#cacaca"><option>Early spring</option></select></label>
+<label>Email <input id="pale-hint" class="hint" placeholder="you@example.com"></label>
+<label>Pass phrase <input id="pale-secret" type="password" style="color:#c9c9c9" value="not-a-real-one"></label>
+<label>City <input id="good-value" value="Little Harbour"></label>
+<label>Phone <input id="good-hint" class="good" placeholder="Your number"></label>
+<label>Size <select id="good-select" class="arrow"><option>Medium</option></select></label>
+<label>Code <input id="off" class="pale" value="Not in use" disabled></label>

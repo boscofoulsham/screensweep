@@ -16,7 +16,7 @@ async function sweep() {
   if (report) return report;
   const out = tmpDir();
   const cwd = tmpDir();
-  fs.writeFileSync(path.join(cwd, 'screensweep.config.json'), JSON.stringify({ routes: ['/bugs.html', '/clean.html', '/notes.html', '/wide.html', '/moving.html', '/readable.html', '/layers.html'], burst: { onLoad: 'none' } }));
+  fs.writeFileSync(path.join(cwd, 'screensweep.config.json'), JSON.stringify({ routes: ['/bugs.html', '/clean.html', '/notes.html', '/wide.html', '/moving.html', '/readable.html', '/layers.html', '/fields.html', '/bar.html', '/left.html'], burst: { onLoad: 'none' } }));
   const r = await runCli(['run', '--serve', DIR, '--port', String(await port(PORTS.browser)), '--out', out, '--states', STATES, '--json', '--fail-on', 'low'], { cwd });
   assert.equal(r.stderr, '');
   assert.equal(r.code, 1);
@@ -120,4 +120,41 @@ test('a bar that a list scrolls clear of gives no note; text behind a panel gets
   const { issues, notes } = on(rep, '/layers.html');
   assert.deepEqual(issues.map((i) => i.message), []);
   assert.deepEqual(notes.map((n) => `${n.kind}: ${n.text.split(' / ')[0]}`), Array(2).fill('covered: Behind the open player'));
+});
+
+test('contrast reads the text inside form fields: a value, a choice and a placeholder', async () => {
+  const { issues, notes } = on(await sweep(), '/fields.html');
+  const pale = issues.filter((i) => i.check === 'contrast' && i.state === 'light/small/default-text');
+  assert.deepEqual(pale.map((i) => i.selector).sort(), ['#pale-area', '#pale-hint', '#pale-secret', '#pale-select', '#pale-value']);
+  assert.ok(pale.every((i) => i.severity === 'medium'));
+  assert.match(pale.find((i) => i.selector === '#pale-value').message, /^Text "North bed" has contrast 1\.61:1 \(#cccccc on #ffffff\)/);
+  assert.match(pale.find((i) => i.selector === '#pale-secret').message, /^Text "\(a password\)"/);
+  assert.ok(!JSON.stringify(issues).includes('not-a-real-one'), 'a password is never printed');
+  assert.deepEqual(notes.filter((n) => n.kind === 'background'), []);
+});
+
+test('text behind a fixed bar gets no background note, also after texts further down the page were looked at', async () => {
+  const { issues, notes } = on(await sweep(), '/bar.html');
+  assert.deepEqual(notes.filter((n) => n.kind === 'background'), []);
+  assert.deepEqual(issues.filter((i) => i.check === 'contrast'), []);
+});
+
+test('a column that stays hidden when its tab is opened has a note of its own', async () => {
+  const out = tmpDir();
+  const cwd = tmpDir();
+  const flows = [{ name: 'week', steps: [{ goto: '/tides.html' }, { tap: 'This week' }, { expect: 'First high' }] }];
+  fs.writeFileSync(path.join(cwd, 'screensweep.config.json'), JSON.stringify({ routes: ['/tides.html'], flows, burst: { onLoad: 'none' } }));
+  const r = await runCli(['run', '--serve', DIR, '--port', String(await port(PORTS.browser)), '--out', out, '--states', 'light/small/default-text', '--json'], { cwd });
+  const clipped = JSON.parse(r.stdout).notes.filter((n) => n.kind === 'clipped');
+  const still = clipped.filter((n) => /is still hidden entirely by/.test(n.observed));
+  assert.equal(still.length, 1);
+  assert.match(still[0].observed, /^"Second high" is still hidden/);
+  assert.match(still[0].step, /This week/);
+});
+
+test('an element past the left edge of the screen is found too', async () => {
+  const { issues } = on(await sweep(), '/left.html');
+  const out = issues.filter((i) => i.check === 'overflow');
+  assert.equal(out.length, 2, 'in both states');
+  assert.ok(out.every((i) => i.selector === '#card' && /40px past the left edge/.test(i.message)), out.map((i) => i.message).join('\n'));
 });

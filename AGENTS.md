@@ -64,6 +64,7 @@ Note B: `/inbox`, while the screen loaded: *"Fetching messages" appeared for 420
 
 - **Intended** when the container is a carousel, a pager, a tab view or a drawer: its slides, pages or panels are hidden until the user swipes, taps a tab or opens it. The transform (for example `matrix(1, 0, 0, 1, -375, 0)`, a shift of one screen width) or a container scrolled by code is the sign, and so is code that moves it on a tap or a swipe.
 - **A bug** when the content is cut although the user cannot move it: a row of chips that is too wide for the screen, a grid of fixed-width columns cut at the edge of a tab page, a slide whose own content is wider than the slide.
+- **"Is still hidden"** means other texts that were hidden with it have appeared since, as when a tab was opened. Intended for the next slides of a carousel. A bug when the text belongs to the page that is now open.
 
 **Worked example 4: a clipped element vs a carousel or tab-view track.**
 Note A: `/`, all 8 states: *"Stair climb" (and 3 more texts) is hidden entirely by `#featured`, which hides its overflow: up to 232px past its edge.* The code renders a carousel with a "More" button that moves the track by `translateX`. **Verdict: intended.** Those are the next slides.
@@ -136,7 +137,7 @@ Note B: `/inbox`: *The sticky element "Recent searches" (top: 0px, transform mat
 
 ### content
 
-**What it means.** The same screen shows different text in dark mode and light mode, on every phone size and text size swept (text about the theme itself is left out).
+**What it means.** The same screen shows different text in dark mode and light mode, on every phone size and text size swept (text about the theme itself is left out; a number counts when two sizes or more show the same difference).
 
 **How to judge.** Almost always a bug: a dark-mode branch renders a copy of a component with different data or copy. Intended only when the text is about the theme on purpose.
 

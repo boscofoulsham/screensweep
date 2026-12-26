@@ -1,0 +1,16 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Bar</title>
+<style>
+  body { margin: 0; padding-bottom: 80px; font: 16px/1.4 sans-serif; background: #fff; color: #333; }
+  main { display: flex; }
+  section { flex: 1; }
+  p { margin: 0; padding: 10px 16px; height: 23px; white-space: nowrap; }
+  nav { position: fixed; left: 0; right: 0; bottom: 0; height: 64px; background: #0a4a78; color: #fff; display: flex; align-items: center; padding: 0 16px; }
+</style>
+<main></main>
+<nav>Home and search</nav>
+<script>
+  // Two columns, so a row behind the bar on the first screen comes after rows far down the page.
+  document.querySelector('main').innerHTML = ['Left', 'Right'].map((side) => `<section>${Array.from({ length: 40 }, (_, i) => `<p>${side} ${i + 1}</p>`).join('')}</section>`).join('');
+</script>

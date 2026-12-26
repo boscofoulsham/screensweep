@@ -242,30 +242,31 @@ export function contentByScheme(screens) {
     byRoute.get(s.screen).set(s.state, s);
   }
   const themeWords = /\b(dark|light|theme|night|day|appearance)\b/i;
-  const norm = (list) => new Set(list.map((t) => t.replace(/\d+(?:[:.,]\d+)*/g, '#')).filter((t) => !themeWords.test(t)));
-  for (const [route, states] of byRoute) {
-    let pattern = null;
+  const shown = (list, plain) => new Set(list.filter((t) => !themeWords.test(t)).map((t) => (plain ? t : t.replace(/\d+(?:[:.,]\d+)*/g, '#'))));
+  // The difference that every pair shows, or null. `plain` keeps the numbers.
+  const common = (states, plain) => {
+    let first = null;
     let pairs = 0;
-    let consistent = true;
-    let darkState = null;
-    let example = null;
     for (const [id, light] of states) {
-      if (!id.startsWith('light/')) continue;
-      const dark = states.get(`dark/${id.slice('light/'.length)}`);
+      const dark = id.startsWith('light/') && states.get(`dark/${id.slice('light/'.length)}`);
       if (!dark) continue;
       pairs++;
-      const L = norm(light.visibleText);
-      const D = norm(dark.visibleText);
+      const L = shown(light.visibleText, plain);
+      const D = shown(dark.visibleText, plain);
       const onlyL = [...L].filter((t) => !D.has(t)).sort();
       const onlyD = [...D].filter((t) => !L.has(t)).sort();
-      const sig = `${onlyL.join('\u0001')}|${onlyD.join('\u0001')}`;
-      if (pattern === null) {
-        pattern = sig;
-        darkState = dark.state;
-        example = { onlyL, onlyD };
-      } else if (sig !== pattern) consistent = false;
+      const pattern = `${onlyL.join('\u0001')}|${onlyD.join('\u0001')}`;
+      if (!first) first = { onlyL, onlyD, pattern, darkState: dark.state };
+      else if (pattern !== first.pattern) return null;
     }
-    if (!pairs || !consistent || !example || (!example.onlyL.length && !example.onlyD.length)) continue;
+    return first && first.pattern !== '|' ? { ...first, pairs } : null;
+  };
+  for (const [route, states] of byRoute) {
+    // Numbers count only when two pairs or more show the same ones: a clock differs from one screen to the next.
+    const numbers = common(states, true);
+    const example = common(states, false) ?? (numbers?.pairs > 1 ? numbers : null);
+    if (!example) continue;
+    const { pattern, darkState } = example;
     const qq = (list) => quote(list.slice(0, 3), 50) || 'nothing';
     notes.push({
       kind: 'content',

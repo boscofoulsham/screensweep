@@ -71,6 +71,7 @@ test('flow steps normalise shorthands and reject typos', () => {
   assert.equal(e.visible, false);
   assert.deepEqual(e.target, { testID: 'tick' });
   assert.equal(normaliseStep({ expect: 'Copied', transient: true }, 's').transient, true);
+  assert.throws(() => normaliseStep({ expect: 'Copied', visible: false, transient: true }, 's'), /"transient" is about something that shows briefly/);
   assert.equal(normaliseStep({ wait: 100 }, 's').ms, 100);
   assert.deepEqual(normaliseStep({ reload: true }, 's'), { kind: 'reload' });
   assert.throws(() => normaliseStep({ tapp: 'x' }, 'flow "f" step 2'), /flow "f" step 2: a step needs exactly one/);

@@ -223,6 +223,15 @@ function clipNote(snap, g) {
     text: truncate(g.items.map((x) => x.text).join(' | '), 80),
     rect: g.clip.box,
     key: `clipped|${by}|${g.whole ? 'whole' : 'part'}`,
+    // For Sweep.addNotes: what is hidden, and the note for what stays hidden when the rest has come into view.
+    ...(g.whole && {
+      hidden: g.items.map((x) => x.text),
+      still: (left) => ({
+        observed: `${q(left[0], 50)}${left.length > 1 ? ` (and ${left.length - 1} more text${left.length > 2 ? 's' : ''})` : ''} is still hidden entirely by \`${by}\`, although other texts that were hidden with it no longer are.`,
+        text: truncate(left.join(' | '), 80),
+        key: `clipped|${by}|still`,
+      }),
+    }),
   };
 }
 
@@ -413,7 +422,7 @@ export function checkContrast(snap, { png = null, scale = 1 } = {}) {
   const notes = [];
   // Text with something drawn over it has a `covered` note; a background note on top of it says nothing new.
   const coveredEls = new Set((snap.covered || []).map((c) => c.el));
-  for (const t of snap.texts) {
+  for (const t of [...snap.texts, ...(snap.fields || [])]) {
     if (t.disabled || t.icon || t.srOnly || t.moving || t.rot || t.occluded || !t.vis || !t.vis.length) continue;
     const painted = paintedColours(t.layers, t.fg, snap.canvas);
     if (painted.alpha < 0.1) continue;
@@ -581,6 +590,7 @@ export function withoutIgnored(snap, id) {
   return {
     ...snap,
     texts: (snap.texts || []).filter(keep),
+    fields: (snap.fields || []).filter(keep),
     interactives: (snap.interactives || []).filter(keep),
     wide: (snap.wide || []).filter(keep),
     sideways: (snap.sideways || []).filter(keep),

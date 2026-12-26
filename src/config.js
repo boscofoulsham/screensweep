@@ -212,6 +212,7 @@ export function normaliseStep(step, where) {
       if (watch !== undefined && !(typeof watch === 'number' && watch >= 0 && watch <= 60000)) {
         throw new UsageError(`${where}: "watch" needs a number of milliseconds (0-60000), such as "watch": 1500`);
       }
+      if (visible === false && transient) throw new UsageError(`${where}: "transient" is about something that shows briefly, so it can't be used with "visible": false`);
       return {
         kind,
         target: normaliseTarget(isObj(v) ? rest : v, where),

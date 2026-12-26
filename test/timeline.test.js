@@ -123,6 +123,10 @@ test('content check: text that differs between light and dark mode in every pair
   screens[1] = sc('dark/small/default-text', 'Friends', "Priya's friends", 'Kim Lee');
   assert.deepEqual(contentByScheme(screens), []);
   assert.deepEqual(contentByScheme([sc('light/small/default-text', 'Switch to dark mode'), sc('dark/small/default-text', 'Switch to light mode')]), []);
+  // A number counts when every pair shows the same difference, not when it differs from screen to screen.
+  const priced = (light, dark) => ['small', 'large'].flatMap((vp, i) => [sc(`light/${vp}/default-text`, light(i)), sc(`dark/${vp}/default-text`, dark(i))]);
+  assert.match(contentByScheme(priced(() => '£32 a session', () => '£38 a session'))[0].observed, /shows "£38 a session" where light mode shows "£32 a session"/);
+  assert.deepEqual(contentByScheme(priced((i) => `Updated 10:0${i}`, (i) => `Updated 10:0${i + 5}`)), []);
   // A countdown caught either side of the hour mark is timing, not different content.
   assert.deepEqual(contentByScheme([sc('light/small/default-text', '59:59 left'), sc('dark/small/default-text', '1:00:00 left')]), []);
 });
