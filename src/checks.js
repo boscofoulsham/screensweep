@@ -68,7 +68,8 @@ export const keeps = (x, id) => !x.ignore || !(x.ignore.length === 0 || x.ignore
  * overflow (exact):
  * - cut: a text's line crosses the edge of the nearest box that hides overflow on that axis (overflow hidden or
  *   clip; not auto or scroll), part inside and part outside, by more than 1 px, where that box is reached from
- *   the text's block by normal flow only (no transform and no absolute, fixed or sticky position in between).
+ *   the text's block by normal flow only (no transform and no absolute, fixed or sticky position in between)
+ *   and has not itself been scrolled by code (a carousel moved by scrollLeft).
  *   Sideways, the text must also be wider than its own block's content box (so a whole card parked half out of a
  *   carousel is not "cut"). Up and down, the ink is used (the Range rect trimmed by inkRect). Not counted:
  *   text-overflow: ellipsis on the clipping box, -webkit-line-clamp, 1 px boxes and clip / clip-path (the
@@ -212,6 +213,7 @@ function clipNote(snap, g) {
   const how = g.whole ? `is hidden entirely by \`${by}\`, which hides its overflow: up to ${px(g.over)} past its edge` : `is partly cut off by \`${by}\`, which hides its overflow (${px(g.over)} past its edge)`;
   const why = [];
   if (!g.whole && g.axis === 'x' && g.fits) why.push('the text fits its own box: its box is what sits across the edge');
+  if (g.clip.scrolled) why.push(`code has scrolled \`${by}\` by ${g.clip.scrolled}px`);
   for (const m of g.clip.moved || []) why.push(`between them, \`${sel(snap, m.el)}\` is placed by ${m.transform ? `transform ${m.transform}` : `position: ${m.position}`}`);
   return {
     kind: 'clipped',
@@ -231,8 +233,11 @@ export function checkTapTargets(snap, { min = 44, wcagMin = 24 } = {}) {
   const issues = [];
   for (const i of snap.interactives) {
     if (i.disabled || i.inline || i.clippedAway || i.sideOff || i.moving) continue;
-    let w = i.rect.w;
-    let h = i.rect.h;
+    // The box on the screen, or the layout box (before transforms) when that is larger: a slide drawn at 90% has
+    // full-size buttons once it is the front one.
+    const size = i.layout && Math.min(i.layout.w, i.layout.h) > Math.min(i.rect.w, i.rect.h) ? i.layout : i.rect;
+    let w = size.w;
+    let h = size.h;
     let note = '';
     if (i.thumb) {
       w = i.thumb.w;

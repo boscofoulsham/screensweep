@@ -6,8 +6,8 @@
 // - notes: things worth a look that need a judgement about intent (src/timeline.js, layout notes). They have
 //   evidence (screenshots, the timeline) and no severity, and never change the exit code.
 //
-// Flow timing is plain: each action is followed by settling and a fixed burst.duration wait; a tap finds its
-// target within stepTimeout and then taps within stepTimeout; an expect polls for expectTimeout. Nothing is
+// Flow timing is plain: each action is followed by settling and a fixed burst.duration wait; a tap finds
+// its target and taps it within one stepTimeout; an expect polls for expectTimeout. Nothing is
 // sped up or skipped for what comes next.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -72,13 +72,15 @@ export function tapFailure(err, what, timeout) {
   const first = full.split('\n')[0].replace(/^[a-zA-Z.]+: /, '').replace(/[.\s]+$/, '');
   const cover = /(<[^\n>]+>)(?:[^\n]*?<\/[a-z0-9-]+>)?(?: from <[^\n>]+> subtree)? intercepts pointer events/i.exec(full);
   let reason;
+  let fix = null;
+  const gone = `${what} was there and then went. If it is in a toast, compare how long the toast stays with the time the flow takes to reach it (a busy machine is slower); otherwise find what removed or hid it.`;
   if (cover && !/^<(html|body)\b/i.test(cover[1])) reason = `${cover[1].replace(/\s*\/?>$/, '>')} was on top of it and would have taken the tap`;
-  else if (/not attached|detached|removed from the DOM|Element is not connected/i.test(full) || cover) reason = 'it went away before the tap landed';
+  else if (/not attached|detached|removed from the DOM|Element is not connected/i.test(full) || cover) [reason, fix] = ['it went away before the tap landed', gone];
   else if (/not stable/i.test(full)) reason = 'it kept moving';
-  else if (/not visible/i.test(full)) reason = 'it stopped being visible before the tap landed';
+  else if (/not visible/i.test(full)) [reason, fix] = ['it stopped being visible before the tap landed', gone];
   else if (/not enabled|disabled/i.test(full)) reason = 'it is disabled';
   else reason = `Playwright: ${first}`;
-  return new FlowError(`${what} was found, but the tap did not land within ${timeout} ms: ${reason}`, true);
+  return new FlowError(`${what} was found, but the tap did not land within ${timeout} ms: ${reason}`, true, fix);
 }
 
 export class Sweep {
@@ -153,10 +155,11 @@ export class Sweep {
   }
 
   /**
-   * Record notes. Layout notes get a crop of the screen's screenshot with a box (`png`); timing notes carry their
-   * own evidence screenshots (`shots`: before, during, after, as PNG buffers), written to notes/ here.
+   * Record notes. Layout notes get a crop of the screen's screenshot with a box (`png`) and, on a flow screen, the
+   * whole screen before the step (`before`). Timing notes carry `shots` (the screen before, during and after): each is cropped to
+   * the note's `rect` with a box, or kept whole when the note is not about one element.
    */
-  addNotes(list, { screen, path: p, state, step = null, png = null, scale = 1, screenshot = null, shots = null }) {
+  addNotes(list, { screen, path: p, state, step = null, png = null, scale = 1, screenshot = null, shots = null, before = null }) {
     for (const n of list) {
       if (!this.on(n.kind)) continue;
       const full = { ...n, screen, path: p, state: state.id, step };
@@ -165,6 +168,10 @@ export class Sweep {
       if (this.notes.some((x) => x.fingerprint === full.fingerprint)) continue;
       const evidence = {};
       if (screenshot) evidence.screenshot = screenshot;
+      if (before) {
+        evidence.before = this.fileName('evidence', p, state.key, n.kind, 'before');
+        fs.writeFileSync(evidence.before, before);
+      }
       if (png && n.rect && n.rect.w > 0 && n.rect.h > 0) {
         const file = this.fileName('evidence', p, state.key, n.kind);
         try {
@@ -174,16 +181,63 @@ export class Sweep {
           /* outside the screenshot */
         }
       }
-      for (const [k, buf] of Object.entries(shots || {})) {
+      for (const [k, value] of Object.entries(shots || {})) {
+        // `during`: a screenshot taken wholly while the text in question was showing, if there is one.
+        const buf = k === 'during' ? (n.span && value ? value.find((s) => s.from >= n.span[0] && s.to <= n.span[1])?.buf : null) : value;
         if (!buf) continue;
         const file = this.fileName('evidence', p, state.key, n.kind, k);
-        fs.writeFileSync(file, buf);
+        const shot = n.rect ? this.cropShot(buf, n.rect) : null;
+        if (shot) writePng(file, shot);
+        else fs.writeFileSync(file, buf);
         evidence[k] = file;
       }
+      // The whole screen at the end of the window, for context around the crops.
+      if (shots && shots.after && n.rect) {
+        evidence.screenshot = this.fileName('evidence', p, state.key, n.kind, 'screen');
+        fs.writeFileSync(evidence.screenshot, shots.after);
+      }
       delete full.rect;
+      delete full.span;
       full.evidence = evidence;
       this.notes.push(full);
     }
+  }
+
+  /**
+   * Take a screenshot now and each time the text on the screen changes (looked at every 100 ms, at most 8), until
+   * stop(), which gives [{from, to, buf}]: when each was started and finished. Evidence for timing notes only.
+   */
+  watchShots(page) {
+    const list = [];
+    let on = true;
+    const loop = (async () => {
+      let last = null;
+      while (on && list.length < 8) {
+        const n = await this.driver.textChanges(page);
+        if (n !== null && n !== last) {
+          last = n;
+          const from = Date.now();
+          const buf = await this.driver.viewShot(page);
+          if (buf) list.push({ from, to: Date.now(), buf });
+        }
+        if (on) await sleep(100);
+      }
+    })();
+    return {
+      stop: async () => {
+        on = false;
+        await loop;
+        return list;
+      },
+    };
+  }
+
+  /** A screenshot of the screen cut down to `rect` with a box around it, or null when `rect` is not on it. */
+  cropShot(buf, rect) {
+    const png = readPng(buf);
+    const scale = this.config.deviceScaleFactor;
+    if (!(rect.w > 0 && rect.h > 0) || rect.x + rect.w <= 0 || rect.y + rect.h <= 0 || rect.x * scale >= png.width || rect.y * scale >= png.height) return null;
+    return cropWithBox(png, rect, { scale, pad: 48 });
   }
 
   /**
@@ -218,7 +272,7 @@ export class Sweep {
     fs.writeFileSync(r.file, r.buf);
     const scale = this.config.deviceScaleFactor;
     this.addIssues(r.issues, { screen: r.screen, path: r.path, state: r.state, png: r.png, scale });
-    this.addNotes(r.notes, { screen: r.screen, path: r.path, state: r.state, step: r.step ?? null, png: r.png, scale, screenshot: r.file });
+    this.addNotes(r.notes, { screen: r.screen, path: r.path, state: r.state, step: r.step ?? `open ${r.path}`, png: r.png, scale, screenshot: r.file, before: r.before ?? null });
     this.screens.push({ screen: r.screen, path: r.path, state: r.state.id, screenshot: r.file, visibleText: r.texts });
   }
 
@@ -258,9 +312,9 @@ export class Sweep {
     };
   }
 
-  timing(entries, kind, end, feedback = [], prior = null) {
+  timing(entries, kind, end, where, { feedback = [], prior = null, start = null } = {}) {
     const f = this.config.flicker;
-    return analyseFlicker(entries, { kind, ignore: this.ignoreRe, maxFlashMs: f.maxFlashMs, revertAfterMs: f.revertAfterMs, end, feedback, prior });
+    return analyseFlicker(entries, { kind, ignore: this.ignoreRe, maxFlashMs: f.maxFlashMs, revertAfterMs: f.revertAfterMs, end, where, feedback, prior, start });
   }
 
   async visitRoute(page, state, route, withBurst) {
@@ -275,13 +329,12 @@ export class Sweep {
       loadError = e.message.split('\n')[0];
     }
     const loaded = Date.now();
+    const during = withBurst ? this.watchShots(page) : null;
     const st = await d.settle(page, { since: start });
     if (!st.settled) {
       this.messages.push(`${route} [${state.id}] had not settled after ${this.config.settle.timeout} ms${st.busy ? ` (${st.busy} was still showing)` : ''}; it was checked anyway, without contrast`);
     }
-    let during = null;
     if (withBurst) {
-      during = await d.viewShot(page);
       const left = this.config.burst.duration - (Date.now() - loaded);
       if (left > 0) await sleep(left);
     }
@@ -290,11 +343,12 @@ export class Sweep {
     if (loadError || (status && status >= 400)) events.unshift({ type: 'load', text: loadError ? `Page failed to load: ${loadError}` : `Page returned HTTP ${status}` });
     if (this.on('console-error')) extra.push(...consoleIssues(events));
     if (withBurst) {
+      const shotsTaken = await during.stop();
       const tl = await d.timeline(page).catch(() => ({ log: [] }));
-      const found = this.timing(tl.log, 'load', Date.now());
+      const found = this.timing(tl.log, 'load', Date.now(), tl.where);
       if (found.length) {
         const after = await d.viewShot(page);
-        this.pending.push({ notes: found, ctx: { screen: route, path: route, state, step: 'while the screen loaded', shots: { during, after } } });
+        this.pending.push({ notes: found, ctx: { screen: route, path: route, state, step: `open ${route} (while it loaded)`, shots: { during: shotsTaken, after } } });
       }
     }
     const cap = await this.inspectScreen(page, state, { screen: route, route, extraIssues: extra, visualDiff: true, settled: st.settled });
@@ -360,7 +414,7 @@ export class Sweep {
       const sameDoc = tl.docId === w.docId;
       const entries = windowEntries(tl.log, sameDoc ? w.mark : 0);
       const kind = w.load || !sameDoc ? 'load' : 'action';
-      const found = this.timing(entries, kind, Date.now(), w.feedback, kind === 'action' ? w.prior : null);
+      const found = this.timing(entries, kind, Date.now(), tl.where, { feedback: w.feedback, prior: kind === 'action' ? w.prior : null, start: sameDoc ? w.mark : null });
       if (found.length) this.pending.push({ notes: found, ctx: { screen: screenKey, path: w.path, state, step: stepName(w.i), shots: { before: w.before, during: w.during, after: afterShot } } });
       // Expects of this window that stopped holding, unless a timing note above already shows the same text.
       for (const lost of w.lost) {
@@ -388,6 +442,7 @@ export class Sweep {
         d.takeEvents(page);
         let failure = null;
         let during = null;
+        let shots = null;
         let settled = true;
         try {
           switch (step.kind) {
@@ -412,14 +467,17 @@ export class Sweep {
           }
           if (acting) {
             const actedAt = Date.now();
+            shots = this.watchShots(page);
             settled = (await d.settle(page, step.kind === 'goto' || step.kind === 'reload' ? { since: mark } : {})).settled;
-            if (step.kind === 'tap' || step.kind === 'type') during = await d.viewShot(page);
             const left = c.burst.duration - (Date.now() - actedAt);
             if (left > 0) await sleep(left);
+            during = await shots.stop();
             if (step.kind === 'tap' && step.navigates) failure = await this.navigated(page, before, beforeId, actedAt);
           }
         } catch (e) {
           failure = e instanceof FlowError ? e : new FlowError(e.message.split('\n')[0], true);
+        } finally {
+          await shots?.stop();
         }
 
         const after = await this.stepState(page, { identity: true }).catch(() => fallback(before.path));
@@ -449,7 +507,7 @@ export class Sweep {
         // A tap after which nothing in the page changed at all (no text, element or attribute) and that went nowhere.
         if (step.kind === 'tap' && (!failure || failure.navigates) && !page.__ss.lastTappedNative && before.changes !== null && after.changes === before.changes && after.docId === before.docId && after.path === before.path) {
           this.pending.push({
-            notes: [{ kind: 'no-change', observed: `After tapping ${describeTarget(step.target)} nothing in the page changed: no text, element, attribute or inline style, and it did not navigate.`, text: step.target.text ?? null, key: `no-change|${flow.name}|${i}` }],
+            notes: [{ kind: 'no-change', observed: `After tapping ${describeTarget(step.target)} nothing in the page changed: no text, element, attribute or inline style, and it did not navigate.`, text: step.target.text ?? null, ...(page.__ss.lastTappedAt ?? {}), key: `no-change|${flow.name}|${i}` }],
             ctx: { screen: screenKey, path: after.path, state, step: stepName(i), shots: { before: prevShot, after: afterShot } },
           });
         }
@@ -492,7 +550,7 @@ export class Sweep {
           looked.add(seen);
           if (!acting) settled = (await d.settle(page)).settled;
           const cap = await this.inspectScreen(page, state, { screen: `${screenKey} step ${i + 1}`, route: after.path, settled }).catch(() => null);
-          if (cap) this.flowScreens.push({ order: [this.config.flows.indexOf(flow), this.states.indexOf(state), i], identity: seen, cap: { ...cap, step: stepName(i) } });
+          if (cap) this.flowScreens.push({ order: [this.config.flows.indexOf(flow), this.states.indexOf(state), i], identity: seen, cap: { ...cap, step: stepName(i), before: prevShot } });
         }
         prevShot = afterShot;
       }
@@ -529,37 +587,48 @@ export class Sweep {
       w.lost.push({
         item,
         note: {
-          notes: [{ kind: 'revert', observed: `${what} was ${item.step.visible ? 'showing' : 'hidden'} at ${label(item.i)}, as expected, but ${item.step.visible ? 'was gone' : 'was showing again'} ${when}, ${Math.round((now - item.shownAt) / 100) / 10} s later.`, text: item.step.target.text ?? item.step.target.testID ?? null, key: `watch|${flow.name}|${item.i}` }],
+          notes: [{ kind: 'revert', observed: `${what} was ${item.step.visible ? 'showing' : 'hidden'} at ${label(item.i)}, as expected, but ${item.step.visible ? 'was gone' : 'was showing again'} ${when}, ${Math.round((now - item.shownAt) / 100) / 10} s later.`, text: item.step.target.text ?? item.step.target.testID ?? null, ...(item.at ?? vis.at ?? {}), key: `watch|${flow.name}|${item.i}` }],
           ctx: { screen: screenKey, path, state, step: `${label(item.i)} (${describeStep(item.step)})`, shots: { before: item.shot, after: shot ?? (await this.driver.viewShot(page)) } },
         },
       });
     }
   }
 
-  /** Find the target (within stepTimeout) and tap it (within stepTimeout). */
+  /**
+   * tap: one timeout for the whole step. Look for the target (every 100 ms), then tap it with what is left of
+   * stepTimeout. A target replaced in the page before the tap was sent (a re-render) is looked for again.
+   */
   async tapStep(page, step) {
-    const c = this.config;
+    const timeout = this.config.stepTimeout;
     const what = describeTarget(step.target);
-    const r = await this.driver.waitForTarget(page, step.target, c.stepTimeout);
-    if (!r.handle) throw new FlowError(`could not find ${what} to tap within ${c.stepTimeout} ms${whyNot(r)}`, true);
-    try {
-      await this.driver.tap(page, r.handle, c.stepTimeout);
-    } catch (e) {
-      throw tapFailure(e, what, c.stepTimeout);
-    } finally {
-      r.handle.dispose().catch(() => {});
+    const end = Date.now() + timeout;
+    let lost = null;
+    for (;;) {
+      const r = await this.driver.waitForTarget(page, step.target, Math.max(0, end - Date.now()));
+      if (!r.handle) throw lost ? tapFailure(lost, what, timeout) : new FlowError(`could not find ${what} to tap within ${timeout} ms${whyNot(r)}`, true);
+      try {
+        await this.driver.tap(page, r.handle, end - Date.now());
+        return;
+      } catch (e) {
+        if (!/not attached to the DOM/i.test(e.message) || Date.now() >= end) throw tapFailure(e, what, timeout);
+        lost = e;
+      } finally {
+        r.handle.dispose().catch(() => {});
+      }
     }
   }
 
+  /** type: one timeout for finding the field and filling it. */
   async typeStep(page, step) {
-    const c = this.config;
+    const timeout = this.config.stepTimeout;
     const what = describeTarget(step.target);
-    const r = await this.driver.waitForTarget(page, step.target, c.stepTimeout);
-    if (!r.handle) throw new FlowError(`could not find the field ${what} within ${c.stepTimeout} ms${whyNot(r)}`, true);
+    const end = Date.now() + timeout;
+    const r = await this.driver.waitForTarget(page, step.target, timeout);
+    if (!r.handle) throw new FlowError(`could not find the field ${what} within ${timeout} ms${whyNot(r)}`, true);
     try {
-      await r.handle.fill(step.text, { timeout: c.stepTimeout });
+      await r.handle.fill(step.text, { timeout: Math.max(1, end - Date.now()) });
     } catch (e) {
-      throw new FlowError(`could not type into ${what} within ${c.stepTimeout} ms: ${String(e.message).split('\n')[0].replace(/^[a-zA-Z.]+: /, '')}`, true);
+      throw new FlowError(`could not type into ${what} within ${timeout} ms: ${String(e.message).split('\n')[0].replace(/^[a-zA-Z.]+: /, '')}`, true);
     } finally {
       r.handle.dispose().catch(() => {});
     }
@@ -609,7 +678,7 @@ export class Sweep {
       }
       return null;
     }
-    watched.push({ i, step, path, shownAt, until: shownAt + c.burst.duration, shot: await d.viewShot(page) });
+    watched.push({ i, step, path, shownAt, at: vis.at, until: shownAt + c.burst.duration, shot: await d.viewShot(page) });
     return null;
   }
 

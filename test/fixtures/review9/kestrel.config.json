@@ -1,4 +1,4 @@
-{"routes":["/","/chat/c1","/chat/c2","/chat/c3","/calls","/settings"],
+{"stepTimeout": 10000, "expectTimeout": 5000, "routes":["/","/chat/c1","/chat/c2","/chat/c3","/calls","/settings"],
  "flows":[
   {"name":"oldest in inverted list","steps":[{"goto":"/chat/c1"},{"expect":"Message 40: see you at the boathouse"},{"expect":"Welcome to the rowing thread, everyone"}]},
   {"name":"oldest in reversed column","steps":[{"goto":"/chat/c2"},{"expect":"Latest: trailer booked"},{"expect":"First note: kit list attached"}]},

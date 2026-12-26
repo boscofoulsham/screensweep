@@ -32,7 +32,7 @@
           const slot = document.getElementById('streak-slot');
           if (slot) slot.innerHTML = '<div class="card"><strong>Your streak: 5 days</strong></div>';
         });
-        later(900, () => {
+        later(600, () => {
           const slot = document.getElementById('streak-slot');
           if (slot) slot.innerHTML = '';
         });
@@ -95,6 +95,7 @@
       const name = savedName();
       app.innerHTML = `<div class="header">Settings</div>
         <div class="settings-body stack">
+          <p class="muted" style="margin-bottom: 14px">Account</p>
           <h2 data-testid="saved-name">${esc(name)}</h2>
           <p class="hint">Your name is shown to friends you invite.</p>
           <div><label for="name">Display name</label><input id="name" type="text" value="${esc(name)}" /></div>
@@ -107,8 +108,8 @@
         if (FIXED) {
           localStorage.setItem('pebble-name', value);
         } else {
-          // BUG (revert): a stale server response overwrites the new name a second later.
-          later(1000, () => {
+          // BUG (revert): a stale server response overwrites the new name 800 ms later.
+          later(800, () => {
             const h = document.querySelector('[data-testid="saved-name"]');
             if (h) h.textContent = savedName();
           });

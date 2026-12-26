@@ -20,6 +20,9 @@
   /* An inverted chat list, the way React Native Web draws FlatList inverted. */
   .chat { height: 160px; overflow-y: auto; transform: scaleY(-1); }
   .chat > div { transform: scaleY(-1); padding: 4px 0; }
+  /* Moved by code with scrollTop (a wheel picker), and a side slide drawn at 80%. */
+  .wheel { height: 50px; overflow: hidden; }
+  .side { transform: scale(0.8); }
   .rev { height: 120px; overflow-y: auto; display: flex; flex-direction: column-reverse; }
 </style></head>
 <body>
@@ -39,9 +42,12 @@
   </div></div>
   <div class="chat"></div>
   <div class="rev"><div>Oldest note</div><div>Note 2</div><div>Note 3</div><div>Note 4</div><div>Note 5</div><div>Newest note</div></div>
+  <div class="wheel" id="wheel"><div>07:00 outing</div><div>08:00 outing</div><div>09:00 outing</div><div>10:00 outing</div></div>
+  <div class="side"><button>Open the next slide</button></div>
   <p>Last line of the page.</p>
   <script>
-    document.getElementById('gv').scrollLeft = 0;
+    document.getElementById('gv').scrollLeft = 60;
+    document.getElementById('wheel').scrollTop = 33;
     const chat = document.querySelector('.chat');
     chat.innerHTML = Array.from({ length: 30 }, (_, i) => `<div>Message ${30 - i}: plans for the rowing club on the river</div>`).join('');
   </script>

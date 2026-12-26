@@ -1,4 +1,4 @@
-{"routes":["/","/history","/cards","/settings","/booking"],
+{"stepTimeout": 10000, "expectTimeout": 5000, "routes":["/","/history","/cards","/settings","/booking"],
  "flows":[
   {"name":"restored history","steps":[{"goto":"/history"},{"expect":"January swim 1: 22 lengths"},{"expect":"May swim 3: 26 lengths"},{"expect":"June swim 5: 30 lengths"}]},
   {"name":"collapsing header","steps":[{"goto":"/"},{"expect":"Good morning, Ash"},{"expect":"Pool session 18"}]},

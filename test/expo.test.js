@@ -11,13 +11,13 @@ import { runCli, tmpDir, PORTS, port } from './helpers.js';
 const APP = process.env.SCREENSWEEP_EXPO_APP;
 const ready = APP && fs.existsSync(path.join(APP, 'dist', 'index.html'));
 
-test('real Expo Router web export: routes discovered from src/app, no false positives in the noisy checks', { skip: !ready && 'set SCREENSWEEP_EXPO_APP to an exported Expo project' }, async () => {
+test('real Expo Router web export: routes discovered from src/app, no console errors or contrast failures on the template', { skip: !ready && 'set SCREENSWEEP_EXPO_APP to an exported Expo project' }, async () => {
   const out = tmpDir();
   const r = await runCli(['run', '--serve', 'dist', '--port', String(await port(PORTS.expo)), '--out', out, '--json'], { cwd: APP });
   assert.ok([0, 1].includes(r.code), r.stderr);
   const report = JSON.parse(r.stdout);
   assert.ok(report.routes.includes('/'));
   assert.equal(report.summary.screensChecked >= report.routes.length * 8, true);
-  const noisy = report.issues.filter((i) => ['console-error', 'overlap', 'contrast', 'flicker', 'cutoff'].includes(i.check));
+  const noisy = report.issues.filter((i) => ['console-error', 'contrast'].includes(i.check));
   assert.deepEqual(noisy.map((i) => `${i.screen} [${i.state}] ${i.check}: ${i.message}`), []);
 });

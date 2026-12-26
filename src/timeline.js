@@ -32,7 +32,10 @@ export function windowEntries(log, start) {
  * Analyse a window of the text timeline. The window is split wherever the URL changes: the same text on two
  * different screens (a list row and the detail page it opens) is not a flicker.
  * @param {{t:number, texts:string[], boxes?:number[][], url?:string}[]} entries
- * @param {{kind:'load'|'action'|'idle', ignore?:RegExp[], maxFlashMs?:number, revertAfterMs?:number, end?:number, feedback?:string[], prior?:Set<string>}} opts
+ * `where` maps a text to the selector of the block that showed it (from the page). Each note gets that selector and
+ * `rect`: the union of the on-screen boxes its texts had in the window (viewport px), and `span`: from when to when
+ * the text in question was showing.
+ * @param {{kind:'load'|'action'|'idle', ignore?:RegExp[], maxFlashMs?:number, revertAfterMs?:number, end?:number, feedback?:string[], prior?:Set<string>, where?:Object<string,string>, start?:number}} opts
  */
 export function analyseFlicker(entries, opts = {}) {
   const segments = [];
@@ -46,7 +49,7 @@ export function analyseFlicker(entries, opts = {}) {
     // After a navigation the new screen is loading: judged like a page load.
     const kind = i === 0 ? opts.kind : 'load';
     const end = i === segments.length - 1 ? opts.end : segments[i + 1][0].t;
-    out.push(...analyseSegment(seg, { ...opts, kind, end, prior: i === 0 ? opts.prior : null }));
+    out.push(...analyseSegment(seg, { ...opts, kind, end, prior: i === 0 ? opts.prior : null, start: i === 0 ? opts.start : null }));
   });
   return out;
 }
@@ -57,7 +60,7 @@ function boxesOverlap(a, b) {
 
 const quote = (list, n = 40) => list.map((s) => `"${truncate(s, n)}"`).join(', ');
 
-function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000, end = null, feedback = [], revertAfterMs = 500, prior = null } = {}) {
+function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000, end = null, feedback = [], revertAfterMs = 500, prior = null, where = {}, start = null } = {}) {
   // `feedback`: the label of the control just tapped. Its own text changing and changing back
   // ("Copy" → "Copied!" → "Copy") is button feedback.
   const fb = new Set(feedback.map((f) => String(f).replace(/\s+/g, ' ').trim()).filter(Boolean));
@@ -78,9 +81,21 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
   for (const s of states) s.norm = new Set([...s.raw].map(normDigits));
   const notes = [];
   if (states.length < 3) return notes;
-  const t0 = states[0].t;
+  // Times in the sequence count from the start of the window (the action), not from the entry before it.
+  const t0 = Math.max(states[0].t, start ?? 0);
   const endT = end ?? states[states.length - 1].t;
   const tAt = (i) => (i < states.length ? states[i].t : endT);
+  const element = (strings) => {
+    let r = null;
+    for (const s of states) {
+      for (const x of strings) {
+        const b = s.on.has(x) && s.box.get(x);
+        if (!b) continue;
+        r = r ? [Math.min(r[0], b[0]), Math.min(r[1], b[1]), Math.max(r[2], b[0] + b[2]), Math.max(r[3], b[1] + b[3])] : [b[0], b[1], b[0] + b[2], b[1] + b[3]];
+      }
+    }
+    return { selector: strings.map((x) => where[x]).find((v) => typeof v === 'string') ?? null, rect: r && { x: r[0], y: r[1], w: r[2] - r[0], h: r[3] - r[1] } };
+  };
   // What was on screen of the involved strings, entry by entry, in ms from the start of the window.
   const sequence = (strings) => {
     const out = [];
@@ -141,6 +156,8 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
         text: `${b.join(' | ')} → ${a.join(' | ')}`,
         key: `revert|${key[1]}→${key[0]}`,
         sequence: sequence([...a, ...b]),
+        span: [tAt(g.b), tAt(g.c)],
+        ...element([...b, ...a]),
       });
       continue;
     }
@@ -151,6 +168,8 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
       // The same swap seen either way round is the same event.
       key: `flicker|${key.sort().join('↔')}`,
       sequence: sequence([...a, ...b]),
+      span: [tAt(g.b), tAt(g.c)],
+      ...element([...b, ...a]),
     });
   }
 
@@ -175,7 +194,7 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
       if ([...states[endIdx].raw].some((t) => !prev.has(t) && boxesOverlap(goneBox, states[endIdx].box.get(t)))) continue;
     }
     const k = `${startIdx}-${endIdx}`;
-    if (!flashes.has(k)) flashes.set(k, { raws: [], norms: [], dur });
+    if (!flashes.has(k)) flashes.set(k, { raws: [], norms: [], dur, span: [tAt(startIdx), tAt(endIdx)] });
     flashes.get(k).raws.push(raw);
     flashes.get(k).norms.push(str);
   }
@@ -186,6 +205,8 @@ function analyseSegment(entries, { kind = 'load', ignore = [], maxFlashMs = 1000
       text: truncate(f.raws.join(' | '), 80),
       key: `flash|${[...f.norms].sort().join('|')}`,
       sequence: sequence(f.raws),
+      span: f.span,
+      ...element(f.raws),
     });
   }
   return notes;

@@ -117,6 +117,13 @@ test('overflow: text moved by a transform between it and the clip, or hidden ent
   assert.equal(r.notes[0].key, 'clipped|#clip|whole');
 });
 
+test('overflow: a box that code has scrolled (a carousel moved by scrollLeft, a wheel picker) gives a note, not an issue', () => {
+  const t = text({ rects: [R(10, 0, 100, 20)], clipY: clip(R(10, 10, 200, 24), { flow: false, scrolled: 33 }) });
+  const { issues, notes } = checkOverflow(snap({ texts: [t] }));
+  assert.deepEqual(issues, []);
+  assert.match(notes[0].observed, /partly cut off by `#clip`.*code has scrolled `#clip` by 33px\.$/);
+});
+
 test('overflow: cut vertically in normal flow is high, a shaved edge is low, a line clamp is nothing, a moved box is a note', () => {
   const two = [R(10, 10, 100, 20), R(10, 30, 100, 20)];
   const fixedHeight = clip(R(10, 10, 200, 24));
@@ -190,6 +197,10 @@ test('tap-target: below 24px is medium (WCAG 2.5.8), below 44px low, with the do
   }
   assert.equal(checkTapTargets(snap({ interactives: [control({ rect: R(0, 0, 13, 13), uaControl: true })] }))[0].severity, 'low', 'browser-drawn controls are a WCAG exception');
   assert.equal(checkTapTargets(snap({ interactives: [control({ rect: R(0, 0, 13, 13), labelRect: R(0, 0, 200, 48) })] })).length, 0, 'a label makes it bigger');
+  const scaled = (w, h) => checkTapTargets(snap({ interactives: [control({ rect: R(0, 0, 80, 35), layout: { w, h } })] })).length;
+  assert.equal(scaled(100, 44), 0, 'a slide drawn at 80% is judged at its layout size');
+  assert.equal(scaled(100, 40), 1);
+  assert.equal(checkTapTargets(snap({ interactives: [control({ rect: R(0, 0, 50, 50), layout: { w: 40, h: 40 } })] })).length, 0, 'enlarged: the size on the screen');
   const sw = checkTapTargets(snap({ interactives: [control({ rect: R(0, 0, 40, 20), rnwSwitch: true, name: 'Wi-Fi' })] }));
   assert.match(sw[0].message, /51×31px.*measured as the 51×31 iOS system switch/);
   const th = checkTapTargets(snap({ interactives: [control({ rect: R(0, 0, 300, 4), thumb: R(0, 0, 16, 16) })] }));

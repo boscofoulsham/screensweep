@@ -1,4 +1,4 @@
-{"routes":["/","/plan","/log","/stats"],
+{"stepTimeout": 10000, "expectTimeout": 5000, "routes":["/","/plan","/log","/stats"],
  "flows":[
   {"name":"week 1 chip","steps":[{"goto":"/plan"},{"expect":"Week 12: recovery"},{"tap":"Week 1"},{"expect":"Week 1: base building"},{"tap":"Week 11"},{"expect":"Week 11: race week"}]},
   {"name":"more quick workouts","steps":[{"goto":"/"},{"expect":{"text":"Long walk","visible":false}},{"tap":{"label":"More quick workouts"}},{"expect":"Long walk"}]},

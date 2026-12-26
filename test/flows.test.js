@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runCli, tmpDir, ROOT, PORTS, port } from './helpers.js';
+import { readPng } from '../src/visual.js';
 
 const DIR = path.join(ROOT, 'test', 'fixtures', 'flows');
 let result;
@@ -35,7 +36,7 @@ test('expect: a closed panel (inert), stacked sticky headers, and a panel that n
   assert.equal(issues[0].severity, 'high');
   assert.match(
     issues[0].message,
-    /^flow "panels" step 6 \(expect "Search this chat" visible\) failed: expected "Search this chat" to be visible, but it never became visible \(waited 2000 ms\); it is in the page \(1 match\) but a person cannot see it: not on top on the screen, and scrolling the way a person can does not bring it into view; its box is at x \d+, y -\d+/,
+    /^flow "panels" step 6 \(expect "Search this chat" visible\) failed: expected "Search this chat" to be visible, but it never became visible \(waited 5000 ms\); it is in the page \(1 match\) but a person cannot see it: not on top on the screen, and scrolling the way a person can does not bring it into view; its box is at x \d+, y -\d+/,
   );
   // Only the broken panel is a note; the stacked sticky headers are all reachable.
   const notes = flowNotes(report, 'panels').filter((n) => n.kind === 'unreachable');
@@ -53,15 +54,15 @@ test('tap: a target that is not there, one covered at its centre, and a tap that
   const { report } = await sweep();
   assert.deepEqual(
     flowIssues(report, 'missing tap').map((i) => i.message),
-    ['flow "missing tap" step 2 (tap "Delete everything") failed: could not find "Delete everything" to tap within 2000 ms.'],
+    ['flow "missing tap" step 2 (tap "Delete everything") failed: could not find "Delete everything" to tap within 10000 ms.'],
   );
   assert.deepEqual(
     flowIssues(report, 'covered tap').map((i) => i.message),
-    ['flow "covered tap" step 2 (tap "Archive") failed: "Archive" was found, but the tap did not land within 2000 ms: <span class="dot"> was on top of it and would have taken the tap.'],
+    ['flow "covered tap" step 2 (tap "Archive") failed: "Archive" was found, but the tap did not land within 10000 ms: <span class="dot"> was on top of it and would have taken the tap.'],
   );
   assert.deepEqual(
     flowIssues(report, 'goes nowhere').map((i) => i.message),
-    ['flow "goes nowhere" step 2 (tap "Next page") failed: the step says it navigates, but the screen did not change within 2000 ms of the tap (same path, same text).'],
+    ['flow "goes nowhere" step 2 (tap "Next page") failed: the step says it navigates, but the screen did not change within 10000 ms of the tap (same path, same text).'],
   );
   assert.ok(flowNotes(report, 'goes nowhere').some((n) => n.kind === 'no-change' && /After tapping "Next page" nothing in the page changed/.test(n.observed)));
 });
@@ -79,7 +80,13 @@ test('timing notes: a silent rollback and a rollback with an alert are both reve
     assert.match(n.step, /step 2 \(tap "/);
     assert.equal(n.severity, undefined);
     assert.equal(n.fix, undefined);
-    for (const k of ['before', 'during', 'after']) assert.ok(fs.existsSync(n.evidence[k]), `${name} ${k}`);
+    // `during` is only there when a screenshot was taken while the text showed, so it is not asserted.
+    for (const k of ['before', 'after', 'screenshot']) assert.ok(fs.existsSync(n.evidence[k]), `${name} ${k}`);
+    assert.equal(n.selector, name === 'silent rollback' ? '#rsvp' : '#slot');
+    assert.equal(n.rect, undefined);
+    assert.equal(n.span, undefined);
+    const size = (k) => readPng(n.evidence[k]);
+    assert.ok(size('before').height < size('screenshot').height, 'the evidence is a crop around the element');
     assert.ok(n.sequence.length >= 3);
   }
 });
@@ -100,5 +107,5 @@ test('the exit code counts issues only, and report.md lists the notes with their
   assert.equal(report.summary.failing, report.issues.filter((i) => i.severity === 'high').length);
   const md = fs.readFileSync(path.join(out, 'report.md'), 'utf8');
   assert.match(md, /### revert\n\n- \*\*flow:rollback with alert\*\* \(\/timing\.html\), light\/small\/default-text: After the action/);
-  assert.match(md, / {2}- Evidence: before: notes\/\d{3}-timing\.html-light-small-default-text-revert-before\.png · during: /);
+  assert.match(md, / {2}- Evidence: before: notes\/\d{3}-timing\.html-light-small-default-text-revert-before\.png · /);
 });

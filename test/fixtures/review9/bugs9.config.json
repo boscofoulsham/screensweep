@@ -1,4 +1,4 @@
-{
+{"stepTimeout": 10000, "expectTimeout": 5000, 
  "routes": [
   "/",
   "/profile",

@@ -22,6 +22,7 @@ export function timelineInit(opts) {
     lastSig: null,
     lastMutation: Date.now(),
     pending: false,
+    where: {}, // text -> selector of the block that last showed it, for the notes
   };
   Object.defineProperty(window, '__ss', { value: ss, enumerable: false });
 
@@ -225,6 +226,40 @@ export function timelineInit(opts) {
     }
     return where;
   };
+  const quoteAttr = (v) => `"${String(v).replace(/["\\]/g, '\\$&').replace(/\n/g, ' ')}"`;
+  /** A CSS selector for messages, anchored on a testID, a unique id or a unique aria-label within five levels. */
+  lib.selectorFor = (el) => {
+    const body = document.body;
+    const de = document.documentElement;
+    const parts = [];
+    for (let cur = el; cur && cur.nodeType === 1 && cur !== body && cur !== de && parts.length < 5; cur = cur.parentElement) {
+      const tid = cur.getAttribute('data-testid');
+      if (tid) {
+        parts.unshift(`[data-testid=${quoteAttr(tid)}]`);
+        break;
+      }
+      if (cur.id && document.querySelectorAll(`#${CSS.escape(cur.id)}`).length === 1) {
+        parts.unshift(`#${CSS.escape(cur.id)}`);
+        break;
+      }
+      const label = cur.getAttribute('aria-label');
+      if (label && label.length <= 80) {
+        const tag = cur.tagName.toLowerCase();
+        if ([...document.getElementsByTagName(tag)].filter((e) => e.getAttribute('aria-label') === label).length === 1) {
+          parts.unshift(`${tag}[aria-label=${quoteAttr(label)}]`);
+          break;
+        }
+      }
+      let part = cur.tagName.toLowerCase();
+      const parent = cur.parentElement;
+      if (parent) {
+        const same = [...parent.children].filter((c) => c.tagName === cur.tagName);
+        if (same.length > 1) part += `:nth-of-type(${same.indexOf(cur) + 1})`;
+      }
+      parts.unshift(part);
+    }
+    return parts.join(' > ') || el.tagName.toLowerCase();
+  };
   /** Inside content hidden from people on purpose: inert, the hidden attribute or aria-hidden="true". */
   lib.hiddenSubtree = (el) => Boolean(el.closest('[inert],[hidden],[aria-hidden="true"]'));
 
@@ -284,6 +319,13 @@ export function timelineInit(opts) {
   function texts() {
     return collect().texts;
   }
+  const selectors = new WeakMap();
+  let known = 0;
+  function remember(seg, block) {
+    if (!(seg in ss.where) && ++known > 3000) return;
+    if (!selectors.has(block)) selectors.set(block, lib.selectorFor(block));
+    ss.where[seg] = selectors.get(block);
+  }
   function collect() {
     const out = [];
     const boxes = [];
@@ -339,6 +381,7 @@ export function timelineInit(opts) {
           const r = block.getBoundingClientRect();
           box = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
         }
+        remember(seg, block);
         out.push(seg);
         boxes.push(box);
       }
@@ -688,11 +731,16 @@ export function collectSnapshot() {
       const s = style(a);
       if (s[k] !== 'visible') {
         const pb = paddingBox(a);
+        const scroll = /(auto|scroll)/.test(s[k]);
+        // A box that hides its overflow and has been scrolled by code (a carousel moved by scrollLeft): moved content.
+        const by = Math.round(axis === 'x' ? a.scrollLeft : a.scrollTop);
+        const scrolled = !scroll && by !== 0 ? by : 0;
         return {
           el: idOf(a),
           box: pb,
-          scroll: /(auto|scroll)/.test(s[k]),
-          flow,
+          scroll,
+          scrolled,
+          flow: flow && !scrolled,
           tiny: pb.w <= 1 || pb.h <= 1,
           ellipsis: s.textOverflow === 'ellipsis',
           moved,
@@ -935,6 +983,7 @@ export function collectSnapshot() {
     interactives.push({
       el: idOf(el),
       rect,
+      layout: el.offsetWidth ? { w: el.offsetWidth, h: el.offsetHeight } : null,
       clippedAway: !vb,
       sideOff: rect.x >= vw || rect.x + rect.w <= 0,
       tag: el.tagName.toLowerCase(),
@@ -1194,37 +1243,6 @@ export function collectSnapshot() {
   ss.measured = { texts: textEls.map((e) => [e, sig(e)]), controls: controlEls.map((e) => [e, sig(e)]) };
 
   // ---- element descriptions, for messages and selectors ----
-  const quoteAttr = (v) => `"${String(v).replace(/["\\]/g, '\\$&').replace(/\n/g, ' ')}"`;
-  const selectorFor = (el) => {
-    const parts = [];
-    for (let cur = el; cur && cur.nodeType === 1 && cur !== body && cur !== de && parts.length < 5; cur = cur.parentElement) {
-      const tid = cur.getAttribute('data-testid');
-      if (tid) {
-        parts.unshift(`[data-testid=${quoteAttr(tid)}]`);
-        break;
-      }
-      if (cur.id && document.querySelectorAll(`#${CSS.escape(cur.id)}`).length === 1) {
-        parts.unshift(`#${CSS.escape(cur.id)}`);
-        break;
-      }
-      const label = cur.getAttribute('aria-label');
-      if (label && label.length <= 80) {
-        const tag = cur.tagName.toLowerCase();
-        if ([...document.getElementsByTagName(tag)].filter((e) => e.getAttribute('aria-label') === label).length === 1) {
-          parts.unshift(`${tag}[aria-label=${quoteAttr(label)}]`);
-          break;
-        }
-      }
-      let part = cur.tagName.toLowerCase();
-      const parent = cur.parentElement;
-      if (parent) {
-        const same = [...parent.children].filter((c) => c.tagName === cur.tagName);
-        if (same.length > 1) part += `:nth-of-type(${same.indexOf(cur) + 1})`;
-      }
-      parts.unshift(part);
-    }
-    return parts.join(' > ') || el.tagName.toLowerCase();
-  };
   const roleOf = (el) => {
     const r = el.getAttribute('role');
     if (r) return r;
@@ -1237,7 +1255,7 @@ export function collectSnapshot() {
     return null;
   };
   const info = elements.map((el) => ({
-    selector: selectorFor(el),
+    selector: lib.selectorFor(el),
     tag: el.tagName.toLowerCase(),
     testID: el.getAttribute('data-testid') || null,
     text: (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80),
@@ -1289,7 +1307,7 @@ export function remeasure() {
 /**
  * For `expect`: of the elements matching a target, how many a person can see (window.__ss.lib.seeable is 'now'
  * or 'scroll'), and how many were matched at all. Matches inside the control the flow tapped last do not count
- * when that control already showed the text before the tap (`tapped` is true then).
+ * when that control already showed the text before the tap (`tapped` is true then). `at`: the first one seen.
  */
 export function matchState(els, tapped) {
   const lib = window.__ss && window.__ss.lib;
@@ -1297,6 +1315,7 @@ export function matchState(els, tapped) {
   let shown = 0;
   let inside = 0;
   let why = null;
+  let at = null;
   for (const e of els) {
     const s = lib ? lib.seeable(e) : 'now';
     if (s !== 'now' && s !== 'scroll') {
@@ -1304,9 +1323,15 @@ export function matchState(els, tapped) {
       continue;
     }
     if (c && (c === e || c.contains(e))) inside++;
-    else shown++;
+    else {
+      shown++;
+      if (!at && lib) {
+        const r = e.getBoundingClientRect();
+        at = { selector: lib.selectorFor(e), rect: { x: r.left, y: r.top, w: r.width, h: r.height } };
+      }
+    }
   }
-  return { shown, inside, present: els.length, why };
+  return { shown, inside, present: els.length, why, at };
 }
 
 /**
@@ -1338,12 +1363,17 @@ export function rememberTap(el) {
     const t = norm(d.innerText);
     if (t) texts.push(t);
   }
-  return { texts: texts.filter(Boolean), native: /^(INPUT|SELECT|TEXTAREA|LABEL)$/.test(control.tagName) || Boolean(control.querySelector('input,select,textarea')) };
+  const r = control.getBoundingClientRect();
+  const at = window.__ss && window.__ss.lib ? { selector: window.__ss.lib.selectorFor(control), rect: { x: r.left, y: r.top, w: r.width, h: r.height } } : null;
+  return { at, texts: texts.filter(Boolean), native: /^(INPUT|SELECT|TEXTAREA|LABEL)$/.test(control.tagName) || Boolean(control.querySelector('input,select,textarea')) };
 }
 
 /** Small readers used by the driver. */
 export function readTimeline() {
-  return window.__ss ? { docId: window.__ss.docId, log: window.__ss.log } : { docId: null, log: [] };
+  return window.__ss ? { docId: window.__ss.docId, log: window.__ss.log, where: window.__ss.where } : { docId: null, log: [], where: {} };
+}
+export function readChanges() {
+  return window.__ss ? `${window.__ss.docId}:${window.__ss.log.length}` : null;
 }
 export function readIdentity() {
   const id = window.__ss && window.__ss.identity ? window.__ss.identity() : { texts: [], onScreen: null, layout: null };

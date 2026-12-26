@@ -88,7 +88,7 @@ html.fixed .stats { min-width: 0; flex-wrap: wrap; }
   background: var(--card); border-bottom: 1px solid var(--border);
   font-size: 18px; font-weight: 700;
 }
-/* BUG (cutoff): content starts under the fixed header. */
+/* BUG (unreachable): content starts under the fixed header. */
 .settings-body { margin-top: -8px; }
 html.fixed .settings-body { margin-top: 56px; }
 /* BUG (contrast, dark mode only): a hard-coded dark grey hint. */

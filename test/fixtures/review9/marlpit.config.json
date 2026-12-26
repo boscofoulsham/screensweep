@@ -1,4 +1,4 @@
-{"routes":["/","/plants","/basket"],
+{"stepTimeout": 10000, "expectTimeout": 5000, "routes":["/","/plants","/basket"],
  "flows":[
   {"name":"gift ideas next","steps":[{"goto":"/"},{"expect":"Gift card £20"},{"expect":{"text":"Plant journal","visible":false}},{"tap":"Next gift ideas"},{"tap":"Next gift ideas"},{"expect":"Plant journal"}]},
   {"name":"bestsellers next","steps":[{"goto":"/"},{"expect":{"text":"Jade plant","visible":false}},{"tap":{"label":"Next bestsellers"}},{"tap":{"label":"Next bestsellers"}},{"expect":"Jade plant"}]},

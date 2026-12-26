@@ -4,7 +4,7 @@
 //   https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-setFontSizes
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
-import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, remeasure, readTimeline, readIdentity, fontsReady, tapCandidates, matchState, rememberTap, readStep } from '../inpage.js';
+import { timelineInit, textScaleInit, domQuietFor, busyState, collectSnapshot, remeasure, readTimeline, readIdentity, fontsReady, tapCandidates, matchState, rememberTap, readStep, readChanges } from '../inpage.js';
 import { UsageError, sleep } from '../util.js';
 
 const CHROME_CANDIDATES = [
@@ -216,6 +216,11 @@ export class WebDriver {
     return page.evaluate(readTimeline);
   }
 
+  /** How many times the text on the screen has changed in this document (null while it cannot be read). */
+  async textChanges(page) {
+    return page.evaluate(readChanges).catch(() => null);
+  }
+
   async identityParts(page) {
     return page.evaluate(readIdentity);
   }
@@ -323,6 +328,7 @@ export class WebDriver {
     page.__ss.lastTappedBefore = r.texts;
     page.__ss.lastTappedText = r.texts[0] || '';
     page.__ss.lastTappedNative = r.native;
+    page.__ss.lastTappedAt = r.at ?? null;
     await handle.tap({ timeout: Math.max(1, timeout) });
   }
 
@@ -331,6 +337,7 @@ export class WebDriver {
    * (window.__ss.lib.seeable is 'now' or 'scroll'; README "What visible means"). Text inside the control the
    * flow last tapped does not count when that control already showed the text before the tap; `onlyTapped` says
    * that was the only place it was. `present`: matches in the page at all, seen or not.
+   * `at`: selector and box of the first one seen.
    */
   async visibility(page, target) {
     let sets = this.candidates(page, target);
@@ -342,6 +349,7 @@ export class WebDriver {
     let inside = 0;
     let present = 0;
     let why = null;
+    let at = null;
     for (const set of sets) {
       try {
         const r = await set.evaluateAll(matchState, tapped);
@@ -349,12 +357,13 @@ export class WebDriver {
         inside += r.inside;
         present += r.present;
         why = why || r.why;
+        at = at || r.at;
       } catch (e) {
         if (!STALE.test(e.message)) throw e;
       }
       if (shown) break;
     }
-    return { visible: shown > 0, onlyTapped: shown === 0 && inside > 0, present, why };
+    return { visible: shown > 0, onlyTapped: shown === 0 && inside > 0, present, why, at };
   }
 
   async isVisible(page, target) {

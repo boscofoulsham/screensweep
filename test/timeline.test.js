@@ -162,3 +162,14 @@ test('a swap seen as A→B→A or as B→A→B has the same key, so replaying a 
   const ba = analyseFlicker([T(0, '4 unread'), T(100, '5 unread'), T(325, '4 unread')], { kind: 'load' });
   assert.equal(ab[0].key, ba[0].key);
 });
+
+test('each note names the element, where its text was on the screen and when; times count from the action', () => {
+  const E = (t, text, box) => ({ t, texts: [text], boxes: [box], vw: 375, vh: 667 });
+  const entries = [E(1000, '12 going', [16, 100, 80, 20]), E(5040, '13 going', [16, 100, 90, 20]), E(5940, '12 going', [16, 100, 80, 20])];
+  const [n] = analyseFlicker(entries, { kind: 'action', start: 5000, end: 7000, where: { '12 going': '#rsvp', '13 going': '#rsvp' } });
+  assert.equal(n.kind, 'revert');
+  assert.equal(n.selector, '#rsvp');
+  assert.deepEqual(n.rect, { x: 16, y: 100, w: 90, h: 20 });
+  assert.deepEqual(n.span, [5040, 5940]);
+  assert.deepEqual(n.sequence.map((s) => s.ms), [0, 40, 940]);
+});

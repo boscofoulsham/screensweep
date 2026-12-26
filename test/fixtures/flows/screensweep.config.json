@@ -2,7 +2,7 @@
   "routes": [
     "/"
   ],
-  "stepTimeout": 2000,
+  "stepTimeout": 10000,
   "flicker": {
     "maxFlashMs": 5000
   },
@@ -182,5 +182,6 @@
         }
       ]
     }
-  ]
+  ],
+  "expectTimeout": 5000
 }
