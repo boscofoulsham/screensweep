@@ -23,6 +23,10 @@
   /* Moved by code with scrollTop (a wheel picker), and a side slide drawn at 80%. */
   .wheel { height: 50px; overflow: hidden; }
   .side { transform: scale(0.8); }
+  .shell { position: relative; height: 120px; margin-top: 8px; }
+  .feed { position: absolute; inset: 0; overflow-y: auto; padding-bottom: 60px; }
+  .player { position: absolute; left: 0; right: 0; bottom: 0; height: 50px; background: #5a35b8; color: #fff; padding: 14px; }
+  .open { position: absolute; inset: 0; background: linear-gradient(#3a2380, #130b2e); }
   .rev { height: 120px; overflow-y: auto; display: flex; flex-direction: column-reverse; }
 </style></head>
 <body>
@@ -46,6 +50,9 @@
   <div class="side"><button>Open the next slide</button></div>
   <pre style="overflow-x: auto; background: #f3f3f3; padding: 12px; margin: 0"><code style="display: block">curl https://api.example.com/v1/walks?day=today --header "Accept: application/json"</code></pre>
   <a class="sr" href="#end">Skip to content</a>
+  <!-- A player bar over the end of a list that scrolls clear of it, and a panel with a gradient over a line of text. -->
+  <div class="shell"><div class="feed"><p>Mudlarks at low water</p><p>Night fishing</p><p>Fog signals</p><p>Canal winter</p><p>The last sail loft</p></div><div class="player">Now playing</div></div>
+  <div class="shell"><p>Behind the open player</p><div class="open"></div></div>
   <p>Last line of the page.</p>
   <script>
     document.getElementById('gv').scrollLeft = 60;

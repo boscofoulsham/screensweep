@@ -168,3 +168,10 @@ test('flicker: an empty state shown before the data is noted, a text that says i
   assert.equal(notes.length, 1, notes.map((n) => n.observed).join('\n'));
   assert.match(notes[0].observed, /^"No messages yet" appeared for \d+ ms and then disappeared while the screen loaded\.$/);
 });
+
+test('type fills a see-through field; a label is matched as a whole name; a counter is not a flicker', async () => {
+  const { report } = await sweep();
+  assert.deepEqual(flowIssues(report, 'see-through field'), []);
+  assert.deepEqual(flowIssues(report, 'whole names'), [], '"Play", not "Open player"');
+  assert.deepEqual(flowNotes(report, 'whole names').filter((n) => n.kind === 'flicker'), []);
+});

@@ -276,18 +276,22 @@ export class WebDriver {
 
   /**
    * The Playwright locators a target can match, in order of preference: testID, role (+ name), label,
-   * placeholder, selector, a field name (label, placeholder or testID), then text: exact text first, then the
+   * placeholder, selector, a field name (label, placeholder or testID), then text: exact names and text first, then the
    * target's `match` (default: whole words, case-sensitive; "substring": anywhere, any case; "exact": only the
    * first set).
    */
   candidates(page, target) {
     const sets = [];
     if (target.testID) sets.push(page.getByTestId(target.testID));
-    if (target.role) sets.push(page.getByRole(target.role, target.name ? { name: target.name, exact: target.exact ?? false } : {}));
-    if (target.label) sets.push(page.getByLabel(target.label, { exact: target.exact ?? false }));
-    if (target.placeholder) sets.push(page.getByPlaceholder(target.placeholder, { exact: target.exact ?? false }));
+    // The whole name first, then names that contain it as whole words: "Play" is never "Open player".
+    const names = (v) => (target.exact ? [v] : [v, wordRegExp(v)]);
+    if (target.role && !target.name) sets.push(page.getByRole(target.role));
+    if (target.role && target.name) for (const name of names(target.name)) sets.push(page.getByRole(target.role, { name, exact: true }));
+    if (target.label) for (const v of names(target.label)) sets.push(page.getByLabel(v, { exact: true }));
+    if (target.placeholder) for (const v of names(target.placeholder)) sets.push(page.getByPlaceholder(v, { exact: true }));
     if (target.selector) sets.push(page.locator(target.selector));
-    if (target.field) sets.push(page.getByLabel(target.field), page.getByPlaceholder(target.field), page.getByTestId(target.field));
+    if (target.field) for (const v of names(target.field)) sets.push(page.getByLabel(v, { exact: true }), page.getByPlaceholder(v, { exact: true }));
+    if (target.field) sets.push(page.getByTestId(target.field));
     if (target.text) {
       const mode = target.match || 'word';
       sets.push(page.getByText(target.text, { exact: true }));
@@ -327,7 +331,7 @@ export class WebDriver {
       // The sets overlap (an exact match is also a word match), so the largest one counts.
       if (ranked.length > present) {
         present = ranked.length;
-        hidden = ranked.filter((r) => r.state === 'hidden').length;
+        hidden = ranked.filter((r) => r.state === 'closed').length;
       }
       let best = null;
       for (const r of ranked) {

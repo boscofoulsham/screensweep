@@ -363,6 +363,39 @@
           "expect": "Rota for March"
         }
       ]
+    },
+    {
+      "name": "see-through field",
+      "steps": [
+        {
+          "goto": "/shown.html"
+        },
+        {
+          "type": {
+            "target": "Pin",
+            "text": "402"
+          }
+        },
+        {
+          "expect": "Typed 402"
+        }
+      ]
+    },
+    {
+      "name": "whole names",
+      "steps": [
+        {
+          "goto": "/shown.html"
+        },
+        {
+          "tap": {
+            "label": "Play"
+          }
+        },
+        {
+          "expect": "112 plays"
+        }
+      ]
     }
   ],
   "expectTimeout": 5000

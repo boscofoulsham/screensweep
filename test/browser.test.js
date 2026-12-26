@@ -59,6 +59,7 @@ test('no exact check fires on intended patterns: inverted and reversed lists, ca
   assert.ok(clipped.some((n) => /Featured walk/.test(n.text)), 'carousel slides');
   assert.ok(clipped.some((n) => /Week 1: 12 km/.test(n.text) && /transform matrix/.test(n.observed)), 'the other tab page, with its transform');
   assert.ok(!notes.some((n) => /Message \d+: plans|Oldest note/.test(n.text ?? '')), 'nothing about the inverted or reversed lists');
+  assert.deepEqual(notes.filter((n) => n.kind === 'covered' || n.kind === 'background').map((n) => n.observed), [], 'a bar the list scrolls clear of, text behind a panel with a gradient');
   assert.ok(!notes.some((n) => /Skip to content/.test(n.text ?? '')), 'nothing about the visually hidden skip link');
 });
 

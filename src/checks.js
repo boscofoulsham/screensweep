@@ -425,7 +425,8 @@ export function checkContrast(snap, { png = null, scale = 1 } = {}) {
       return contrastRatio(fg, bg);
     };
     if (t.unknowable || !sample || !sample.uniform || dist(sample.bg, painted.bg) > 16) {
-      if (coveredEls.has(t.el)) continue;
+      // Under a picture or a gradient the text may not show at all: nothing to say about its colours.
+      if (coveredEls.has(t.el) || t.overlaid) continue;
       let observed;
       if (!sample) {
         // Off the picture (parked below the screen): nobody sees it now.

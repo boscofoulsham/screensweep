@@ -17,7 +17,8 @@ import { truncate } from './util.js';
 export const EMPTY_STATE = /^(no|nothing|none)\b(?!\.)|^(you have|there are|there is) no\b|\b(is|are) empty\b|^empty\b/i;
 const EMPTY_MIN_MS = 100; // shorter than this, nobody can read it
 
-export const normDigits = (s) => s.replace(/\d/g, '#');
+/** Numbers as '#', however many digits: a counter going from 9 to 10 to 438 shows the same text. */
+export const normDigits = (s) => s.replace(/\d+(?:[.,:]\d+)*/g, '#');
 
 export function compileIgnore(patterns = []) {
   return patterns.map((p) => new RegExp(p, 'i'));

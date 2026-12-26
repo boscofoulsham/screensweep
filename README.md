@@ -156,7 +156,7 @@ WCAG AA: 4.5:1, or 3:1 for text of at least 24 px, or 18.66 px bold.
 - **Settled screens only.** A screen that had not settled within `settle.timeout` is not checked, and the report says so under Messages.
 - **Colours** come from the styles: the text colour and every background and opacity around it, composited.
 - **The screenshot must confirm the background,** or it is not an issue. It is read behind the words, leaving out words with an emoji or a symbol like © (they are drawn in their own colours): the most common colour there must be at least 70% of what is there and within 16 (RGB distance) of the styles' colour.
-- **Otherwise it is at most a `background` note:** when the screenshot shows something else there (a photo, a layer, a gradient), when the styles include a background image, gradient, filter, blend mode, text shadow or text outline, and when there are too few pixels to read.
+- **Otherwise it is at most a `background` note:** when the screenshot shows something else there (a photo, a layer, a gradient), when the styles include a background image, gradient, filter, blend mode, text shadow or text outline, and when there are too few pixels to read. Text behind a picture or a gradient gets neither.
 - **Severity:** high below 1.5:1, medium below 3:1, low above that and for text of one or two characters.
 - **Left out:** disabled controls, icon glyphs and emoji on their own, screen-reader-only text, rotated text, text under 10% opacity, and text with something drawn over the middle of its first line.
 - One issue per colour pair and screen.
@@ -190,7 +190,7 @@ Each note says what was observed, on which screen and state, at which step (the 
 | `clipped` | Text hidden, entirely or in part, by a container that hides its overflow, in a way `overflow` does not count: the note names the transform, position or scroll offset between them |
 | `unreachable` | Text or a control that is rendered but not [visible](#what-visible-means), and not inside `inert`, `hidden` or `aria-hidden="true"`, visually hidden, or behind an open dialog or large layer. When a live region (a toast, a banner) is what covers it, the note names it. Left out when one scroll brings it back: the page and its scroll views are scrolled by 60% of the screen, down and then up, and anything that moves by itself within a few frames (a header that hides on the way down) is not noted. At most 250 items per screen are tried; the report says when there were more |
 | `sticky` | A `position: sticky` element with text entirely outside its scroll view, past the edge it sticks to |
-| `covered` | Something painted over part of a text's letters. Pinned bars, live regions and layers over half the screen are not counted |
+| `covered` | Something painted over part of a text's letters. What scrolling would move apart (a pinned bar, a player or button outside the text's scroll view), live regions and layers over half the screen are not counted |
 | `sideways` | The page scrolls sideways because of something placed by a transform or a position |
 | `background` | Contrast that cannot be measured exactly and falls short of WCAG AA against at least one colour in the screenshot. No ratio is given when the pixels could not be read or a filter or blend mode changes the text's own colour |
 | `loop` | In a flow, after a tap or a failed step, the same path and text as earlier in the flow, with another path in between |
@@ -209,7 +209,7 @@ Flows go in `screensweep.config.json` (see [Configuration](#configuration)). A f
 | --- | --- |
 | `{"goto": "/route"}` | Open a route |
 | `{"tap": "Save"}` | Tap the element with that text |
-| `{"tap": {"testID": "send"}}` | Other targets, for `tap`, `type` and `expect`: `{"role": "button", "name": "Send"}`, `{"label": "…"}`, `{"placeholder": "…"}`, `{"selector": "css"}`. React Native's `testID` is `data-testid` on the web |
+| `{"tap": {"testID": "send"}}` | Other targets, for `tap`, `type` and `expect`: `{"role": "button", "name": "Send"}`, `{"label": "…"}`, `{"placeholder": "…"}`, `{"selector": "css"}`. React Native's `testID` is `data-testid` on the web. A name, label or placeholder matches whole, or else as whole words in a longer one |
 | `{"tap": "Next", "navigates": true}` | Fails if the path, the document and the screen's text are all still the same `stepTimeout` after the tap |
 | `{"type": {"target": "Display name", "text": "Sam"}}` | Fill a field found by label, placeholder or testID |
 | `{"wait": 500}` | Wait in ms |
@@ -240,9 +240,9 @@ The browser does the scrolling, so a list drawn upside down (`FlatList inverted`
 
 ### Taps and toasts
 
-A `tap` has one timeout, `stepTimeout` (3000 ms). Within it, screensweep looks for the target every 100 ms, then taps it once it is visible, enabled, has stopped moving and nothing is on top of it at its centre. If a re-render replaces the element before the tap is sent, it is looked for again.
+A `tap` has one timeout, `stepTimeout` (3000 ms). Within it, screensweep looks for the target every 100 ms, then taps it once it is visible (a form field may be see-through, as apps draw their own box under it), enabled, has stopped moving and nothing is on top of it at its centre. If a re-render replaces the element before the tap is sent, it is looked for again.
 
-Among the matches, exact text wins over a partial match, one on the screen over one that needs scrolling, one that takes taps over one with `pointer-events: none`, a control over plain text, then the first in the document. Matches inside `inert`, `hidden` or `aria-hidden="true"` are never tapped.
+Among the matches, an exact text or name wins over a partial match, one on the screen over one that needs scrolling, one that takes taps over one with `pointer-events: none`, a control over plain text, then the first in the document. Matches inside `inert`, `hidden` or `aria-hidden="true"` are never tapped.
 
 A tap that fails says one of:
 

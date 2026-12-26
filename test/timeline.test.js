@@ -57,7 +57,7 @@ test('windowEntries keeps the state just before the window', () => {
 test('screen identity ignores order and digits', () => {
   assert.equal(screenIdentity('/a', ['x', 'Updated 3s ago']), screenIdentity('/a', ['Updated 9s ago', 'x']));
   assert.notEqual(screenIdentity('/a', ['x']), screenIdentity('/b', ['x']));
-  assert.equal(normDigits('v1.2'), 'v#.#');
+  assert.equal(normDigits('v1.2, 438 of 1,204'), 'v#, # of #');
 });
 
 test('after an action, the old value coming back for good is a revert, phrased the right way round', () => {

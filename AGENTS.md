@@ -100,7 +100,7 @@ Note B: `/inbox`: *The sticky element "Recent searches" (top: 0px, transform mat
 
 ### covered
 
-**What it means.** On the screen, something is painted over part of the letters of a text (at the share of the tested points given). Pinned bars, toasts, open dialogs, sheets and drawers, and translucent backdrops are not counted.
+**What it means.** On the screen, something is painted over part of the letters of a text (at the share of the tested points given). Anything that scrolling would move apart (a pinned bar, a floating button over a list), toasts, open dialogs, sheets and drawers, and translucent backdrops are not counted.
 
 **How to judge.** A bug when two things collide by accident: a badge on top of a name that has grown, a price pill over a title at large text, an absolutely placed label over content. Intended when the overlap is designed (an avatar that deliberately overlaps a banner edge, an icon placed on an image). Check whether it happens in all states or only with large text or the small phone.
 
