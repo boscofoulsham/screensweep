@@ -516,7 +516,7 @@ export class Sweep {
 
         // A tap after which nothing in the page changed at all (no text, element or attribute) and that went nowhere.
         // Not when it opened a browser dialog, or when an error it threw or logged is already an issue.
-        if (step.kind === 'tap' && !opened.length && !events.length && (!failure || failure.navigates) && !page.__ss.tapped?.native && before.changes !== null && after.changes === before.changes && after.docId === before.docId && after.path === before.path) {
+        if (step.kind === 'tap' && !opened.length && !events.length && (!failure || failure.navigates) && !page.__ss.tapped?.unseen && before.changes !== null && after.changes === before.changes && after.docId === before.docId && after.path === before.path) {
           this.pending.push({
             notes: [{ kind: 'no-change', observed: `After tapping ${describeTarget(step.target)} nothing in the page changed: no text, element, attribute or inline style, and it did not navigate.`, text: targetText(step.target), ...(page.__ss.tapped?.at ?? {}), key: `no-change|${flow.name}|${i}` }],
             ctx: { screen: screenKey, path: after.path, state, step: stepName(i), shots: { before: prevShot, after: afterShot } },
@@ -625,8 +625,9 @@ export class Sweep {
       }
       const late = /Timeout/.test(e.message);
       if (loc || !late) throw new FlowError(`${what}${late ? `, waited ${timeout} ms` : ''}: ${playwrightReason(e)}`, abort);
-      const near = await this.driver.near(page, target).catch(() => []);
-      throw new FlowError(`nothing visible matched ${what} within ${timeout} ms${near.length ? `; ${near.join('; ')}` : ''}`, abort);
+      const { hidden, close } = await this.driver.near(page, target).catch(() => ({ close: [] }));
+      const more = [...(hidden ? [`${hidden} in the page, but not visible (no size, or visibility: hidden)`] : []), ...close];
+      throw new FlowError(`nothing visible matched ${what} within ${timeout} ms${more.map((m) => `; ${m}`).join('')}`, abort, close.length ? 'Probably a flow to fix, not a bug in the app: see what the message says is close to it. Otherwise find out why the element is not there.' : null);
     }
   }
 

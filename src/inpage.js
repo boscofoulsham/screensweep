@@ -1388,14 +1388,16 @@ export async function offAfterScroll() {
   return [...back];
 }
 
-/** For the notes: where the control about to be tapped is, its text before the tap, and whether it is a form control
- * whose state can change without any change to the page's DOM (a checkbox). */
+/**
+ * For the notes: where the control about to be tapped is, its text before the tap, and whether what it does can go
+ * unseen: a form control's state (a checkbox) is not in the DOM, and changes inside a shadow root are not recorded.
+ */
 export function rememberTap(el) {
   const control = el.closest('button,a,label,summary,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"],[role="menuitem"],[role="option"]') || el;
   return {
     at: window.__ss ? window.__ss.lib.where(control) : null,
     text: String(control.innerText || '').replace(/\s+/g, ' ').trim(),
-    native: /^(INPUT|SELECT|TEXTAREA|LABEL)$/.test(control.tagName) || Boolean(control.querySelector('input,select,textarea')),
+    unseen: control.getRootNode() !== document || /^(INPUT|SELECT|TEXTAREA|LABEL)$/.test(control.tagName) || Boolean(control.querySelector('input,select,textarea')),
   };
 }
 export function whereIs(el) {

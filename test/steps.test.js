@@ -63,9 +63,12 @@ test('more than one visible match is a question for the flow; hidden ones do not
 });
 
 test('nothing is matched in part; the message names what is close', async () => {
-  await show('<button>Read all messages</button><p style="display:none">Read</p><input data-testid="mail" aria-label="Your e-mail">');
-  await says({ tap: 'Read' }, 'nothing visible matched "Read" within 1500 ms; 1 in the page, but not visible (no size, or visibility: hidden); a target matches whole, and this only contains it: "Read all messages" (to match a part: {"selector": "text=Read"})');
-  await says({ type: { target: 'mail', text: 'x' } }, / this only contains it: "Your e-mail" \(to match a part: .*\); it is a testID here: write \{"testID": "mail"\}$/);
+  await show('<button>Read all messages</button><p style="display:none">Read</p><label for="m">Your e-mail (work)</label><input id="m" data-testid="mail"><iframe srcdoc="<button>Pay now</button>"></iframe>');
+  const flow = (e) => assert.match(e.fix, /^Probably a flow to fix, not a bug in the app: /);
+  await says({ tap: 'Read' }, 'nothing visible matched "Read" within 1500 ms; 1 in the page, but not visible (no size, or visibility: hidden); a target matches whole, and this only contains it: "Read all messages" (to match a part: {"selector": "text=Read"})', flow);
+  await says({ type: { target: 'mail', text: 'x' } }, 'nothing visible matched "mail" within 1500 ms; a target matches whole, and this only contains it: "Your e-mail (work)" (to match a part: {"selector": "text=mail"}); it is a testID here: write {"testID": "mail"}', flow);
+  await says({ tap: 'Pay now' }, 'nothing visible matched "Pay now" within 1500 ms; it is inside an iframe, where steps do not look', flow);
+  await says({ tap: 'Nowhere' }, 'nothing visible matched "Nowhere" within 1500 ms', (e) => assert.equal(e.fix, null));
   await run({ type: { target: { testID: 'mail' }, text: 'x' } });
 });
 
@@ -76,6 +79,16 @@ test('a tap that cannot land gives Playwright\'s reason, shortened, within one t
   assert.ok(Date.now() - start < 2900, 'finding and tapping share the timeout');
   await says({ tap: 'Send' }, '"Send", waited 1500 ms: element is not enabled');
   await says({ type: { target: 'Words', text: 'x' } }, /^"Words": Element is not an <input>/);
+});
+
+test('controls in an open shadow root are found, and a tap on one is never a no-change note', async () => {
+  await show('<x-card></x-card>');
+  await page.evaluate(`document.querySelector('x-card').attachShadow({ mode: 'open' }).innerHTML = '<button>Spotted</button>'`);
+  assert.equal(await hit({ tap: 'Spotted' }), 'hit X-CARD');
+  assert.equal(page.__ss.tapped.unseen, true);
+  await show('<button id="b">Plain</button>');
+  await run({ tap: 'Plain' });
+  assert.deepEqual([page.__ss.tapped.unseen, page.__ss.tapped.text, page.__ss.tapped.at.selector], [false, 'Plain', '#b']);
 });
 
 test('finding and acting share one timeout', async (t) => {

@@ -298,18 +298,20 @@ export class WebDriver {
     return any(this.locators(page, target)).first().isVisible();
   }
 
-  /** When nothing visible matched: what is close, to put in the message. Never used to pick an element. */
+  /**
+   * When nothing visible matched, for the message only: how many matches are `hidden`, and what the flow may have
+   * meant (`close`).
+   */
   async near(page, t) {
     const words = t.plain ?? t.text;
-    const out = [];
-    const hidden = await any(this.locators(page, t, false)).count();
-    if (hidden) out.push(`${hidden} in the page, but not visible (no size, or visibility: hidden)`);
+    const close = [];
     if (words) {
-      const part = await page.getByText(words).or(page.getByLabel(words)).filter({ visible: true }).evaluateAll((els) => els.slice(0, 3).map((e) => e.getAttribute('aria-label') || e.innerText));
-      if (part.length) out.push(`a target matches whole, and this only contains it: ${part.map((p) => `"${truncate(p)}"`).join(', ')} (to match a part: {"selector": "text=${words}"})`);
+      const part = await page.getByText(words).or(page.getByLabel(words)).filter({ visible: true }).evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') || e.innerText).filter(Boolean));
+      if (part.length) close.push(`a target matches whole, and this only contains it: ${[...new Set(part)].slice(0, 3).map((p) => `"${truncate(p)}"`).join(', ')} (to match a part: {"selector": "text=${words}"})`);
     }
-    if (t.plain && (await page.getByTestId(t.plain).count())) out.push(`it is a testID here: write {"testID": "${t.plain}"}`);
-    return out;
+    if (t.plain && (await page.getByTestId(t.plain).count())) close.push(`it is a testID here: write {"testID": "${t.plain}"}`);
+    for (const f of page.frames()) if (f !== page.mainFrame() && (await any(this.locators(f, t)).count())) close.push('it is inside an iframe, where steps do not look');
+    return { hidden: await any(this.locators(page, t, false)).count(), close };
   }
 
   /** Click the element, having first noted what is needed for the notes about this tap (page.__ss.tapped). */
