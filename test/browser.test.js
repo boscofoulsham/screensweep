@@ -16,7 +16,7 @@ async function sweep() {
   if (report) return report;
   const out = tmpDir();
   const cwd = tmpDir();
-  fs.writeFileSync(path.join(cwd, 'screensweep.config.json'), JSON.stringify({ routes: ['/bugs.html', '/clean.html', '/notes.html', '/wide.html', '/moving.html', '/readable.html'], burst: { onLoad: 'none' } }));
+  fs.writeFileSync(path.join(cwd, 'screensweep.config.json'), JSON.stringify({ routes: ['/bugs.html', '/clean.html', '/notes.html', '/wide.html', '/moving.html', '/readable.html', '/layers.html'], burst: { onLoad: 'none' } }));
   const r = await runCli(['run', '--serve', DIR, '--port', String(await port(PORTS.browser)), '--out', out, '--states', STATES, '--json', '--fail-on', 'low'], { cwd });
   assert.equal(r.stderr, '');
   assert.equal(r.code, 1);
@@ -113,4 +113,10 @@ test('readable text over a picture, a gradient or a layer is never a contrast is
   // Only what the pixels cannot settle: a word that is all symbols (no ratio), and text that lives on its shadow.
   assert.deepEqual([...new Set(notes.map((n) => `${n.kind}: ${n.text}`))].sort(), ['background: Finch®™', 'background: Outlined words']);
   assert.ok(!/:1/.test(notes.find((n) => n.text === 'Finch®™').observed));
+});
+
+test('a bar that a list scrolls clear of, and text behind a panel, give no notes', async () => {
+  const rep = await sweep();
+  const { issues, notes } = on(rep, '/layers.html');
+  assert.deepEqual([...issues.map((i) => i.message), ...notes.map((n) => n.observed)], []);
 });

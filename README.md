@@ -16,7 +16,7 @@ This is `screensweep demo` run against the bundled demo app, which has planted b
 
 ```text
 $ screensweep demo
-screensweep 0.1.0: checked 49 screen×state combinations (6 routes × 8 states, plus 3 flows) in 28.9s
+screensweep 0.1.0: checked 49 screen×state combinations (6 routes × 8 states, plus 3 flows) in 25.2s
 
   HIGH    28   console-error 8, overflow 16, flow 4
   MEDIUM  16   contrast 8, tap-target 8
@@ -36,10 +36,10 @@ screensweep 0.1.0: checked 49 screen×state combinations (6 routes × 8 states, 
   [medium] /settings  contrast: Text "Your name is shown to friends you invit…" has contrast 1.65:1 (#3a3a3a on #121212); WCAG A…
 
 6 notes to look at (no severity; notes never change the exit code): revert 1, flicker 2, unreachable 1, covered 1, loop 1.
-  [note]   flow:save display name  revert: After the action the screen showed "Sam Taylor" for 801 ms, then "Sam" (what it showe…
-  [note]   /  flicker: "Your streak: 5 days" appeared for 293 ms and then disappeared while the screen loaded.
-  [note]   /friends  flicker: "You + Sam" was replaced by "Invite Sam" for 347 ms, then came back while the screen loaded.
-  [note]   /settings  unreachable: "Account" is rendered but not visible, and scrolling the way a person can does not bring it i…
+  [note]   flow:save display name  revert: After the action the screen showed "Sam Taylor" for 800 ms, then "Sam" (what it showe…
+  [note]   /  flicker: "Your streak: 5 days" appeared for 300 ms and then disappeared while the screen loaded.
+  [note]   /friends  flicker: "You + Sam" was replaced by "Invite Sam" for 350 ms, then came back while the screen loaded.
+  [note]   /settings  unreachable: "Account" is rendered but not visible, and scrolling did not bring it into view: its box is a…
   [note]   /profile  covered: the span "PRO" (`#app > div:nth-of-type(1) > span`) is drawn over part of "Alexandra Montgomery-Sm…
   [note]   flow:invite a friend  loop: After flow "invite a friend" step 4 (tap "Send invite") the app showed the same screen as…
 Judge each note with AGENTS.md ("screensweep guide" prints it).
@@ -77,10 +77,10 @@ An excerpt of the `screensweep-demo/report.md` that run wrote, with an issue and
 
 ### revert
 
-- **flow:save display name** (/settings), light/small/default-text: After the action the screen showed "Sam Taylor" for 801 ms, then "Sam" (what it showed before) came back.
+- **flow:save display name** (/settings), light/small/default-text: After the action the screen showed "Sam Taylor" for 800 ms, then "Sam" (what it showed before) came back.
   - Step: flow "save display name" step 3 (tap "Save")
   - Element: `[data-testid="saved-name"]` · "Sam Taylor → Sam"
-  - On screen: 0 ms: "Sam"; 235 ms: "Sam Taylor"; 1036 ms: "Sam"
+  - On screen: 0 ms: "Sam"; 79 ms: "Sam Taylor"; 879 ms: "Sam"
   - Evidence: before: notes/057-settings-light-small-default-text-revert-before.png · during: notes/058-settings-light-small-default-text-revert-during.png · after: notes/059-settings-light-small-default-text-revert-after.png · screenshot: notes/060-settings-light-small-default-text-revert-screen.png
 ...
 ```
@@ -447,7 +447,7 @@ No telemetry. The only network calls are to your app, and to the Anthropic API w
 - **Visual diff needs a stable environment.** Fonts and Chrome versions differ between machines, so make the baseline where you compare.
 - **`--judge` sends screenshots to the Anthropic API and costs money.** It was tested with a mocked API, not against the live one.
 - **The iOS driver is not verified on a real Simulator.** It is built from documented `simctl` commands and tested against a fake exec that asserts the command lines. Spinners change between captures, so its `flicker` notes can be about them.
-- **What this version was measured on.** An independent reviewer's four correct apps and one app with 15 planted bugs, built like React Native Web output or as plain pages (copies are in `test/fixtures/review9/`). At the default concurrency on a 2-CPU machine, also with two busy loops running, the correct apps got no high or medium issue: the low ones were switches drawn at 51×31 and a price with 2 px of its line cut off. They also got 13 notes, about carousels, tab pages, rollbacks, a hidden toast and a button with no handler. Of the 15 bugs, 7 were issues and 7 were notes; one was not reported (a counter row that turns out to wrap, so nothing is cut off). One of the 7 notes, a value that reverts 1.7 s after a tap, was only seen because the flow had not reached its next action yet, so a faster machine can miss it. At `--concurrency 4` with the busy loops (load average 10 to 17), flows in all four correct apps failed on taps, mostly the Undo of a 4 to 5 s toast that had gone: keep `--concurrency` at or below the number of CPUs. Earlier versions were also swept against real Expo Router, MUI and Tailwind builds; this version has not been.
+- **What this version was measured on.** The seven correct apps and two apps with 27 planted bugs of two independent reviews, built like React Native Web output or as plain pages (those of the first are in `test/fixtures/review9/`). At the default concurrency on a 2-CPU machine the correct apps got no high or medium issue and 23 notes, about carousels, tab pages, rollbacks, refused requests, closed sheets and rows under a toast. Of the 27 bugs, 12 were issues and 13 or 14 were notes; one was never reported (a counter row that turns out to wrap, so nothing is cut off), and a value that reverts 1.7 s after a tap was noted in about half of the runs, because the flow moves on at that moment. Three more correct apps were then written with patterns none of those had: two got no false failure at the first sweep, and in one three flow steps failed wrongly, for two reasons that are now fixed. So expect some on an app that does something nobody has tried. An earlier version at `--concurrency 4` with the machine busy failed taps in every correct app, mostly the Undo of a 4 to 5 s toast that had gone: keep `--concurrency` at or below the number of CPUs. Earlier versions were also swept against real Expo Router, MUI and Tailwind builds; this version has not been.
 
 ## Contributing
 
