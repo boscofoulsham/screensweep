@@ -52,11 +52,12 @@ test('a plain string: the name of a control, then a label or placeholder, then t
 });
 
 test('more than one visible match is a question for the flow; hidden ones do not count; role, name, selector and nth answer it', async () => {
-  await show('<ul><li>Oats <button id="a">Delete</button></li><li>Rye <button id="b">Delete</button></li></ul><button id="c" style="display:none">Delete</button><button id="u">Undo</button><button style="visibility:hidden">Undo</button>');
+  await show('<ul><li>Oats <button id="a">Delete</button></li><li>Rye <button id="b">Delete</button></li></ul><button id="c" style="display:none">Delete</button><button id="u">Undo</button><button style="visibility:hidden">Undo</button><p style="display:none">Rye bread</p><p>Rye bread</p>');
   for (const raw of [{ tap: 'Delete' }, { expect: 'Delete' }, { tap: { role: 'button', name: 'Delete' } }]) {
     await says(raw, /^(button )?"Delete" matches 2 elements: say which\. \(0\) <button id="a">Delete<\/button> .*; \(1\) <button id="b">Delete<\/button> /, (e) => assert.match(e.fix, /^This is a flow to fix, not a bug in the app: /));
   }
   assert.equal(await hit({ tap: 'Undo' }), 'hit u');
+  await run({ expect: 'Rye bread' });
   assert.equal(await hit({ tap: { role: 'button', name: 'Delete', nth: 1 } }), 'hit b');
   assert.equal(await hit({ tap: { selector: 'li:has-text("Oats") button' } }), 'hit a');
   await run({ expect: 'Delete', visible: true }).catch((e) => assert.equal(e.abort, false, 'a failed expect does not end the flow'));

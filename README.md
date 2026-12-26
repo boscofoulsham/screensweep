@@ -16,7 +16,7 @@ This is `screensweep demo` run against the bundled demo app, which has planted b
 
 ```text
 $ screensweep demo
-screensweep 0.1.0: checked 49 screen×state combinations (6 routes × 8 states, plus 3 flows) in 25.2s
+screensweep 0.1.0: checked 49 screen×state combinations (6 routes × 8 states, plus 3 flows) in 25.6s
 
   HIGH    28   console-error 8, overflow 16, flow 4
   MEDIUM  16   contrast 8, tap-target 8
@@ -27,10 +27,10 @@ screensweep 0.1.0: checked 49 screen×state combinations (6 routes × 8 states, 
   [high]   /profile  overflow: Text "Alexandra Montgomery-Smith" is cut off horizontally by 222px (its container hides the overf…
   [high]   /profile  overflow: Element sticks out 41px past the right edge of the 375px-wide screen ("128 Notes 14 Lists 6 Frien…
   [high]   /settings  overflow: Text "Notifications paused today" is cut off vertically by 15px (its container hides the overflo…
-  [high]   flow:answer quiz  flow: flow "answer quiz" step 2 (expect testID "answer-tick" not visible) failed: expected testID "…
-  [high]   flow:invite a friend  flow: flow "invite a friend" step 5 (expect "Invite sent to Sam" visible) failed: expected "Inv…
-  [high]   flow:save display name  flow: flow "save display name" step 4 (expect "Sam Taylor" visible) failed: expected "Sam Tay…
-  [high]   flow:save display name  flow: flow "save display name" step 6 (expect "Sam Taylor" visible) failed: expected "Sam Tay…
+  [high]   flow:answer quiz  flow: flow "answer quiz" step 2 (expect testID "answer-tick" not visible) failed: testID "answer-ti…
+  [high]   flow:invite a friend  flow: flow "invite a friend" step 5 (expect "Invite sent to Sam." visible) failed: nothing visi…
+  [high]   flow:save display name  flow: flow "save display name" step 4 (expect "Sam Taylor" visible) failed: nothing visible m…
+  [high]   flow:save display name  flow: flow "save display name" step 6 (expect "Sam Taylor" visible) failed: nothing visible m…
   [medium] /  contrast: Text "Last synced 2 min ago" has contrast 1.74:1 (#c4c4c4 on #ffffff); WCAG AA needs 4.5:1.
   [medium] /  tap-target: Tap target "Dismiss tip" is 20×20px; WCAG 2.5.8 needs at least 24×24.
   [medium] /settings  contrast: Text "Your name is shown to friends you invit…" has contrast 1.65:1 (#3a3a3a on #121212); WCAG A…
@@ -80,7 +80,7 @@ An excerpt of the `screensweep-demo/report.md` that run wrote, with an issue and
 - **flow:save display name** (/settings), light/small/default-text: After the action the screen showed "Sam Taylor" for 800 ms, then "Sam" (what it showed before) came back.
   - Step: flow "save display name" step 3 (tap "Save")
   - Element: `[data-testid="saved-name"]` · "Sam Taylor → Sam"
-  - On screen: 0 ms: "Sam"; 79 ms: "Sam Taylor"; 879 ms: "Sam"
+  - On screen: 0 ms: "Sam"; 142 ms: "Sam Taylor"; 942 ms: "Sam"
   - Evidence: before: notes/057-settings-light-small-default-text-revert-before.png · during: notes/058-settings-light-small-default-text-revert-during.png · after: notes/059-settings-light-small-default-text-revert-after.png · screenshot: notes/060-settings-light-small-default-text-revert-screen.png
 ...
 ```
@@ -248,7 +248,7 @@ It always has to match whole and in the same case (spaces are collapsed): "Save"
 The message gives Playwright's own reason, shortened:
 
 - `"Pay", waited 3000 ms: <div class="veil"></div> intercepts pointer events` (or `element is not enabled`, `element is not stable`, …);
-- `nothing visible matched "Read" within 3000 ms`, with what is close: a match that is not visible, visible text that only contains the words, or a `testID` with that value;
+- `nothing visible matched "Read" within 3000 ms`, with what is close: a match that is not visible, visible text that only contains the words, a `testID` with that value, or a match inside an iframe;
 - `"Sheet title" is still visible after 2000 ms: locator resolved to visible <h2>…</h2>`;
 - `"Delete" matches 2 elements: say which. (0) <button …>…; (1) <button …>…`.
 
@@ -440,7 +440,8 @@ No telemetry. The only network calls are to your app, and to the Anthropic API w
 - **The web driver checks the web build of your app.** For Expo that is React Native Web: close to the native layout but not identical (fonts, safe areas, native-only components). It is a fast proxy, not a replacement for looking at the phone.
 - **An exact check can still fail something you meant.** It is exact about the geometry, not about intent. The main cases: a "Read more" preview cut at a fixed height in normal flow (`overflow`, high; use `-webkit-line-clamp`, or an `ignore` rule), and small controls you accept (`tap-target`).
 - **Exact checks miss what they do not define.** Text cut by a container that is moved by a transform, position or scroll offset is only a `clipped` note, even when it is a real bug (a grid too wide for its tab page). Clipped or covered images and icons are not seen at all.
-- **Visible means what Playwright means:** the element has a size and is not `visibility: hidden`. Text that is off the screen, clipped, behind something or at `opacity: 0` counts as visible, so an `expect` passes on it, and `"visible": false` fails on a sheet that is only slid away. An `unreachable` note may say that nobody can see it. Steps look inside open shadow roots, but not inside iframes.
+- **Visible means what Playwright means:** the element has a size and is not `visibility: hidden`. Text that is off the screen, clipped, behind something or at `opacity: 0` counts as visible, so an `expect` passes on it, and `"visible": false` fails on a sheet that is only slid away. An `unreachable` note may say that nobody can see it.
+- **Shadow roots and iframes.** Steps reach into open shadow roots, but not into iframes. The page checks and notes look at neither.
 - **Notes are only as good as the judging.** Every carousel and tab view with hidden text gives a `clipped` note, and every rollback a `revert` note, also when they are right. Nothing in a note blocks a build. If your CI must fail on a value that reverts, write an `expect` with `watch`.
 - **A change after the next action is not attributed.** A value that reverts after the flow has moved on is only noted if it happens before the next action. Use `watch`, or a `wait`.
 - **Timing varies with the machine.** `revert`, `flicker` and which flow screens count as new can differ from run to run, and `expect` and `tap` can time out on a very busy machine. See [When a step fails](#when-a-step-fails) for short toasts. A `during` screenshot of a short flicker can be missing.
@@ -452,7 +453,7 @@ No telemetry. The only network calls are to your app, and to the Anthropic API w
 - **Visual diff needs a stable environment.** Fonts and Chrome versions differ between machines, so make the baseline where you compare.
 - **`--judge` sends screenshots to the Anthropic API and costs money.** It was tested with a mocked API, not against the live one.
 - **The iOS driver is not verified on a real Simulator.** It is built from documented `simctl` commands and tested against a fake exec that asserts the command lines. Spinners change between captures, so its `flicker` notes can be about them.
-- **What this version was measured on.** The seven correct apps and two apps with 27 planted bugs of two independent reviews, built like React Native Web output or as plain pages (those of the first are in `test/fixtures/review9/`). At the default concurrency on a 2-CPU machine the correct apps got no high or medium issue and 23 notes, about carousels, tab pages, rollbacks, refused requests, closed sheets and rows under a toast. Of the 27 bugs, 12 were issues and 13 or 14 were notes; one was never reported (a counter row that turns out to wrap, so nothing is cut off), and a value that reverts 1.7 s after a tap was noted in about half of the runs, because the flow moves on at that moment. Three more correct apps were then written with patterns none of those had: two got no false failure at the first sweep, and in one three flow steps failed wrongly, for two reasons that are now fixed. So expect some on an app that does something nobody has tried. An earlier version at `--concurrency 4` with the machine busy failed taps in every correct app, mostly the Undo of a 4 to 5 s toast that had gone: keep `--concurrency` at or below the number of CPUs. Earlier versions were also swept against real Expo Router, MUI and Tailwind builds; this version has not been.
+- **What this version was measured on.** Fifteen correct apps and two with 27 planted bugs, built like React Native Web output, with React, or as plain pages (those of one review are in `test/fixtures/review9/`), on a 2-CPU machine. With flows that follow the rules above, the correct apps got no high or medium issue. Of the 27 bugs, 10 were issues and 16 were notes; one was not reported (a counter row that turns out to wrap, so nothing is cut off). A value that reverts 1.7 s after a tap is a note only when the flow has not moved on yet. The flow is where a first run goes wrong: of four new apps swept once with flows as first written, three had failing steps, for a label that says more than the flow did, a list that covered the next button, and a form in an iframe. None was a false result of the page checks. Keep `--concurrency` at or below the number of CPUs: above it, an earlier version failed taps on short toasts. Earlier versions were also swept against real Expo Router, MUI and Tailwind builds; this version has not been.
 
 ## Contributing
 
