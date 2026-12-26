@@ -15,7 +15,39 @@ Other people are asking for the same thing: the "ProofShot: give AI coding agent
 This is `screensweep demo` run against the bundled demo app, which has planted bugs, some only in dark mode, on small phones or with large text (copied from a real run; nothing edited):
 
 ```text
-TODO
+$ screensweep demo
+screensweep 0.1.0: checked 49 screen×state combinations (6 routes × 8 states, plus 3 flows) in 28.9s
+
+  HIGH    28   console-error 8, overflow 16, flow 4
+  MEDIUM  16   contrast 8, tap-target 8
+  LOW      0
+
+11 distinct issues (the same issue in several states counts once here):
+  [high]   /  console-error: console.error: Failed to load avatar for user 42
+  [high]   /profile  overflow: Text "Alexandra Montgomery-Smith" is cut off horizontally by 222px (its container hides the overf…
+  [high]   /profile  overflow: Element sticks out 41px past the right edge of the 375px-wide screen ("128 Notes 14 Lists 6 Frien…
+  [high]   /settings  overflow: Text "Notifications paused today" is cut off vertically by 15px (its container hides the overflo…
+  [high]   flow:answer quiz  flow: flow "answer quiz" step 2 (expect testID "answer-tick" not visible) failed: expected testID "…
+  [high]   flow:invite a friend  flow: flow "invite a friend" step 5 (expect "Invite sent to Sam" visible) failed: expected "Inv…
+  [high]   flow:save display name  flow: flow "save display name" step 4 (expect "Sam Taylor" visible) failed: expected "Sam Tay…
+  [high]   flow:save display name  flow: flow "save display name" step 6 (expect "Sam Taylor" visible) failed: expected "Sam Tay…
+  [medium] /  contrast: Text "Last synced 2 min ago" has contrast 1.74:1 (#c4c4c4 on #ffffff); WCAG AA needs 4.5:1.
+  [medium] /  tap-target: Tap target "Dismiss tip" is 20×20px; WCAG 2.5.8 needs at least 24×24.
+  [medium] /settings  contrast: Text "Your name is shown to friends you invit…" has contrast 1.65:1 (#3a3a3a on #121212); WCAG A…
+
+6 notes to look at (no severity; notes never change the exit code): revert 1, flicker 2, unreachable 1, covered 1, loop 1.
+  [note]   flow:save display name  revert: After the action the screen showed "Sam Taylor" for 801 ms, then "Sam" (what it showe…
+  [note]   /  flicker: "Your streak: 5 days" appeared for 293 ms and then disappeared while the screen loaded.
+  [note]   /friends  flicker: "You + Sam" was replaced by "Invite Sam" for 347 ms, then came back while the screen loaded.
+  [note]   /settings  unreachable: "Account" is rendered but not visible, and scrolling the way a person can does not bring it i…
+  [note]   /profile  covered: the span "PRO" (`#app > div:nth-of-type(1) > span`) is drawn over part of "Alexandra Montgomery-Sm…
+  [note]   flow:invite a friend  loop: After flow "invite a friend" step 4 (tap "Send invite") the app showed the same screen as…
+Judge each note with AGENTS.md ("screensweep guide" prints it).
+
+Report: screensweep-demo/report.md  (JSON: screensweep-demo/report.json)
+"screensweep run" would exit 1 here (28 new issues at high or above); the demo itself exits 0.
+
+This was the demo app with planted bugs; "screensweep demo --fixed" sweeps the fixed version.
 ```
 
 `screensweep demo --fixed` sweeps the same app with every bug fixed and reports no issues and no notes (the test suite checks both).
@@ -23,7 +55,34 @@ TODO
 An excerpt of the `screensweep-demo/report.md` that run wrote, with an issue and a note:
 
 ```markdown
-TODO
+### /profile
+
+#### All 8 states
+
+- **[high] overflow**: Text "Alexandra Montgomery-Smith" is cut off horizontally by 222px (its container hides the overflow).
+  - Where: `#app > div:nth-of-type(1) > div` · "Alexandra Montgomery-Smith"
+  - Screenshot: shots/003-profile-light-small-default-text-overflow.png
+  - Suggested fix: Let "Alexandra Montgomery-Smith" wrap or shrink inside `#app > div:nth-of-type(1) > div` (remove the fixed width or nowrap), or truncate on purpose with numberOfLines={1} / text-overflow: ellipsis.
+
+#### light/small/default-text, light/small/large-text, dark/small/default-text, dark/small/large-text
+
+- **[high] overflow**: Element sticks out 41px past the right edge of the 375px-wide screen ("128 Notes 14 Lists 6 Friends"), so it is cut off or the page scrolls sideways.
+  - Where: `#app > div:nth-of-type(2)` · "128 Notes 14 Lists 6 Friends"
+  - Screenshot: shots/004-profile-light-small-default-text-overflow.png
+  - Suggested fix: Make `#app > div:nth-of-type(2)` fit the screen width: drop fixed widths larger than 375px, use maxWidth: '100%' / flexShrink: 1, or let the row wrap.
+...
+
+## Notes
+...
+
+### revert
+
+- **flow:save display name** (/settings), light/small/default-text: After the action the screen showed "Sam Taylor" for 801 ms, then "Sam" (what it showed before) came back.
+  - Step: flow "save display name" step 3 (tap "Save")
+  - Element: `[data-testid="saved-name"]` · "Sam Taylor → Sam"
+  - On screen: 0 ms: "Sam"; 235 ms: "Sam Taylor"; 1036 ms: "Sam"
+  - Evidence: before: notes/057-settings-light-small-default-text-revert-before.png · during: notes/058-settings-light-small-default-text-revert-during.png · after: notes/059-settings-light-small-default-text-revert-after.png · screenshot: notes/060-settings-light-small-default-text-revert-screen.png
+...
 ```
 
 ## Quickstart
@@ -102,7 +161,7 @@ WCAG AA: 4.5:1, or 3:1 for text of at least 24 px, or 18.66 px bold.
 
 ### console-error
 
-`console.error`, an uncaught error, a page that failed to load or returned HTTP 400 or above, while the screen or flow step was showing. High. Chrome's own request for `/favicon.ico` is ignored.
+`console.error`, or an uncaught error, while the screen or flow step was showing; or a route that failed to load or returned HTTP 400 or above. High. Chrome's own request for `/favicon.ico` is ignored.
 
 ### flow
 
@@ -177,7 +236,7 @@ Among the matches, exact text wins over a partial match, one on the screen over 
 A tap that fails says one of:
 
 - `could not find "Undo" to tap within 3000 ms`, and whether it was in the page but not visible, or only in hidden content;
-- `"Undo" was found, but the tap did not land within 3000 ms:` followed by `it went away before the tap landed`, `it stopped being visible before the tap landed`, `it kept moving`, `it is disabled`, `<div class="veil"> was on top of it and would have taken the tap`, or Playwright's own message.
+- `"Undo" was found, but the tap did not land within 3000 ms:` followed by `it went away before the tap landed`, `it stopped being visible before the tap landed`, `it moved off the screen before the tap landed`, `it was closed (inert) before the tap landed`, `it kept moving`, `it is disabled`, `<div class="veil"> was on top of it and would have taken the tap`, or Playwright's own message.
 
 **Toasts.** Nothing is sped up for a toast. A tap on its Undo comes after the previous step's `burst.duration` (1.5 s) and the look at the new screen, so **a toast shown for less time than `stepTimeout` can be gone before the tap on a busy machine**, and on a very busy one a longer toast can be too. Lower `burst.duration`, or make the toast stay longer in your test build, if that happens.
 
@@ -209,7 +268,7 @@ Every command takes `--help`; `screensweep --version` prints the version.
 | `--config <file>` | Config file (default `./screensweep.config.json`) |
 | `--out <dir>` | Output folder (default `.screensweep`) |
 | `--chrome <path>` | Chrome or Chromium binary (default: auto-detect, or `SCREENSWEEP_CHROME`) |
-| `--concurrency <n>` | States swept in parallel (default 2) |
+| `--concurrency <n>` | How many states, and how many flows alongside them, run in parallel (default 2). Keep it at or below the number of CPUs |
 | `--json` | Print `report.json` to stdout instead of the summary |
 | `-q, --quiet` | No progress lines |
 
@@ -227,7 +286,7 @@ Every command takes `--help`; `screensweep --version` prints the version.
 
 Notes are never counted. The default is `--fail-on high`; use `medium` or `low` to be stricter, `none` to never fail.
 
-The summary goes to stdout and progress to stderr, only on a terminal. Colour is used only on a terminal, and never when `NO_COLOR` is set.
+The summary goes to stdout; progress lines go to stderr, and only when it is a terminal. Colour is used only on a terminal, and never when `NO_COLOR` is set.
 
 ## Configuration
 
@@ -275,7 +334,7 @@ The summary goes to stdout and progress to stderr, only on a terminal. Colour is
 | `flows` | `[]` | See [Flows](#flows) |
 | `flowStates` | `"first"` | Flows run in the first state only; `"all"` or a list of state ids to run more |
 | `burst` | `{"interval": 150, "duration": 1500, "onLoad": "first"}` | How long to stay on a screen after each action, in ms, recording its text (on every DOM change, and every `interval` ms). `onLoad` does the same for route loads in the `first` state, `all` states or `none` |
-| `settle` | `{"quiet": 400, "minWait": 500, "timeout": 8000, "spinnerTimeout": 1500, "loadTimeout": 60000}` | A screen is checked once at least `minWait` ms have passed since navigation, the DOM and network have been quiet for `quiet` ms while the page was free to draw frames (a frame gap over 200 ms, such as a big bundle still executing on a busy machine, does not count as quiet), something has rendered (a page with no text, image or canvas yet is still loading) and no loading marker is showing, up to `timeout` ms. Loading markers: `aria-busy="true"`, `data-slot="skeleton"` (shadcn/ui), `data-skeleton`, `data-loading="true"`, Tailwind's `animate-pulse`, Bootstrap's `placeholder-glow`/`placeholder-wave`, any class containing `skeleton` or `shimmer`, a class token `placeholder` (or `placeholder-…`), and `aria-hidden` blocks drawn with block characters or non-breaking spaces; an indeterminate `role="progressbar"` is waited for at most `spinnerTimeout` ms, because some spinners never stop. A screen still loading at the cap gets a note in the report. This is applied in every state, so results do not depend on `--concurrency` |
+| `settle` | `{"quiet": 400, "minWait": 500, "timeout": 8000, "spinnerTimeout": 1500, "loadTimeout": 60000}` | A screen is checked once at least `minWait` ms have passed since navigation, the DOM and network have been quiet for `quiet` ms while the page was free to draw frames (a frame gap over 200 ms, such as a big bundle still executing on a busy machine, does not count as quiet), something has rendered (a page with no text, image or canvas yet is still loading) and no loading marker is showing, up to `timeout` ms. Loading markers: `aria-busy="true"`, `data-slot="skeleton"` (shadcn/ui), `data-skeleton`, `data-loading="true"`, Tailwind's `animate-pulse`, Bootstrap's `placeholder-glow`/`placeholder-wave`, any class containing `skeleton` or `shimmer`, a class token `placeholder` (or `placeholder-…`), and `aria-hidden` blocks drawn with block characters or non-breaking spaces; an indeterminate `role="progressbar"` is waited for at most `spinnerTimeout` ms, because some spinners never stop. A screen still loading at the cap is checked without `contrast`, and the report says so under Messages |
 | `flicker` | `{"ignoreText": ["^(Loading\|Saving\|…)\\b"], "maxFlashMs": 1000, "revertAfterMs": 500}` | Used by the `flicker` and `revert` notes; see [Notes](#notes) |
 | `expectTimeout` / `stepTimeout` | `2000` / `3000` | ms an `expect` has to hold / a `tap` or `type` has to find its target and act on it |
 | `visualDiff` | `{"threshold": 0.1, "maxDiffRatio": 0.002}` | pixelmatch colour threshold, and the share of pixels that may differ |
@@ -376,7 +435,7 @@ No telemetry. The only network calls are to your app, and to the Anthropic API w
 - **Visual diff needs a stable environment.** Fonts and Chrome versions differ between machines, so make the baseline where you compare.
 - **`--judge` sends screenshots to the Anthropic API and costs money.** It was tested with a mocked API, not against the live one.
 - **The iOS driver is not verified on a real Simulator.** It is built from documented `simctl` commands and tested against a fake exec that asserts the command lines. Spinners change between captures, so its `flicker` notes can be about them.
-- **What this version was measured on.** TODO Earlier versions were also swept against real Expo Router, MUI and Tailwind builds; this version has not been.
+- **What this version was measured on.** An independent reviewer's four correct apps and one app with 15 planted bugs, built like React Native Web output or as plain pages (copies are in `test/fixtures/review9/`). At the default concurrency on a 2-CPU machine, also with two busy loops running, the correct apps got no high or medium issue: the low ones were switches drawn at 51×31 and a price with 2 px of its line cut off. They also got 13 notes, about carousels, tab pages, rollbacks, a hidden toast and a button with no handler. Of the 15 bugs, 7 were issues and 7 were notes; one was not reported (a counter row that turns out to wrap, so nothing is cut off). One of the 7 notes, a value that reverts 1.7 s after a tap, depends on timing and was missing from one run. At `--concurrency 4` with the busy loops (load average 10 to 17), flows in all four correct apps failed on taps, mostly the Undo of a 4 to 5 s toast that had gone: keep `--concurrency` at or below the number of CPUs. Earlier versions were also swept against real Expo Router, MUI and Tailwind builds; this version has not been.
 
 ## Contributing
 
