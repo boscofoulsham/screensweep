@@ -115,8 +115,9 @@ test('readable text over a picture, a gradient or a layer is never a contrast is
   assert.ok(!/:1/.test(notes.find((n) => n.text === 'Finch®™').observed));
 });
 
-test('a bar that a list scrolls clear of, and text behind a panel, give no notes', async () => {
+test('a bar that a list scrolls clear of gives no note; text behind a panel gets a covered note, never one about its colours', async () => {
   const rep = await sweep();
   const { issues, notes } = on(rep, '/layers.html');
-  assert.deepEqual([...issues.map((i) => i.message), ...notes.map((n) => n.observed)], []);
+  assert.deepEqual(issues.map((i) => i.message), []);
+  assert.deepEqual(notes.map((n) => `${n.kind}: ${n.text.split(' / ')[0]}`), Array(2).fill('covered: Behind the open player'));
 });
