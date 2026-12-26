@@ -12,7 +12,7 @@ The report has two parts, and they are handled differently.
 1. Fix the issues first. Re-run until the exit code is 0 (or until what is left is something the person has to decide, such as a visual change against the baseline).
 2. Then go through the notes, one kind at a time, in the order of this guide. For each note:
    - read the `observed` sentence, the step and the element;
-   - open the evidence screenshots listed with it (`before`, `during`, `after`, `crop`, `screenshot`; paths are relative to `report.md`), and read the `On screen` sequence for timing notes;
+   - open its evidence (paths are relative to `report.md`): `before`, `during` and `after` are crops around the element for `revert` and `flicker`, with a red box; `crop` is the element on the screen for the other notes; `screenshot` is the whole screen. `during` is only there when a screenshot was taken while the text showed; if it is missing, use the `On screen` sequence, which gives the times;
    - read the code of that screen;
    - decide: **a bug** (fix it), **intended** (leave it), or **unsure** (ask the person).
 3. Never decide "intended" just because it is convenient. Decide it from the code: a rollback is intended when the code rolls back on purpose and tells the user; a slide is intended when it is part of a carousel the user can move.
@@ -20,7 +20,7 @@ The report has two parts, and they are handled differently.
 5. When a note is judged intended and will keep coming back, you may add an `ignore` rule to `screensweep.config.json` for that note only (by `check` set to the note kind, `route`, and `text` or `selector`), and tell the person you did. Do not ignore whole kinds.
 6. At the end, tell the person what you fixed, what you judged intended and why, and what you are asking.
 
-A note seen in only some states (say, large text only) is a strong hint: something about that state (longer text, a smaller screen) triggers it. Timing notes can differ from run to run; one that appears once is still worth reading. The same note on several screens or states is listed once with all of them.
+A note seen in only some states (say, large text only) is a strong hint: something about that state (longer text, a smaller screen) triggers it. `revert` and `flicker` notes can differ from run to run; one that appears once is still worth reading. The same note on several screens or states is listed once with all of them.
 
 ## The note kinds
 
@@ -57,11 +57,11 @@ Note B: `/inbox`, while the screen loaded: *"Fetching messages" appeared for 420
 
 ### clipped
 
-**What it means.** Text is hidden, entirely or in part, by a container that hides its overflow, but not in a way the exact `overflow` check can call a bug: the text fits its own box and its box sits across the container's edge, or something between them is moved by a transform or a position (the note names it and gives the transform).
+**What it means.** Text is hidden, entirely or in part, by a container that hides its overflow, but not in a way the exact `overflow` check can call a bug: the text fits its own box and its box sits across the container's edge, or something between them is moved by a transform or a position, or code has scrolled the container (the note names it and gives the transform or the distance).
 
 **How to judge.** Look at the container and what moves its content.
 
-- **Intended** when the container is a carousel, a pager, a tab view or a drawer: its slides, pages or panels are hidden until the user swipes, taps a tab or opens it. The transform (for example `matrix(1, 0, 0, 1, -375, 0)`, a shift of one screen width) or a `scrollLeft` set by code is the sign.
+- **Intended** when the container is a carousel, a pager, a tab view or a drawer: its slides, pages or panels are hidden until the user swipes, taps a tab or opens it. The transform (for example `matrix(1, 0, 0, 1, -375, 0)`, a shift of one screen width) or a container scrolled by code is the sign, and so is code that moves it on a tap or a swipe.
 - **A bug** when the content is cut although the user cannot move it: a row of chips that is too wide for the screen, a grid of fixed-width columns cut at the edge of a tab page, a slide whose own content is wider than the slide.
 
 **Worked example 4: a clipped element vs a carousel or tab-view track.**
@@ -92,7 +92,7 @@ Note: none. In a chat built with `FlatList inverted`, the flow step `expect "Wel
 - **A bug** when it should be showing now: a selection bar that should slide up after the user selected something, a sticky "Checkout" button pushed under the tab bar by a transform, a class name in the code that does not match the CSS.
 
 **Worked example 6: a sticky or collapsible bar.**
-Note A: `/select`, all 8 states: *The sticky element "Delete 0 selected" (top: auto, bottom: 0px, transform matrix(1, 0, 0, 1, 0, 61.6)) is not in view where it sticks. It sits at y 616 to 672, outside the visible box of `#sc` (y 56 to 610), which is scrolled to 0 of 764px.* On the route with nothing selected, a hidden selection bar is fine. But the flow `select` taps a receipt and the bar still shows "Delete 1 selected" out of view (the same note on the flow screen). The code adds the class `shown`; the CSS slides the bar up for `.selbar.on`. **Verdict: a bug** (wrong class name). Fix the class, and hide the bar properly while nothing is selected.
+Note A: `/select`, all 8 states: *The sticky element "Delete 0 selected" (top: auto, bottom: 0px, transform matrix(1, 0, 0, 1, 0, 61.6)) is not in view where it sticks. It sits at y 616 to 672, outside the visible box of `#sc` (y 56 to 610), which is scrolled to 0 of 764px.* With nothing selected, a hidden selection bar is fine. But the bar should come up once a receipt is selected, so read what selecting one does: the code adds the class `shown`; the CSS slides the bar up for `.selbar.on`. **Verdict: a bug** (wrong class name). Fix the class, and hide the bar properly while nothing is selected.
 Note B: `/inbox`: *The sticky element "Recent searches" (top: 0px, transform matrix(1, 0, 0, 1, 0, -80.3)) is not in view where it sticks.* The code moves the search panel up by its own height until the user taps Search, and opening it works in the flow. **Verdict: intended** (a collapsible bar). Add `aria-hidden="true"` and `inert` while it is closed.
 
 ### covered
@@ -141,4 +141,4 @@ Note B: `/inbox`: *The sticky element "Recent searches" (top: 0px, transform mat
 
 The README defines each one exactly. In short: `overflow` (text cut off by its own container, text running past its own box, elements past the screen edge in normal flow), `tap-target` (under 44 px, medium under 24 px), `contrast` (below WCAG AA on a settled screen, when the styles and the screenshot agree), `console-error`, `flow` (a `tap`, `type` or `expect` step that failed, with the reason), `visual-diff` (against the accepted baseline). A failing `flow` step can also mean the flow is out of date: if the app changed on purpose, update the flow, and say so.
 
-A flow step that times out on a toast's button ("the tap did not land within 3000 ms: it went away before the tap landed") on a slow machine can be the machine, not the app: screensweep waits `burst.duration` after each action and captures the screen before the next step, so a toast shown for less than a few seconds can be gone. Check how long the toast stays before changing the app.
+A flow step that times out on a toast's button ("the tap did not land within 3000 ms: it went away before the tap landed") on a slow machine can be the machine, not the app: a tap has one timeout (`stepTimeout`, 3000 ms), and it only starts after the previous step's `burst.duration` and the look at the screen. A toast shown for less time than that timeout can be gone before the tap on a busy machine. Check how long the toast stays before changing the app.

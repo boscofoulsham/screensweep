@@ -550,6 +550,7 @@ export class Sweep {
           looked.add(seen);
           if (!acting) settled = (await d.settle(page)).settled;
           const cap = await this.inspectScreen(page, state, { screen: `${screenKey} step ${i + 1}`, route: after.path, settled }).catch(() => null);
+          if (!settled) this.messages.push(`${stepName(i)} [${state.id}] had not settled after ${c.settle.timeout} ms; the screen was checked anyway, without contrast`);
           if (cap) this.flowScreens.push({ order: [this.config.flows.indexOf(flow), this.states.indexOf(state), i], identity: seen, cap: { ...cap, step: stepName(i), before: prevShot } });
         }
         prevShot = afterShot;
