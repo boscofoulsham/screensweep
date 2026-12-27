@@ -125,7 +125,8 @@ export function checkOverflow(snap) {
     const spill = Math.max(e.x1 - (pad.x + pad.w), pad.x - e.x0);
     // Text running past its own box when that box hides or scrolls its own overflow is the box's business.
     const ownClip = cx && (cx.el === t.block || cx.tiny);
-    if (!cut && !ownClip && t.beside !== false && spill > 2 && !spills.has(t.block)) spills.set(t.block, { t, over: spill, edge: e.x1 - (pad.x + pad.w) >= pad.x - e.x0 ? 'right' : 'left' });
+    // An icon font's glyph is often wider than the box made for it, and more so with large text: it is a picture, not a line of words.
+    if (!t.icon && !cut && !ownClip && t.beside !== false && spill > 2 && !spills.has(t.block)) spills.set(t.block, { t, over: spill, edge: e.x1 - (pad.x + pad.w) >= pad.x - e.x0 ? 'right' : 'left' });
   }
   for (const c of cuts.values()) {
     const { t, clip, axis, over } = c;

@@ -154,6 +154,9 @@ test('overflow: text running past its own box with nothing cutting it is a mediu
   assert.equal(r.issues[0].message, 'Text "Hello there" runs 20px past the right edge of its own box, over whatever is next to it.');
   r = checkOverflow(snap({ texts: [text({ rects: [R(10, 10, 162, 20)], blockBox: R(10, 10, 150, 20), blockPad: R(10, 10, 160, 20) })] }));
   assert.equal(r.issues.length, 0);
+  const glyph = text({ text: '\ue157', icon: true, rects: [R(10, 10, 18, 18)], blockBox: R(10, 10, 14, 18), blockPad: R(10, 10, 14, 18) });
+  assert.equal(checkOverflow(snap({ texts: [glyph] })).issues.length, 0);
+  assert.equal(checkOverflow(snap({ texts: [{ ...glyph, icon: false }] })).issues.length, 1);
 });
 
 test('overflow: in a view that only scrolls sideways, text past its own box counts only when it runs over something', () => {
